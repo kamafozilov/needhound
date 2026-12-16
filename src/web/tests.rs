@@ -218,6 +218,20 @@ mod local {
                 .header("content-type", "application/json")
         };
         let authenticated = || prepare().header(SESSION, &session).header("origin", ORIGIN);
+        let returning = || {
+            Request::put("/api/return")
+                .header("host", HOST)
+                .header("content-type", "application/json")
+        };
+        for request in [
+            returning().header("origin", ORIGIN),
+            returning().header(SESSION, &session),
+            returning()
+                .header(SESSION, &session)
+                .header("origin", "null"),
+        ] {
+            send(&app, request, "{}", StatusCode::FORBIDDEN);
+        }
         let proposal = |id: &str, draft: &str| {
             serde_json::json!({
                 "recipient":"codex", "context":{"project_id":id,"draft":draft}

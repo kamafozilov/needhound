@@ -12,7 +12,7 @@ Keep one Rust package. Run one process on demand and bind it to loopback only. T
 
 Loopback is not authentication. Check the exact Host and port. Require an unpredictable per-launch token for browser API calls. Check Origin on writes and protect against cross-site requests. Reject foreign origins, including other localhost ports. No permissive CORS, state-changing GETs or arbitrary file routes. Serve a restrictive content security policy. Render evidence and agent output as untrusted text, never HTML or instructions.
 
-The service binds `127.0.0.1` on a port chosen by the OS. The page passes a random session value to the API in a request header, not in a URL or cookie. Each launch serves either the sample API or the project review, never both. These checks keep other websites out. They do not protect against untrusted programs running on the same computer.
+The service binds `127.0.0.1` on a port chosen by the OS. The page passes a random session value to the API in a request header, not in a URL or cookie. Each launch serves only the sample API, a project review or one project's recorded results. These checks keep other websites out. They do not protect against untrusted programs running on the same computer.
 
 ## One library
 
@@ -43,6 +43,14 @@ The [local service](../src/agent.rs) listens on a Linux abstract Unix socket for
 
 The [stdio MCP tool](../src/agent/mcp.rs) takes no arguments. Each read checks the live connection and a five-minute deadline including suspend time. The CLI uses the same response and requires its own approval for a single delivery. Ending a review closes the connection. A new connection cannot inherit approval. Revocation stops new reads, not delivery already in progress. Closing the browser does not stop the service. Reload to revoke or stop it in the terminal.
 
+## Optional result
+
+`mcp --report` advertises `submit_result` but grants no write. Only after a read release can a separate browser approval bind a return to that connection, PID, recipient, project, draft and evidence IDs. The [service](../src/agent/report.rs) matches whole draft lines to observations from the approved read. A subsequent `read_context` adds only their file names as IDs and a fresh review ID. No other files, history, tools or stored ideas are available through MCP.
+
+Submit that review ID and one structured result. A recommendation requires distinct, known citations, a title, trigger, proposal, closest alternative, existing capability and gap. Otherwise return `insufficient_evidence` with a reason. The service supplies the observations, not the agent. Treat the rest as unverified text. The agent gets an acknowledgment, not a library record.
+
+Version 3 adds [local results](../src/library/results.rs). An exclusive transaction checks authorization again before commit, under the same lock as revocation. The project and a fingerprint of the exact draft and retained evidence identify one outcome. A retry cannot add or overwrite it. This is not semantic deduplication across changed drafts. Only recommendations create ideas. The trusted terminal selector `serve --results PROJECT_ID` opens an offline snapshot. A separate one-shot CLI connection needs approval for one exact record.
+
 ## Read and share boundaries
 
 1. The local process confirms the chosen root and identity. Check that each file is still inside the root when opening it. Limit reads to approved regular files with a size cap. Skip links, junctions, nested repositories, ignored files, dependencies, credentials and `.env*` files. Run no hooks, scripts or project commands.
@@ -63,7 +71,7 @@ Use isolated fixtures in automated checks. No personal accounts, paid services o
 1. **Local foundation.** The [library tests](../tests/library.rs) check explicit seeding, stable IDs, evidence and decisions after reopening. [Storage tests](../src/library/tests.rs) cover isolation, failed writes and incompatible databases. CI checks formatting, build, lint and tests, including the offline demo.
 2. **First browser workflow.** The [HTTP tests](../src/web/tests.rs) check request boundaries, rejected writes and session renewal. The [browser check](../tests/browser.py) opens the sample at 1440 × 900 (inline details) and 1024 × 768 (overlay). It checks evidence, a second website on a different port, and the same ID and decision after restarting with a fresh browser profile.
 3. **Link one folder.** [File tests](../src/local/tests.rs) check access events, links, special files, ignore rules, changed inputs and fixed-vocabulary summaries. HTTP tests check cancellation, origin and scope enforcement. Chromium checks the editable text against the local draft, then verifies stable identity after restart.
-4. **First real recommendation (in progress).** Codex CLI 0.178.0 read a synthetic draft via the [app-server](https://learn.chatgpt.com/docs/app-server) `mcpServer/tool/call` interface in a disposable, signed-out profile, with no model turn. This checks client transport, not the interactive UI or inference. Next verify the returned result through MCP, CLI and browser with one idea ID, no duplicate on retry and no cross-project access. Also test insufficient evidence.
+4. **First recommendation path.** Codex CLI 0.178.0 read a synthetic draft and returned a scripted result via the [app-server](https://learn.chatgpt.com/docs/app-server) `mcpServer/tool/call` interface in a disposable, signed-out profile. This checks client transport, not the interactive UI, live inference or quality.
 5. **Extend coverage.** Add read-only GitHub linking and independent Discover. Then complete shared decisions, agent evidence updates and [quality checks](spec.md#measuring-quality-and-speed). Before public preview, add activity, settings, recovery, Manual and Review first schedules. Test installation, upgrade and removal on supported desktops. Publish tested client versions and limits.
 
 To repeat the optional browser check on Linux, install `uv` and Chromium (`chromium` on `PATH`). From the repository root:
@@ -73,7 +81,7 @@ cargo build --locked
 uv run --with playwright==1.66.0 tests/browser.py target/screenshots
 ```
 
-Only the test needs Playwright. It uses temporary home and project directories, blocks external page requests and writes nine PNGs to the output directory. Its scripted MCP client and CLI check the exact edited payload after deleting the fixture folder, including denial before release and after revocation. It does not run Codex.
+Only the test needs Playwright. It uses temporary homes and projects, blocks external page requests and writes PNGs. Its scripted MCP client and CLI check read-only sharing, return approval, citation failures, retries across restarts, insufficient evidence and offline ID parity after deleting the fixture folder. It does not run Codex.
 
 ## Integration limits and later work
 

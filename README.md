@@ -4,7 +4,7 @@
 
 NeedHound is a local-first assistant for developers. Each recommendation should show the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-**What runs today:** an offline sample library and a separate Linux project preview with optional read-only sharing. The command-line demo uses fictional data. NeedHound makes no model calls and does not yet accept recommendations.
+**What runs today:** an offline sample library and a Linux project preview. You can share a reviewed draft with a local agent and separately allow one result. NeedHound makes no model calls. The command-line demo uses fictional data.
 
 ## Open the sample library
 
@@ -48,6 +48,16 @@ Use only a trusted client. **Codex may retain the result or send it to its provi
 
 For a local check without Codex, choose **Review for CLI** instead. Run the displayed `needhound context` command in a private terminal. Match its PID and choose **Release to CLI**. It prints the same JSON once and exits. Editing or switching recipients requires a new review and release, not a new file read.
 
+## Allow one result
+
+1. Keep each observation you want the agent to cite on its own unchanged line. Choose **Codex with return tool** instead of the read-only options above. Start the displayed command, verify the process and release the draft. This still grants only a read.
+2. Check the listed evidence IDs, then choose **Allow one result**. Ask your agent to call `read_context` and `submit_result`. This uses the same connection and original five-minute deadline. NeedHound does not start a conversation or authorize work on your project.
+3. Review the cited observations separately from the agent's claims about a problem, solution, closest alternative and gap. NeedHound checks citations, not whether those claims are true. Without usable evidence the agent can return a reason instead of an idea.
+
+The result, including any draft text the agent repeats, stays in SQLite after revocation. An identical retry keeps the same idea ID. A different answer for the same reviewed inputs cannot replace it. Keep the displayed `needhound serve --results PROJECT_ID` command to open this project's results offline without the folder, agent or account. Choose a result, then **Review for CLI**. Run the displayed `needhound result` command, verify its PID and release just that record as JSON.
+
+Tested with the Codex CLI 0.178.0 app-server and a scripted response, not a live model or the interactive terminal UI.
+
 ## Try the offline demo
 
 To try the collection and analysis steps separately, start at the repository root in a POSIX shell with Cargo's default target directory.
@@ -72,7 +82,7 @@ The first scan reports `2 new` and `1 added`. `Model calls: 1` means it used the
 
 The next steps for the local app:
 
-- **Improve a project.** Ask your agent for a recommendation or an explanation of what's missing after approving the exact request. Read-only GitHub links will follow.
+- **Improve a project.** Validate live recommendation quality and add read-only GitHub links.
 - **Discover ideas.** Look for recurring problems in Ask HN and public GitHub issues without linking a project or sharing project data.
 
 The first agent clients to test are Codex and Claude Code. The plan is for your agent to call NeedHound, not for NeedHound to take over your login. See the [product spec](docs/spec.md) and [architecture and next steps](docs/architecture.md).

@@ -98,8 +98,14 @@ function showPreview({ project_id, snapshot }) {
   $("#draft").value = snapshot.draft;
   $("#reset").onclick = () => { $("#draft").value = snapshot.draft; };
   $("#project-id").textContent = `Project ID: ${project_id}`;
-  $("#codex").onclick = () => review(project_id, "codex");
-  $("#cli").onclick = () => review(project_id, "cli");
+  for (const button of document.querySelectorAll("#destinations button")) {
+    button.onclick = () => {
+      const draft = $("#draft").value;
+      const lines = draft.split("\n");
+      const ids = snapshot.facts.filter(fact => lines.includes(fact)).map(fact => fact.split(":")[0]);
+      review({ project_id, draft }, button.id, ids);
+    };
+  }
   edit();
 }
 
@@ -110,26 +116,119 @@ function edit() {
   $("#draft").readOnly = false;
   $("#summary").hidden = $("#edit-help").hidden = $("#reset").hidden = false;
   $("#pair").hidden = $("footer").hidden = $("#project-id").hidden = true;
-  $("#cli").disabled = $("#codex").disabled = false;
+  $("#cli").disabled = $("#codex").disabled = $("#report").disabled = false;
+  $("#result").hidden = true;
+}
+
+function showResult({ recorded_at, idea_id, project_id, agent_claims, reviewed_observations }) {
+  const recommendation = !!idea_id;
+  $("#result").hidden = false;
+  $("#recorded").textContent = `Recorded locally · ${recorded_at} UTC`;
+  if ($("#workspace").contains($("#result"))) {
+    $("#offline").hidden = false;
+    $("#reopen").textContent = `needhound serve --results ${project_id}`;
+  }
+  $("#title").textContent = agent_claims.title ?? "Insufficient evidence";
+  $("#comparison").hidden = $("#observations").hidden = $("#idea-id").hidden = !recommendation;
+  $("#claims").textContent = recommendation ? "Agent assessment · Not verified" : "What's missing · Agent assessment";
+  $("#trigger").textContent = agent_claims.trigger ?? agent_claims.reason;
+  $("#suggestion").hidden = !recommendation;
+  if (!recommendation) return;
+  $("#idea-id").textContent = `Idea ID: ${idea_id}`;
+  $("#citations").replaceChildren(...reviewed_observations.map(({ id, text }) => {
+    const p = document.createElement("p");
+    p.textContent = `${id}: ${text}`;
+    return p;
+  }));
+  $("#suggestion").textContent = agent_claims.proposal;
+  $("#existing").textContent = `${agent_claims.alternative}: ${agent_claims.existing_capability}`;
+  $("#remaining").textContent = agent_claims.gap;
+}
+
+async function archive(results) {
+  $("#review").hidden = $("#scope").hidden = $("#status").hidden = $("#offline").hidden = true;
+  $("#cancel").hidden = $("#approve").hidden = true;
+  $("#workspace").hidden = $("aside").hidden = false;
+  $("main .accent").textContent = "Offline";
+  $("#root").textContent = `Project ID: ${results[0].project_id}`;
+  $("article").prepend($("#result"));
+  function browse() {
+    $("#pair").hidden = $(".privacy").hidden = $("footer").hidden = true;
+    $("#archive").hidden = false;
+    $("#step").textContent = "Recorded result";
+    $("#export").disabled = false;
+  }
+  for (const result of results) {
+    const row = document.createElement("button");
+    const title = document.createElement("strong");
+    title.textContent = result.agent_claims.title ?? "Insufficient evidence";
+    const meta = document.createElement("span");
+    meta.textContent = `${result.recorded_at} UTC · ${result.idea_id ? "Recommendation" : "No idea"}`;
+    row.append(title, meta);
+    row.onclick = () => {
+      for (const item of $("#history").children) item.setAttribute("aria-pressed", item === row);
+      showResult(result);
+      $("article").scrollTop = 0;
+      $("#export").onclick = () => exportResult(result, browse);
+    };
+    $("#history").append(row);
+  }
+  browse();
+  $("#history").firstElementChild.click();
+  $("#export").disabled = true;
+  try {
+    const prior = await share("GET");
+    $("#export").textContent = prior.ended ? "Clear previous review" : "Revoke previous access";
+    $("#export").onclick = () => stop(prior.channel, () => location.reload());
+    for (const row of $("#history").children) row.disabled = true;
+  } catch (error) {
+    if (error.message !== "410") {
+      finish("Could not check CLI access. Stop NeedHound in the terminal with Ctrl+C.");
+      return;
+    }
+  }
+  $("#export").disabled = false;
+}
+
+async function exportResult(result, browse) {
+  $("#archive").hidden = true;
+  try {
+    const offer = await share("POST", { recipient: "result", context: result });
+    $("#pair").hidden = $(".privacy").hidden = $("footer").hidden = false;
+    $("#processes").hidden = $("#read").hidden = true;
+    $("#recipient").textContent = "NeedHound CLI";
+    $("#instructions").textContent = "Run this command in a private terminal. It prints the displayed result once as JSON after approval.";
+    $("#command").textContent = `needhound result ${offer.channel}`;
+    $("#verify").textContent = "Match the PID below with the one in your terminal before releasing.";
+    $("#step").textContent = "Review result";
+    $("#boundary").textContent = "Terminal output";
+    $("#privacy").textContent = "Includes this project ID, time, idea ID if present, and all details above. No draft or other records.";
+    $("#back").hidden = $("#back").disabled = false;
+    $("#release").textContent = "Release to CLI";
+    watch(offer, result, browse);
+  } catch {
+    finish("Could not prepare the CLI review. Restart the results command.");
+  }
 }
 
 function share(method, data) {
   return request(method, JSON.stringify(data), "share");
 }
 
-async function stop(channel) {
-  $("#back").disabled = $("#release").disabled = true;
+async function stop(channel, reset) {
+  $("#back").disabled = $("#release").disabled = $("#allow-return").disabled = true;
   try {
     await share("DELETE", { channel });
-    edit();
+    reset();
   } catch {
     finish("Could not confirm revocation. Stop NeedHound in the terminal with Ctrl+C.");
   }
 }
 
-async function review(project_id, recipient) {
-  const context = { project_id, draft: $("#draft").value };
-  const codex = recipient === "codex";
+async function review(context, recipient, evidence_ids) {
+  const codex = recipient !== "cli";
+  const report = recipient === "report";
+  $("#report").disabled = true;
   $("#draft").readOnly = $("#cli").disabled = $("#codex").disabled = $("#reset").disabled = true;
   $("#invalid").hidden = true;
   let offer;
@@ -149,12 +248,14 @@ async function review(project_id, recipient) {
   $("#step").textContent = "Review release";
   $("#summary").hidden = $("#edit-help").hidden = $("#reset").hidden = true;
   $("#pair").hidden = $("footer").hidden = $("#project-id").hidden = false;
+  $("#setup").hidden = $("#check").hidden = $("#read").hidden = false;
+  $("#return").hidden = true;
   $("#recipient").textContent = codex ? "Codex · Local MCP" : "NeedHound CLI";
   $("#instructions").textContent = codex ?
     "With needhound on your PATH, start a trusted Codex session in a separate, empty folder." :
     "Run this in a private terminal with needhound on your PATH. Keep the command open.";
   $("#command").textContent = codex ?
-    `codex -c 'mcp_servers.needhound={command="needhound",args=["mcp","${offer.channel}"]}'` :
+    `codex -c 'mcp_servers.needhound={command="needhound",args=["mcp",${report ? '"--report",' : ""}"${offer.channel}"]}'` :
     `needhound context ${offer.channel}`;
   $("#verify").textContent = codex ?
     "Check that the bridge PID below belongs to the needhound process started by your Codex process (PPID). We check your local user and bridge PID, not the app or account." :
@@ -163,6 +264,7 @@ async function review(project_id, recipient) {
   $("#permission").textContent = codex ?
     "Only this connection can call read_context for 5 minutes. It gets the project ID and exact text on the right." :
     "Print the project ID and exact text on the right once as JSON, immediately after release.";
+  if (report) $("#permission").textContent += " The return tool stays locked until a separate approval.";
   $("#boundary").textContent = codex ? "Provider usage" : "Terminal output";
   $("#privacy").textContent = codex ?
     "Codex may send this to its provider. Plan limits and charges are unknown. NeedHound makes no model call." :
@@ -174,37 +276,61 @@ async function review(project_id, recipient) {
   $("#release").hidden = false;
   $("#release").disabled = true;
   $("#release").textContent = codex ? "Release to Codex" : "Release to CLI";
-  watch(offer, context);
+  watch(offer, context, edit, evidence_ids);
 }
 
-function watch(offer, context) {
+function watch(offer, context, reset, evidence_ids) {
   let timer;
   let generation = 0;
   $("#back").onclick = () => {
     generation++;
     clearTimeout(timer);
-    stop(offer.channel);
+    stop(offer.channel, reset);
   };
-  function update({ channel, pid, released, ended }) {
+  function update({ channel, pid, released, ended, returning, result, conflict }) {
+    const report = offer.recipient === "report";
+    const exporting = offer.recipient === "result";
+    const approval = { channel, pid, recipient: offer.recipient, context };
     $("#release").disabled = !pid || released || ended;
     $("#release").hidden = released || ended;
-    $("#back").textContent = released && !ended ? "Revoke access" : "Back to edit";
-    $("#connection").textContent = ended ? "Connection ended. No further reads." :
+    $("#back").textContent = released && !ended ? "Revoke access" : exporting ? "Back to results" : "Back to edit";
+    $("#connection").textContent = ended ? "Connection ended. No further access." :
       released ? `Released to PID ${pid}.` : pid ? `Connected · PID ${pid}` : "Waiting for a connection...";
+    if (report && released) {
+      $("#setup").hidden = $("#check").hidden = $("#read").hidden = true;
+      $("#return").hidden = ended || !!result;
+      $("#allow-return").hidden = returning;
+      $("#return-title").textContent = returning ? "Waiting for one result" : "Allow one result?";
+      $("#eligible").textContent = evidence_ids.length ?
+        `Evidence IDs: ${evidence_ids.join(", ")}. Only unchanged lines in this draft can be cited.` :
+        "No unchanged observations. Only an insufficient evidence reason can be saved.";
+      $("#retention").textContent = returning ?
+        "Ask the agent to call read_context for the review ID and evidence IDs, then submit_result. No status changes or actions are allowed." :
+        "Save one recommendation with cited observations or a reason for insufficient evidence. The agent may echo your draft. Results stay in your local library after revocation.";
+      if (conflict && !result) {
+        $("#return").hidden = false;
+        $("#return-title").textContent = "Different result rejected";
+        $("#retention").textContent = `This draft already has a result. To see it, run needhound serve --results ${context.project_id}`;
+      }
+      if (result && $("#result").hidden) showResult(result);
+    }
     if (ended) return;
-    $("#release").onclick = async () => {
+    async function approve(allow) {
       generation++;
       clearTimeout(timer);
-      $("#release").disabled = $("#back").disabled = true;
+      $("#release").disabled = $("#back").disabled = $("#allow-return").disabled = true;
       try {
-        if ($("#draft").value !== context.draft) throw new Error();
-        update(await share("PUT", { channel, pid, recipient: offer.recipient, context }));
+        if (!exporting && $("#draft").value !== context.draft) throw new Error();
+        update(allow ? await request("PUT", JSON.stringify({ approval, evidence_ids }), "return") :
+          await share("PUT", approval));
       } catch {
         uncertain();
       } finally {
-        $("#back").disabled = false;
+        $("#back").disabled = $("#allow-return").disabled = false;
       }
-    };
+    }
+    $("#release").onclick = () => approve(false);
+    $("#allow-return").onclick = () => approve(true);
     timer = setTimeout(async () => {
       const current = generation;
       try {
@@ -218,7 +344,7 @@ function watch(offer, context) {
   }
   function uncertain() {
     $("#connection").textContent = "Access unknown. Revoke or stop the service with Ctrl+C.";
-    $("#release").hidden = true;
+    $("#release").hidden = $("#allow-return").hidden = true;
     $("#back").textContent = "Revoke access";
   }
   update(offer);
@@ -243,11 +369,18 @@ async function decide(approve) {
 $("#approve").onclick = () => decide(true);
 $("#cancel").onclick = () => decide(false);
 try {
-  showReview(await request("GET"));
+  const data = await request("GET");
+  if (data.results) await archive(data.results);
+  else showReview(data);
 } catch {
   finish("This review is no longer available. Restart the command to review again.");
   try {
     const status = await share("GET");
+    if (status.result) {
+      $("#workspace").hidden = false;
+      $("#review").hidden = $("#workspace .origin").hidden = true;
+      showResult(status.result);
+    }
     if (!status.ended) {
       $("#status").textContent = "A sharing session is still open. ";
       const revoke = document.createElement("button");

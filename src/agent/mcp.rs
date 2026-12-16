@@ -13,7 +13,45 @@ use tokio::{net::UnixStream, sync::Mutex};
 
 const TOOL: &str = "read_context";
 
-struct Bridge(Mutex<Option<UnixStream>>);
+const RETURN: &str = "submit_result";
+
+struct Bridge {
+    connection: Mutex<Option<UnixStream>>,
+    report: bool,
+}
+
+fn return_tool() -> Tool {
+    let text = json!({"type":"string","minLength":1,"maxLength":1024});
+    let label = json!({"type":"string","minLength":1,"maxLength":160});
+    let schema = json!({
+        "type":"object","additionalProperties":false,"required":["review_id","result"],
+        "properties":{
+            "review_id":{"type":"string","description":"Use the review_id from the latest read_context."},
+            "result":{"oneOf":[
+                {
+                    "type":"object","additionalProperties":false,
+                    "required":["kind","title","trigger","proposal","alternative","existing_capability","gap","evidence_ids"],
+                    "properties":{
+                        "kind":{"const":"recommendation"},
+                        "title":label,"trigger":text,"proposal":text,
+                        "alternative":label,"existing_capability":text,"gap":text,
+                        "evidence_ids":{"type":"array","minItems":1,"maxItems":4,"uniqueItems":true,"items":{"type":"string"}}
+                    }
+                },
+                {
+                    "type":"object","additionalProperties":false,"required":["kind","reason"],
+                    "properties":{"kind":{"const":"insufficient_evidence"},"reason":text}
+                }
+            ]}
+        }
+    });
+    Tool::new(
+        RETURN,
+        "Only after separate approval, read_context again for review_id and evidence_ids. Return one improvement with a specific trigger, closest existing alternative, what it does and remaining gap. Cite only supplied evidence IDs. If unsupported, give an insufficient_evidence reason. Plain single-line text, limits in UTF-8 bytes. No actions or status changes.",
+        schema.as_object().unwrap().clone(),
+    )
+    .with_annotations(ToolAnnotations::new().read_only(false))
+}
 
 impl ServerHandler for Bridge {
     fn get_info(&self) -> ServerConfig {
@@ -32,7 +70,11 @@ impl ServerHandler for Bridge {
             schema.as_object().unwrap().clone(),
         )
         .with_annotations(ToolAnnotations::new().read_only(true));
-        Ok(ListToolsResult::with_all_items(vec![tool]))
+        let mut tools = vec![tool];
+        if self.report {
+            tools.push(return_tool());
+        }
+        Ok(ListToolsResult::with_all_items(tools))
     }
 
     async fn call_tool(
@@ -40,33 +82,51 @@ impl ServerHandler for Bridge {
         request: CallToolRequestParams,
         _: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        if request.name != TOOL || request.arguments.is_some_and(|args| !args.is_empty()) {
-            return Err(ErrorData::invalid_params(
-                "Expected read_context with no arguments",
-                None,
-            ));
-        }
-        let mut connection = self.0.lock().await;
-        if let Some(mut socket) = connection.take()
-            && let Ok(reply) = super::read(&mut socket).await
-        {
-            *connection = Some(socket);
-            if let Some(context) = reply {
-                return Ok(CallToolResult::success(vec![ContentBlock::text(context)]).into());
+        let args = request.arguments.unwrap_or_default();
+        let body = match request.name.as_ref() {
+            TOOL if args.is_empty() => None,
+            RETURN if self.report => {
+                let body = serde_json::to_vec(&args).unwrap();
+                if body.len() > super::MAX_FRAME {
+                    return Err(ErrorData::invalid_params("Result too large", None));
+                }
+                Some(body)
+            }
+            _ => return Err(ErrorData::invalid_params("Unknown tool or arguments", None)),
+        };
+        let mut connection = self.connection.lock().await;
+        if let Some(mut socket) = connection.take() {
+            let reply = match &body {
+                Some(bytes) => super::submit(&mut socket, bytes).await,
+                None => super::read(&mut socket).await,
+            };
+            if let Ok(response) = reply {
+                *connection = Some(socket);
+                if let Some(text) = response {
+                    return Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into());
+                }
             }
         }
-        Ok(CallToolResult::error(vec![ContentBlock::text("No active release")]).into())
+        let error = if body.is_some() {
+            "Result not confirmed. Check approval, review ID, evidence and fields. Retry only the same result."
+        } else {
+            "No active release"
+        };
+        Ok(CallToolResult::error(vec![ContentBlock::text(error)]).into())
     }
 }
 
-pub async fn run(socket: UnixStream) -> Result<()> {
+pub async fn run(socket: UnixStream, report: bool) -> Result<()> {
     let (stdin, stdout) = stdio_pipes();
     let transport = AsyncRwTransport::new_server(stdin, stdout).with_max_line_length(65536);
-    Bridge(Mutex::new(Some(socket)))
-        .serve(transport)
-        .await
-        .map_err(|_| anyhow!("Cannot start MCP"))?
-        .waiting()
-        .await?;
+    Bridge {
+        connection: Mutex::new(Some(socket)),
+        report,
+    }
+    .serve(transport)
+    .await
+    .map_err(|_| anyhow!("Cannot start MCP"))?
+    .waiting()
+    .await?;
     Ok(())
 }

@@ -5,6 +5,7 @@ use std::{
 };
 
 use anyhow::{Result, ensure};
+use needhound::LocalResult;
 use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -16,6 +17,8 @@ use tokio::{
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 mod mcp;
+mod report;
+pub use report::{Link, ReturnApproval};
 #[cfg(test)]
 mod tests;
 
@@ -30,6 +33,8 @@ fn now() -> Duration {
 pub enum Recipient {
     Codex,
     Cli,
+    Report,
+    Result,
 }
 
 impl Recipient {
@@ -37,6 +42,8 @@ impl Recipient {
         match self {
             Self::Codex => b'M',
             Self::Cli => b'C',
+            Self::Report => b'A',
+            Self::Result => b'J',
         }
     }
 }
@@ -52,7 +59,7 @@ fn local_peer(socket: &UnixStream) -> io::Result<i32> {
         .ok_or(io::ErrorKind::PermissionDenied.into())
 }
 
-#[derive(Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Context {
     pub project_id: String,
@@ -81,43 +88,54 @@ pub struct Status {
     pid: Option<i32>,
     released: bool,
     ended: bool,
+    returning: bool,
+    conflict: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Approval {
+pub struct Approval<T = Context> {
     channel: String,
     recipient: Recipient,
     pid: i32,
-    context: Context,
+    context: T,
 }
 
 struct Gate {
     pid: Option<i32>,
     expires: Option<Duration>,
+    permit: Option<Arc<report::Permit>>,
+    result: Option<LocalResult>,
+    conflict: bool,
 }
 
-pub struct Offer {
+pub struct Offer<T = Context> {
     channel: String,
     recipient: Recipient,
-    context: Context,
+    context: T,
     gate: Arc<Mutex<Gate>>,
     task: JoinHandle<()>,
 }
 
-impl Drop for Offer {
+impl<T> Drop for Offer<T> {
     fn drop(&mut self) {
+        self.gate.lock().unwrap().expires = None;
         self.task.abort();
     }
 }
 
-impl Offer {
-    pub fn prepare(recipient: Recipient, context: Context) -> Result<Self> {
+impl<T: Serialize + PartialEq> Offer<T> {
+    pub fn prepare(recipient: Recipient, context: T) -> Result<Self> {
         let channel = getrandom::u64()?;
         let listener = UnixListener::bind(address(channel))?;
         let gate = Arc::new(Mutex::new(Gate {
             pid: None,
             expires: None,
+            permit: None,
+            result: None,
+            conflict: false,
         }));
         let state = gate.clone();
         let payload = serde_json::to_vec(&context)?;
@@ -141,18 +159,23 @@ impl Offer {
             pid: gate.pid,
             released: gate.expires.is_some(),
             ended: self.task.is_finished() || gate.expires.is_some_and(|end| now() >= end),
+            returning: gate.permit.is_some(),
+            conflict: gate.conflict,
+            result: gate.result.as_ref().map(LocalResult::view),
         }
     }
 
-    pub fn release(&self, approval: Approval) -> bool {
+    fn matches(&self, gate: &Gate, approval: &Approval<T>) -> bool {
+        !self.task.is_finished()
+            && gate.pid == Some(approval.pid)
+            && self.channel == approval.channel
+            && self.recipient == approval.recipient
+            && self.context == approval.context
+    }
+
+    pub fn release(&self, approval: Approval<T>) -> bool {
         let mut gate = self.gate.lock().unwrap();
-        if self.task.is_finished()
-            || gate.expires.is_some()
-            || gate.pid != Some(approval.pid)
-            || self.channel != approval.channel
-            || self.recipient != approval.recipient
-            || self.context != approval.context
-        {
+        if gate.expires.is_some() || !self.matches(&gate, &approval) {
             return false;
         }
         gate.expires = Some(now() + LIFETIME);
@@ -176,34 +199,71 @@ async fn serve(
     };
     drop(listener);
     gate.lock().unwrap().pid = Some(pid);
-    while socket.read_u8().await? == b'R' {
-        let expires = gate.lock().unwrap().expires;
-        if let Some(end) = expires {
-            if now() >= end {
-                break;
+    loop {
+        let op = socket.read_u8().await?;
+        let (expires, permit) = {
+            let gate = gate.lock().unwrap();
+            (gate.expires, gate.permit.clone())
+        };
+        if expires.is_some_and(|end| now() >= end) {
+            break;
+        }
+        match op {
+            b'R' if expires.is_some() => {
+                let bytes = permit
+                    .as_ref()
+                    .map_or(payload.as_slice(), |p| p.payload.as_slice());
+                socket.write_u32(bytes.len() as u32).await?;
+                socket.write_all(bytes).await?;
+                if matches!(recipient, Recipient::Cli | Recipient::Result) {
+                    break;
+                }
             }
-            socket.write_u32(payload.len() as u32).await?;
-            socket.write_all(&payload).await?;
-            if recipient == Recipient::Cli {
-                break;
+            b'R' => socket.write_u32(0).await?,
+            b'W' if recipient == Recipient::Report => {
+                let bytes = frame(&mut socket).await?;
+                let accepted = if let Some(permit) = permit {
+                    let gate = gate.clone();
+                    tokio::task::spawn_blocking(move || permit.submit(&gate, &bytes))
+                        .await
+                        .is_ok_and(|r| r.is_ok())
+                } else {
+                    false
+                };
+                socket.write_u8(u8::from(accepted)).await?;
             }
-        } else {
-            socket.write_u32(0).await?;
+            _ => break,
         }
     }
     Ok(())
 }
 
-async fn read(socket: &mut UnixStream) -> Result<Option<String>> {
-    socket.write_u8(b'R').await?;
+const MAX_FRAME: usize = 16384;
+
+async fn frame(socket: &mut UnixStream) -> io::Result<Vec<u8>> {
     let length = socket.read_u32().await?;
-    if length == 0 {
-        return Ok(None);
+    if length as usize > MAX_FRAME {
+        return Err(io::ErrorKind::InvalidData.into());
     }
-    ensure!(length <= 16384, "Invalid reply");
     let mut bytes = vec![0; length as usize];
     socket.read_exact(&mut bytes).await?;
-    Ok(Some(String::from_utf8(bytes)?))
+    Ok(bytes)
+}
+
+async fn read(socket: &mut UnixStream) -> Result<Option<String>> {
+    socket.write_u8(b'R').await?;
+    let bytes = frame(socket).await?;
+    Ok((!bytes.is_empty())
+        .then(|| String::from_utf8(bytes))
+        .transpose()?)
+}
+
+async fn submit(socket: &mut UnixStream, bytes: &[u8]) -> Result<Option<String>> {
+    ensure!(bytes.len() <= MAX_FRAME, "Invalid result");
+    socket.write_u8(b'W').await?;
+    socket.write_u32(bytes.len() as u32).await?;
+    socket.write_all(bytes).await?;
+    Ok((socket.read_u8().await? == 1).then(|| r#"{"accepted":true}"#.to_owned()))
 }
 
 pub fn run(channel: u64, recipient: Recipient) -> Result<()> {
@@ -215,8 +275,10 @@ pub fn run(channel: u64, recipient: Recipient) -> Result<()> {
             local_peer(&socket)?;
             socket.write_u8(recipient.marker()).await?;
             match recipient {
-                Recipient::Codex => mcp::run(socket).await,
-                Recipient::Cli => {
+                Recipient::Codex | Recipient::Report => {
+                    mcp::run(socket, recipient == Recipient::Report).await
+                }
+                Recipient::Cli | Recipient::Result => {
                     eprintln!(
                         "Check PID {} in NeedHound before release.",
                         std::process::id()

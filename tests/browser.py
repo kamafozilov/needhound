@@ -80,6 +80,7 @@ def check_other_origin(browser, url, idea_id):
             fetch(url + 'api/share'),
             fetch(url + 'api/share', { method: 'PUT', body: '{}' }),
             fetch(url + 'api/share', { method: 'DELETE' }),
+            fetch(url + 'api/return', { method: 'PUT', body: '{}' }),
             fetch(url + 'needhound.sqlite3'),
             fetch(`${url}api/ideas/${id}/saved`, { method: 'PUT', body: '{}' }),
         ];
@@ -140,10 +141,10 @@ def verify(browser, output, width, height):
 
 
 @contextmanager
-def recipient(page, command, home):
+def recipient(page, command, home, *options):
     channel = re.search(r"\d+", page.locator("#command").text_content()).group()
     proc = subprocess.Popen(
-        [Path("target/debug/needhound").resolve(), command, channel],
+        [Path("target/debug/needhound").resolve(), command, *options, channel],
         cwd=home, env={"HOME": home}, text=True,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
@@ -154,6 +155,25 @@ def recipient(page, command, home):
     finally:
         proc.terminate()
         proc.wait(timeout=5)
+
+
+def mcp(proc):
+    def rpc(idx, method, **params):
+        body = {"jsonrpc": "2.0", "method": method, "params": params}
+        if idx:
+            body["id"] = idx
+        print(json.dumps(body), file=proc.stdin, flush=True)
+        if idx:
+            assert select.select([proc.stdout], [], [], 5)[0]
+            reply = json.loads(proc.stdout.readline())
+            assert reply["jsonrpc"] == "2.0" and reply["id"] == idx
+            return reply
+
+    info = rpc(1, "initialize", protocolVersion="2025-11-25", capabilities={},
+               clientInfo={"name": "synthetic-test", "version": "1"})
+    assert "tools" in info["result"]["capabilities"]
+    rpc(None, "notifications/initialized")
+    return rpc
 
 
 def verify_release(page, output, home, project, width):
@@ -177,24 +197,10 @@ def verify_release(page, output, home, project, width):
     expect(page.locator("#project-id")).to_contain_text(project)
     expect(page.locator("#privacy")).to_contain_text("charges are unknown")
     with recipient(page, "mcp", home) as proc:
-        def rpc(idx, method, **params):
-            body = {"jsonrpc": "2.0", "method": method, "params": params}
-            if idx:
-                body["id"] = idx
-            print(json.dumps(body), file=proc.stdin, flush=True)
-            if idx:
-                assert select.select([proc.stdout], [], [], 5)[0]
-                reply = json.loads(proc.stdout.readline())
-                assert reply["jsonrpc"] == "2.0" and reply["id"] == idx
-                return reply
-
+        rpc = mcp(proc)
         def read(idx, **args):
             return rpc(idx, "tools/call", name="read_context", arguments=args)
 
-        info = rpc(1, "initialize", protocolVersion="2025-11-25", capabilities={},
-                   clientInfo={"name": "synthetic-test", "version": "1"})
-        assert "tools" in info["result"]["capabilities"]
-        rpc(None, "notifications/initialized")
         [tool] = rpc(2, "tools/list")["result"]["tools"]
         assert tool["name"] == "read_context" and tool["inputSchema"]["additionalProperties"] is False
         assert read(3)["result"]["isError"]
@@ -206,6 +212,7 @@ def verify_release(page, output, home, project, width):
         assert "error" in read(4, project_id=project)
         assert "error" in read(5, path="README.md")
         assert "error" in rpc(6, "tools/call", name="close", arguments={})
+        assert "error" in rpc(60, "tools/call", name="submit_result", arguments={})
         for idx in [7, 8]:
             result = read(idx)["result"]
             assert not result["isError"]
@@ -269,7 +276,7 @@ def verify_project(browser, output, width, height):
                 page.evaluate("document.fonts.ready")
                 if launch == 0:
                     page.screenshot(path=output / f"scope-{width}.png")
-                with page.expect_response(url + "api/project") as response:
+                with page.expect_response(lambda r: r.url == url + "api/project" and r.request.method == "POST") as response:
                     page.locator("#approve").click()
                 preview = response.value.json()
                 assert "PrivateLabel" not in str(preview)
@@ -303,6 +310,133 @@ def verify_project(browser, output, width, height):
         print(f"{width}x{height}: cancel, changed file, scope, offline draft and stable link passed")
 
 
+def verify_return(browser, output, width, height):
+    with TemporaryDirectory() as home:
+        root = Path(home) / "tide"
+        root.mkdir()
+        (root / "README.md").write_text("CI cache")
+        (root / "package.json").write_text('{"scripts":{"test":"private"}}')
+        db = Path(home) / ".needhound" / "needhound.sqlite3"
+        args = browser, home, width, height
+        idea = dict(kind="recommendation", title="Compare <b>cache</b> inputs",
+                    trigger="CI cache misses may be difficult to diagnose.",
+                    proposal="Compare keys between runs.", alternative="Build logs",
+                    existing_capability="Logs show a miss.", gap="입력값 비교가 없습니다.",
+                    evidence_ids=["README.md"])
+        missing = dict(kind="insufficient_evidence", reason="O‘lchovlar yetarli emas.")
+        for launch in range(3):
+            with app(*args, "--project", root) as (page, url):
+                page.goto(url)
+                page.get_by_label("package.json").check()
+                with page.expect_response(lambda r: r.url == url + "api/project" and r.request.method == "POST") as res:
+                    page.locator("#approve").click()
+                preview = res.value.json()
+                fact = preview["snapshot"]["facts"][0]
+                project = preview["project_id"]
+                draft = "Scripted fixture only.\n" + (fact if launch < 2 else fact + " Edited.")
+                page.locator("#draft").fill(draft)
+                page.locator("#report").click()
+                expect(page.locator("#command")).to_contain_text("--report")
+                if launch == 2:
+                    shutil.rmtree(root)
+                with recipient(page, "mcp", home, "--report") as proc:
+                    rpc = mcp(proc)
+                    tools = rpc(2, "tools/list")["result"]["tools"]
+                    assert [t["name"] for t in tools] == ["read_context", "submit_result"]
+                    assert not tools[1]["annotations"]["readOnlyHint"]
+
+                    def read():
+                        result = rpc(3, "tools/call", name="read_context", arguments={})["result"]
+                        return json.loads(result["content"][0]["text"])
+
+                    def send(key, reply, accepted=False):
+                        body = dict(review_id=key, result=reply)
+                        result = rpc(4, "tools/call", name="submit_result", arguments=body)["result"]
+                        assert result["isError"] != accepted, reply
+                        if accepted:
+                            assert json.loads(result["content"][0]["text"]) == {"accepted": True}
+
+                    send(project, idea)
+                    page.locator("#release").click()
+                    expect(page.locator("#allow-return")).to_be_visible()
+                    assert read() == {"project_id": project, "draft": draft}
+                    send(project, idea)
+                    page.locator("#allow-return").click()
+                    expect(page.locator("#return-title")).to_have_text("Waiting for one result")
+                    grant = read()
+                    key = grant["review_id"]
+                    assert grant == dict(project_id=project, draft=draft, review_id=key,
+                                         evidence_ids=["README.md"] if launch < 2 else [])
+                    if launch:
+                        send(previous, idea)
+                    previous = key
+                    for bad in [dict(idea, evidence_ids=ids) for ids in
+                                [[], ["package.json"], ["README.md", "README.md"], ["unknown"]]]:
+                        send(key, bad)
+                    for bad in [dict(idea, gap=" "), dict(idea, gap="\u2800"), dict(missing, reason="\u3164"),
+                                dict(idea, status="closed"), dict(idea, project_id=project),
+                                dict(idea, title="a" * 161), dict(idea, alternative=""),
+                                dict(missing, reason="\U000e0100"), dict(missing, reason="\x1b[1m"),
+                                dict(missing, path="README.md"), {"kind": "insufficient_evidence"}]:
+                        send(key, bad)
+                    with sqlite3.connect(db) as con:
+                        for table in ["local_results", "ideas"]:
+                            assert con.execute(f"SELECT count(*) FROM {table}").fetchone() == (int(launch > 0),)
+                    if launch == 1:
+                        send(key, dict(idea, title="Replacement"))
+                        expect(page.locator("#return-title")).to_have_text("Different result rejected")
+                    if launch == 2:
+                        send(key, idea)
+                        send(key, missing, True)
+                        expect(page.locator("#trigger")).to_have_text(missing["reason"])
+                        expect(page.locator("#idea-id")).to_be_hidden()
+                        page.screenshot(path=output / f"insufficient-{width}.png")
+                    else:
+                        send(key, idea, True)
+                        send(key, idea, True)
+                        send(key, missing)
+                        expect(page.locator("#title")).to_have_text(idea["title"])
+                        expect(page.locator("#remaining")).to_have_text(idea["gap"])
+                        assert not page.locator("#title b").count()
+                        expect(page.locator("#citations")).to_have_text(fact)
+                        current = page.locator("#idea-id").text_content()
+                        if launch:
+                            assert current == saved
+                        saved = current
+                    page.locator("#back").click()
+                    expect(page.locator("#draft")).to_be_editable()
+                    send(key, idea)
+        with sqlite3.connect(db) as con:
+            assert con.execute("SELECT count(*) FROM local_results").fetchone() == (2,)
+            assert con.execute("SELECT count(*) FROM ideas").fetchone() == (1,)
+            assert not con.execute("SELECT * FROM decisions").fetchall()
+        assert b"Scripted fixture" not in db.read_bytes()
+        with app(*args, "--results", project) as (page, url):
+            with page.expect_response(url + "api/project") as res:
+                page.goto(url)
+            records = res.value.json()["results"]
+            assert records[0]["agent_claims"]["reason"] == missing["reason"]
+            assert records[0]["idea_id"] is None
+            assert records[1]["agent_claims"]["gap"] == idea["gap"]
+            assert records[1]["idea_id"] == saved.split()[-1]
+            page.locator("#export").click()
+            expect(page.locator("#command")).to_contain_text("needhound result")
+            page.reload()
+            page.get_by_text("Revoke previous access").click()
+            expect(page.locator("#export")).to_have_text("Review for CLI")
+            for i, record in enumerate(records):
+                page.locator("#history button").nth(i).click()
+                page.locator("#export").click()
+                expect(page.locator("#command")).to_be_visible()
+                with recipient(page, "result", home) as cli:
+                    page.locator("#release").click()
+                    assert cli.wait(timeout=5) == 0
+                    assert json.load(cli.stdout) == record
+                page.locator("#back").click()
+                expect(page.locator("#archive")).to_be_visible()
+        print(f"{width}x{height}: return scope, evidence, retries across launches, missing evidence and offline CLI passed")
+
+
 if __name__ == "__main__":
     output = Path(sys.argv[1])
     output.mkdir(parents=True, exist_ok=True)
@@ -312,4 +446,6 @@ if __name__ == "__main__":
         verify(browser, output, 1024, 768)
         verify_project(browser, output, 1440, 900)
         verify_project(browser, output, 1024, 768)
+        verify_return(browser, output, 1440, 900)
+        verify_return(browser, output, 1024, 768)
         browser.close()
