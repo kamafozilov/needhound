@@ -230,14 +230,14 @@ impl Review {
         let (current, root) = Self::inspect(&self.root)?;
         ensure!(current == self, "Review changed");
         let mut ignored = GitignoreBuilder::new("");
-        ignored.case_insensitive(true)?;
         for rule in &self.rules {
             let bytes = rule.read(&root)?;
             let text = str::from_utf8(&bytes)?.trim_start_matches('\u{feff}');
             ensure!(!text.contains('\0'), "Invalid ignore rules");
             for line in text.lines() {
                 if !line.starts_with('!') {
-                    ignored.add_line(None, line)?;
+                    ignored.case_insensitive(false)?.add_line(None, line)?;
+                    ignored.case_insensitive(true)?.add_line(None, line)?;
                 }
             }
         }
