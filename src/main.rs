@@ -5,6 +5,8 @@ use clap::{Parser, Subcommand};
 use needhound::{Record, demo};
 use rusqlite::{Connection, OpenFlags};
 
+#[cfg(target_os = "linux")]
+mod local;
 mod web;
 
 const DIRECTORY: &str = ".needhound-demo";
@@ -12,7 +14,7 @@ const CONFIG: &str = ".needhound-demo/config.toml";
 const DATABASE: &str = ".needhound-demo/library.sqlite3";
 
 #[derive(Parser)]
-#[command(about = "Explore NeedHound offline with synthetic data")]
+#[command(about = "Open NeedHound locally or try the offline demo")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -21,10 +23,14 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Serve the desktop app on this computer
+    #[command(group(clap::ArgGroup::new("source").required(true).args(["sample", "project"])))]
     Serve {
         /// Load the fictional example in the local application library
-        #[arg(long, required = true)]
+        #[arg(long)]
         sample: bool,
+        /// Review one absolute project folder in your browser (Linux only)
+        #[arg(long)]
+        project: Option<std::path::PathBuf>,
     },
     /// Create an isolated library in the current directory
     Init {
@@ -40,9 +46,11 @@ enum Command {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    println!("Offline demo: all reports, links and model replies are fictional.");
+    if !matches!(cli.command, Command::Serve { .. }) {
+        println!("Offline demo: all reports, links and model replies are fictional.");
+    }
     match cli.command {
-        Command::Serve { .. } => web::serve_sample()?,
+        Command::Serve { project, .. } => web::serve(project.as_deref())?,
         Command::Init { .. } => {
             fs::create_dir(DIRECTORY).with_context(|| {
                 format!("Cannot create {DIRECTORY}. If it exists, run needhound scan or use a clean directory")

@@ -1,6 +1,6 @@
 # NeedHound architecture
 
-The [sample library](../README.md#open-the-sample-library) runs in a desktop browser. The [offline demo](../README.md#try-the-offline-demo) is a separate CLI workflow. The rest of the [product spec](spec.md) is a plan. The library must remain usable when every source and agent is offline.
+The [sample library](../README.md#open-the-sample-library) and [Linux project preview](../README.md#preview-one-local-project) run in a desktop browser. The [offline demo](../README.md#try-the-offline-demo) is a separate CLI workflow. The rest of the [product spec](spec.md) is a plan. The library must remain usable when every source and agent is offline.
 
 ## One local service
 
@@ -12,7 +12,7 @@ Keep one Rust package. Run one process on demand and bind it to loopback only. T
 
 Loopback is not authentication. Check the exact Host and port. Require an unpredictable per-launch token for browser API calls. Check Origin on writes and protect against cross-site requests. Reject foreign origins, including other localhost ports. No permissive CORS, state-changing GETs or arbitrary file routes. Serve a restrictive content security policy. Render evidence and agent output as untrusted text, never HTML or instructions.
 
-The sample binds `127.0.0.1` on a port chosen by the OS. The page passes a random session value to the API in a request header, not in a URL or cookie. Only the sample scope is available. These checks keep other websites out. They do not protect against untrusted programs running on the same computer.
+The service binds `127.0.0.1` on a port chosen by the OS. The page passes a random session value to the API in a request header, not in a URL or cookie. Each launch serves either the sample API or the project review, never both. These checks keep other websites out. They do not protect against untrusted programs running on the same computer.
 
 ## One library
 
@@ -20,9 +20,20 @@ Keep one versioned, per-user SQLite database outside project folders. Separate p
 
 The [Rust library](../src/library.rs) now opens `needhound.sqlite3` in an absolute data directory supplied by the service. A new library is empty. `seed_sample()` loads the bundled example once, without reading the demo directory. List, detail and save operations require a sample or personal scope. `set_saved` takes the idea ID, recommendation revision and desired state, not a toggle. The demo CLI still uses only its own database.
 
+Version 2 validates the version 1 schema before adding `local_links` in a transaction. A link joins a personal project ID to a folder identity (device, inode and creation time), last approved path and names of files used. Renaming the same folder on the same filesystem keeps its ID after a new review. Replacing it or copying it to a new folder does not. A link is not a permission or a content snapshot.
+
 Match by target, audience, problem and outcome, not title. Discover searches share one independent pool. Never pool project evidence across targets. Deduplicate writes by request ID, reject conflicting retries and stale revisions, and check authorization again before committing a result.
 
 **Reuse the demo's patterns, not its database.** [Collection](../src/store.rs) commits records and a checkpoint together. [Analysis](../src/scan.rs) fingerprints inputs, checks citation IDs and saves a complete snapshot only on success. Keep the [fixtures](../demo/) and interruption tests. The single demo topic, fixed source, two-report rule and canned reply are not a project schema or a live integration. Leave `.needhound-demo` untouched. Show sample records through the application store in an isolated sample scope, never as real project evidence.
+
+## Local folder preview
+
+The trusted selector is `serve --project` in the user's terminal, not a browser path field. Use a standalone project on a local Linux filesystem with `openat2`, `statx` creation times and `/proc/self/fd`. Other systems can still run the sample. The resolver refuses links in the root path and checks ancestor metadata for `.git`, `.gitignore` and `.ignore` rather than reading inherited rules outside the folder.
+
+- **Before consent:** [Inspect metadata](../src/local.rs) for a fixed list of root files and ignore rules. `GET /api/project` shows the scope, not file contents. `DELETE` consumes the review without a read. An authenticated `POST` accepts only a nonempty subset of available names. It consumes the same single review, even if a read fails. No path, arbitrary file or repeat-read API exists.
+- **After consent:** First check any listed `.git/info/exclude`, `.gitignore` and `.ignore` files. Apply project exclusion patterns conservatively, ignoring re-inclusions. No global Git configuration, custom excludes files or Git commands. Do not select a private file that relies on those settings. Unsafe or unreadable rules stop the review. Linked worktrees with a `.git` file are not supported.
+- **Read limits:** Only `README.md`, `Cargo.toml`, `package.json` and `pyproject.toml` can supply facts. Resolve beneath a pinned directory without crossing mounts or following links. Check the actual file handle, single link, regular type, size (64 KiB per input), timestamps and identity. Recheck metadata around the read and reject changes. No recursion, script execution or source rendering. These checks are not a filesystem-wide atomic snapshot. Use a trusted local filesystem, not an adversarial or network mount.
+- **Preview:** [Extract counts and fixed terms](../src/local/summary.rs), not raw text, paths, project names, dependency names or script bodies. An approved file can contain sensitive bytes, so do not approve files that must not be read. Discard raw input after processing. If no files yield observations, save no link and produce no draft. Otherwise save the link in a private library directory. The editable text stays in the page. There is no recipient, transmission, provider or agent grant.
 
 ## Read and share boundaries
 
@@ -43,7 +54,7 @@ Use isolated fixtures in automated checks. No personal accounts, paid services o
 
 1. **Local foundation.** The [library tests](../tests/library.rs) check explicit seeding, stable IDs, evidence and decisions after reopening. [Storage tests](../src/library/tests.rs) cover isolation, failed writes and incompatible databases. CI checks formatting, build, lint and tests, including the offline demo.
 2. **First browser workflow.** The [HTTP tests](../src/web/tests.rs) check request boundaries, rejected writes and session renewal. The [browser check](../tests/browser.py) opens the sample at 1440 × 900 (inline details) and 1024 × 768 (overlay). It checks evidence, a second website on a different port, and the same ID and decision after restarting with a fresh browser profile.
-3. **Link one folder.** Verify cancellation reads nothing, excluded files stay private and the outgoing preview matches what can be shared. No agent needed yet.
+3. **Link one folder.** [File tests](../src/local/tests.rs) check access events, links, special files, ignore rules, changed inputs and fixed-vocabulary summaries. HTTP tests check cancellation, origin and scope enforcement. Chromium checks the editable text against the local draft, then verifies stable identity after restart.
 4. **First real recommendation.** Test one real client with a disposable profile and synthetic project first. Then verify the reviewed request and result through MCP, CLI and browser with one ID, no duplicate on retry and no cross-project access. Also test insufficient evidence.
 5. **Extend coverage.** Add read-only GitHub linking and independent Discover. Then complete shared decisions, agent evidence updates and [quality checks](spec.md#measuring-quality-and-speed). Before public preview, add activity, settings, recovery, Manual and Review first schedules. Test installation, upgrade and removal on supported desktops. Publish tested client versions and limits.
 
@@ -54,7 +65,7 @@ cargo build --locked
 uv run --with playwright==1.66.0 tests/browser.py target/screenshots
 ```
 
-Only the test needs Playwright. It uses temporary home directories, blocks external page requests and writes three PNGs to the output directory.
+Only the test needs Playwright. It uses temporary home and project directories, blocks external page requests and writes seven PNGs to the output directory.
 
 ## Integration limits and later work
 

@@ -17,20 +17,33 @@ use needhound::{Idea, Library, Scope};
 use serde::Deserialize;
 use tokio::{net::TcpListener, runtime::Builder, task};
 
+#[cfg(target_os = "linux")]
+mod project;
 #[cfg(test)]
 mod tests;
 
-pub fn serve_sample() -> Result<()> {
+pub fn serve(path: Option<&std::path::Path>) -> Result<()> {
     let home = env::home_dir().context("Cannot find your home directory")?;
-    let mut library = Library::open(&home.join(".needhound"))?;
-    library.seed_sample()?;
+    let directory = home.join(".needhound");
+    let socket = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    socket.set_nonblocking(true)?;
+    let host = socket.local_addr()?.to_string();
+    let app = match path {
+        #[cfg(target_os = "linux")]
+        Some(path) => project::router(&host, path, directory)?,
+        #[cfg(not(target_os = "linux"))]
+        Some(_) => anyhow::bail!("Local project review requires Linux"),
+        None => {
+            let mut library = Library::open(&directory)?;
+            library.seed_sample()?;
+            router(&host, library)?
+        }
+    };
     Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(async {
-            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-            let host = listener.local_addr()?.to_string();
-            let app = router(&host, library)?;
+            let listener = TcpListener::from_std(socket)?;
             println!("Open http://{host}/ in your browser. Press Ctrl+C to stop.");
             axum::serve(listener, app).await?;
             Ok(())
@@ -41,29 +54,46 @@ struct Session {
     host: String,
     origin: String,
     token: String,
+    page: &'static str,
 }
 
 fn router(host: &str, library: Library) -> Result<Router> {
+    let api = Router::new()
+        .route("/ideas", get(ideas))
+        .route("/ideas/{id}/saved", put(save))
+        .with_state(Arc::new(Mutex::new(library)));
+    application(
+        host,
+        api,
+        include_str!("../web/index.html"),
+        include_str!("../web/app.js"),
+    )
+}
+
+fn application(
+    host: &str,
+    api: Router,
+    page: &'static str,
+    script: &'static str,
+) -> Result<Router> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes)?;
     let session = Arc::new(Session {
         host: host.to_owned(),
         origin: format!("http://{host}"),
         token: format!("{:032x}", u128::from_be_bytes(bytes)),
+        page,
     });
-    let api = Router::new()
-        .route("/ideas", get(ideas))
-        .route("/ideas/{id}/saved", put(save))
+    let api = api
         .layer(DefaultBodyLimit::max(1024))
         .route_layer(middleware::from_fn_with_state(
             session.clone(),
             authenticate,
-        ))
-        .with_state(Arc::new(Mutex::new(library)));
+        ));
 
     Ok(Router::new()
         .nest("/api", api)
-        .route("/", get(index))
+        .route("/", get(index).with_state(session.clone()))
         .route(
             "/app.css",
             get(async || {
@@ -75,12 +105,7 @@ fn router(host: &str, library: Library) -> Result<Router> {
         )
         .route(
             "/app.js",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/app.js"),
-                )
-            }),
+            get(async move || ([(header::CONTENT_TYPE, "text/javascript")], script)),
         )
         .route(
             "/inter-latin.woff2",
@@ -95,12 +120,11 @@ fn router(host: &str, library: Library) -> Result<Router> {
             "/inter-license.txt",
             get(async || include_str!("../web/inter-license.txt")),
         )
-        .layer(middleware::from_fn_with_state(session.clone(), guard))
-        .with_state(session))
+        .layer(middleware::from_fn_with_state(session, guard)))
 }
 
 async fn index(State(session): State<Arc<Session>>) -> Html<String> {
-    Html(include_str!("../web/index.html").replace("{{session}}", &session.token))
+    Html(session.page.replace("{{session}}", &session.token))
 }
 
 fn exact(headers: &HeaderMap, name: &str, value: &str) -> bool {
