@@ -98,6 +98,13 @@ impl Library {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut ideas = Vec::new();
+        let mut pending = Vec::new();
+        for idea in self.read(Scope::Personal, None, true)? {
+            pending.push(json!({
+                "snapshot":idea.id, "recorded_at":idea.recorded_at, "project_id":idea.project.id,
+                "github":idea.github, "recommendation":idea.recommendation
+            }));
+        }
         for idea in self.ideas(Scope::Personal)? {
             ideas.push(json!({
                 "id":idea.id, "revision":idea.revision, "recorded_at":idea.recorded_at,
@@ -111,17 +118,34 @@ impl Library {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for topic in topics {
             for analysis in self.analyses(&topic, &self.search(&topic)?)? {
-                if let Some(id) = &analysis.idea_id {
+                if let Some(id) = &analysis.idea_id
+                    && analysis.latest
+                {
                     ideas.push(json!({
-                        "id":id, "revision":1, "recorded_at":analysis.assessed,
+                        "id":id, "revision":analysis.idea_revision, "recorded_at":analysis.assessed,
                         "analysis":analysis, "history":history(&tx, id, -1)?, "notes":evidence::notes(&tx, id)?
+                    }));
+                } else if analysis.idea_id.is_none()
+                    && let Some(snapshot) = &analysis.snapshot_id
+                {
+                    pending.push(json!({
+                        "snapshot":snapshot, "recorded_at":analysis.assessed, "analysis":analysis
                     }));
                 }
             }
         }
+        for idea in &mut ideas {
+            let id = idea["id"].as_str().context("Missing idea")?;
+            let checks = identity::checks(&tx, id)?;
+            if idea["revision"].as_i64().is_some_and(|v| v > 1) {
+                idea["updates"] = identity::updates(&tx, id)?;
+            }
+            idea["checks"] = Value::Array(checks);
+        }
         tx.commit()?;
         ideas.sort_by(|a, b| b["recorded_at"].as_str().cmp(&a["recorded_at"].as_str()));
-        Ok(json!({"projects":projects, "ideas":ideas}))
+        pending.sort_by(|a, b| a["recorded_at"].as_str().cmp(&b["recorded_at"].as_str()));
+        Ok(json!({"projects":projects, "ideas":ideas, "pending":pending}))
     }
 
     pub fn set_saved(&self, scope: Scope, id: &str, revision: i64, saved: bool) -> Result<()> {
@@ -155,10 +179,9 @@ impl Library {
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let eligible: bool = tx.query_row(
             "SELECT EXISTS (
-                SELECT 1 FROM ideas i JOIN projects p ON i.project_id=p.id
-                WHERE p.scope=?1 AND i.id=?2 AND i.revision=?3
-                UNION ALL
-                SELECT 1 FROM discover_analyses WHERE ?1='personal' AND idea_id=?2 AND ?3=1
+                SELECT 1 FROM idea_versions v LEFT JOIN projects p ON p.id=v.project_id
+                WHERE v.idea_id=?2 AND v.revision=?3 AND v.is_current
+                AND (p.scope=?1 OR (?1='personal' AND v.project_id IS NULL))
             )",
             params![scope.name(), id, revision],
             |r| r.get(0),

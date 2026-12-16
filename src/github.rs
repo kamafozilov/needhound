@@ -73,6 +73,7 @@ impl Target {
     }
 
     pub fn check(self) -> Result<Review> {
+        let started = std::time::SystemTime::now();
         let repo: Repository = self.metadata(&format!("/repos/{}", self.repository))?;
         if repo.private || repo.visibility != "public" {
             return Err(Error::NotPublic);
@@ -116,6 +117,7 @@ impl Target {
             });
         }
         Ok(Review {
+            started,
             github: GitHubRevision {
                 repository_id: repo.id,
                 repository: repo.full_name,
@@ -186,6 +188,8 @@ struct Source {
 
 #[derive(Serialize)]
 pub struct Review {
+    #[serde(skip)]
+    pub started: std::time::SystemTime,
     pub github: GitHubRevision,
     branch: String,
     sources: Vec<Source>,

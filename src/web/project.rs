@@ -250,6 +250,10 @@ async fn approve(
         pending.take().ok_or(StatusCode::GONE)?
     };
     task::spawn_blocking(move || {
+        let started = match &review {
+            Pending::GitHub(remote) => remote.started,
+            _ => std::time::SystemTime::now(),
+        };
         let snapshot = match &review {
             Pending::Folder(local) => local
                 .read(&selection.files)
@@ -278,6 +282,7 @@ async fn approve(
             };
             let id = id.map_err(|_| FAILURE)?;
             let link = Link {
+                started,
                 id: id.clone(),
                 facts: snapshot.facts.clone(),
                 github,

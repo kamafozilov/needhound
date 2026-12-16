@@ -45,22 +45,24 @@ pub struct EvidenceNote {
 pub struct IdeaReview {
     target: IdeaTarget,
     packet: Value,
+    gap_version: i64,
 }
 
 impl IdeaTarget {
-    fn resolve(&self, db: &Connection) -> Result<Value> {
+    pub(super) fn resolve(&self, db: &Connection) -> Result<Value> {
         let (original, recorded_at): (String, Option<String>) = match &self.project_id {
             Some(project) => db.query_row(
                 "SELECT i.snapshot, r.recorded_at FROM ideas i
                  JOIN projects p ON i.project_id=p.id
                  JOIN local_results r ON r.idea_id=i.id AND r.project_id=p.id
-                 WHERE p.scope='personal' AND p.id=?1 AND i.id=?2 AND i.revision=?3",
+                 JOIN idea_versions v ON v.snapshot_id=i.id
+                 WHERE p.scope='personal' AND p.id=?1 AND v.idea_id=?2 AND v.revision=?3 AND v.is_current",
                 params![project, self.idea_id, self.revision],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?,
             None => db.query_row(
-                "SELECT reply, assessed FROM discover_analyses
-                 WHERE idea_id=?1 AND ?2=1 AND json_extract(assessment, '$.kind')='supported'",
+                "SELECT reply, assessed FROM discover_analyses a JOIN idea_versions v ON v.snapshot_id=a.idea_id
+                 WHERE v.idea_id=?1 AND v.revision=?2 AND v.is_current AND json_extract(assessment, '$.kind')='supported'",
                 params![self.idea_id, self.revision],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )?,
@@ -91,7 +93,11 @@ impl IdeaReview {
     }
 
     fn check(&self, db: &Connection) -> Result<()> {
-        ensure!(self.target.resolve(db)? == self.packet, "Idea changed");
+        ensure!(
+            self.target.resolve(db)? == self.packet
+                && self.gap_version == identity::gap_version(db, &self.target.idea_id)?,
+            "Idea changed"
+        );
         Ok(())
     }
 
@@ -104,8 +110,13 @@ impl Library {
     pub fn review_idea(&self, target: IdeaTarget) -> Result<IdeaReview> {
         let tx = self.db.unchecked_transaction()?;
         let packet = target.resolve(&tx)?;
+        let gap_version = identity::gap_version(&tx, &target.idea_id)?;
         tx.commit()?;
-        Ok(IdeaReview { target, packet })
+        Ok(IdeaReview {
+            target,
+            packet,
+            gap_version,
+        })
     }
 
     pub fn receive_note<G>(

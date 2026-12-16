@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use super::{Approval, Context, Gate, Offer, Recipient, now};
 
 pub struct Link {
+    pub started: std::time::SystemTime,
     pub id: String,
     pub facts: Vec<String>,
     pub github: Option<GitHubRevision>,
@@ -23,6 +24,7 @@ pub struct ReturnApproval {
 }
 
 pub(super) struct Permit {
+    started: std::time::SystemTime,
     pub payload: Vec<u8>,
     review_id: String,
     project: String,
@@ -92,6 +94,7 @@ impl Offer {
             "evidence_ids": request.evidence_ids,
         }))?;
         gate.permit = Some(Arc::new(Permit {
+            started: link.started,
             payload,
             review_id,
             project: link.id.clone(),
@@ -201,10 +204,11 @@ impl super::Permit for Permit {
             Ok(guard)
         };
         drop(authorize()?);
-        let result = self.library.lock().unwrap().record_review(
+        let result = self.library.lock().unwrap().record_review_at(
             &self.project,
             &self.fingerprint,
             self.github.as_ref(),
+            self.started,
             outcome,
             authorize,
         )?;

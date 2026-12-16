@@ -62,6 +62,22 @@ impl Selection {
 }
 
 impl Reviewed {
+    pub(in crate::library) fn cited(self, reply: Reply) -> Result<Vec<Report>> {
+        let Reply::Candidate {
+            reports,
+            comparison,
+            ..
+        } = reply
+        else {
+            anyhow::bail!("Missing candidate");
+        };
+        Ok(self
+            .reports
+            .into_iter()
+            .filter(|r| comparison.id == r.id || reports.iter().any(|c| c.id == r.id))
+            .collect())
+    }
+
     pub fn packet(&self) -> serde_json::Value {
         use serde_json::json;
         let reports: Vec<_> = self
@@ -238,6 +254,12 @@ pub struct Analysis {
     pub(crate) assessed: Option<String>,
     pub idea_id: Option<String>,
     pub current: bool,
+    #[serde(skip)]
+    pub(in crate::library) snapshot_id: Option<String>,
+    #[serde(skip)]
+    pub(in crate::library) idea_revision: Option<i64>,
+    #[serde(skip)]
+    pub(in crate::library) latest: bool,
 }
 
 impl Library {
@@ -245,7 +267,8 @@ impl Library {
         let id: Option<String> = self
             .db
             .query_row(
-                "SELECT idea_id FROM discover_analyses WHERE reference=?1 AND idea_id IS NOT NULL",
+                "SELECT v.idea_id FROM discover_analyses a JOIN idea_versions v ON v.snapshot_id=a.idea_id
+                 WHERE reference=?1 AND v.idea_id IS NOT NULL",
                 [reference],
                 |r| r.get(0),
             )
@@ -271,8 +294,10 @@ impl Library {
 
     pub fn analyses(&self, topic: &str, search: &Search) -> Result<Vec<Analysis>> {
         let mut statement = self.db.prepare(
-            "SELECT reference, reviewed, reply, received, assessment, assessed, idea_id
-             FROM discover_analyses WHERE topic=?1 ORDER BY rowid DESC",
+            "SELECT reference, reviewed, reply, received, assessment, assessed, v.idea_id,
+                    a.idea_id, v.revision, coalesce(v.is_current,0)
+             FROM discover_analyses a LEFT JOIN idea_versions v ON v.snapshot_id=a.idea_id
+             WHERE topic=?1 ORDER BY a.rowid DESC",
         )?;
         let mut rows = statement.query([topic])?;
         let mut results = Vec::new();
@@ -294,6 +319,9 @@ impl Library {
                     .transpose()?,
                 assessed: row.get(5)?,
                 idea_id: row.get(6)?,
+                snapshot_id: row.get(7)?,
+                idea_revision: row.get(8)?,
+                latest: row.get(9)?,
                 current,
             });
         }
@@ -366,6 +394,14 @@ impl Library {
             ],
         )?;
         ensure!(changes == 1, "Stale review");
+        if matches!(assessment, Assessment::Supported { .. }) {
+            let id: String = tx.query_row(
+                "SELECT idea_id FROM discover_analyses WHERE reference=?1",
+                [reference],
+                |r| r.get(0),
+            )?;
+            identity::queue(&tx, &id, None)?;
+        }
         tx.commit()?;
         Ok(())
     }

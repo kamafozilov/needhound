@@ -46,6 +46,7 @@
       <span class="brand">NeedHound</span>
       <h1>Home</h1>
       <span class="accent">Offline</span>
+      <button id="pending" class="accent" hidden></button>
       <button id="refresh" aria-label="Refresh library" title="Refresh library">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 9a8.5 8.5 0 1 0 .4 5M20 4v5h-5"/></svg>
       </button>
@@ -94,14 +95,24 @@
       <section id="updates" hidden><h3>What changed</h3><div></div></section>
       <section id="evidence">
         <div class="evidence-title">
-          <h3>Original evidence</h3>
+          <h3>Reviewed evidence</h3>
           <button id="codex" class="accent">Review for Codex</button>
           <button id="cli" class="accent">Review for CLI</button>
         </div>
         <div id="reports"></div>
       </section>
       <section id="alternative"><h3>Closest alternative</h3><h4></h4><p></p><div></div></section>
-      <section><h3>What’s missing</h3><p id="gap"></p></section>
+      <section>
+        <h3 id="gap-title">What’s missing</h3>
+        <p id="gap"></p>
+        <div id="checks"></div>
+        <details id="gap-review">
+          <summary>Check an upstream fix</summary>
+          <p>This changes recommendations, not your decision. Your check stays local.</p>
+          <label>Where did you verify the fix? <input type="text" id="fix-source" maxlength="160" placeholder="Release notes, version and section"></label>
+          <button class="secondary" id="check-gap"></button>
+        </details>
+      </section>
       <section id="record"></section>
       <section id="decisions"><h3>Decisions</h3><div></div></section>
     </article>
@@ -112,6 +123,34 @@
       <button id="restore">Restore as unsaved</button>
     </footer>
   </dialog>
+  <template id="matching">
+    <dialog id="match" aria-labelledby="match-title">
+      <article>
+        <h2 id="match-title">Is this the same need?</h2>
+        <p>Keep different needs separate. A link is permanent and keeps the existing decision.</p>
+        <section>
+          <label for="incoming">New result</label>
+          <select id="incoming"></select>
+          <div id="new-result"></div>
+        </section>
+        <section>
+          <label for="existing">Compare with</label>
+          <select id="existing"></select>
+          <div id="gap-status"></div>
+          <div id="old-result"></div>
+        </section>
+        <section id="difference" aria-live="polite"></section>
+        <label id="confirm-match"><input id="same" type="checkbox"> Same audience, problem and intended outcome</label>
+        <p id="match-error" role="alert"></p>
+      </article>
+      <footer>
+        <button id="later" autofocus>Not now</button>
+        <button id="separate">Separate idea</button>
+        <button id="link">Link only</button>
+        <button id="advance" class="primary">Update evidence</button>
+      </footer>
+    </dialog>
+  </template>
   <template id="sharing">
     <dialog id="review" aria-labelledby="destination">
       <article>

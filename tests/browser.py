@@ -557,7 +557,7 @@ def verify_github(browser, output, width, height, fixture, fixtures):
         print(f"{width}x{height}: offline GitHub fixture, consent, exact retry, partial failure and provenance passed")
 
 
-def verify_analysis(page, home, db, output, width):
+def verify_analysis(page, home, db, output, width, update=False):
     reports = [dict(id="hn:5", quote="send a second receipt to the customer"),
                dict(id="github:147", quote="triggers a real payment")]
     candidate = dict(kind="candidate", title="Preview webhook retries safely",
@@ -624,6 +624,23 @@ def verify_analysis(page, home, db, output, width):
             assert call("read_context")["isError"] and submit(result)["isError"]
 
     ids = ["hn:5", "github:147"]
+    if update:
+        if update == "title":
+            title_quote = dict(id="github:141", quote="Webhook retries drop custom headers")
+            analyze(["hn:6", "github:147", "github:141"], dict(candidate, title="Check webhook retries before sending",
+                    reports=[title_quote, reports[1]]))
+            expect(page.locator("#citations mark").filter(has_text=title_quote["quote"])).to_be_visible()
+        else:
+            analyze(ids + ["github:141"], dict(candidate, title="Check webhook retries before sending",
+                    comparison=dict(id="github:141", quote="manual replay drops our signature")))
+        page.locator("#finding").select_option("supported")
+        page.locator("#locator").fill("Relay 2 replay settings")
+        page.locator("#note").fill("No way to preview signatures before sending.")
+        for field in ["independent", "same_need", "gap_confirmed"]:
+            page.locator(f"#{field}").check()
+        page.locator("#check-result").click()
+        expect(page.locator("#idea-id")).to_contain_text("Review updates")
+        return
     analyze(ids, candidate)
     expect(page.locator("#checks")).to_be_visible()
     expect(page.locator("#citations mark")).to_have_count(3)
@@ -666,6 +683,54 @@ def verify_analysis(page, home, db, output, width):
     with sqlite3.connect(db) as conn:
         assert conn.execute("select count(*), count(idea_id) from discover_analyses").fetchone() == (3, 1)
     return idea
+
+
+def verify_match_conflict(args, output, width, idea):
+    source = "Relay 3 release notes: preview shipped"
+    with app(*args, "--library") as (page, url), app(*args, "--library") as (other, second):
+        page.goto(url)
+        page.locator("#pending").click()
+        expect(page.locator("#gap-status")).to_contain_text("keeps this idea on Home")
+        page.locator("#same").check()
+        other.goto(second)
+        other.locator(".idea").click()
+        other.locator("#gap-review summary").click()
+        other.locator("#fix-source").fill(source)
+        other.locator("#check-gap").click()
+        expect(other.locator("#kind")).to_contain_text("Active · Gap resolved")
+        with page.expect_response("**/review/*") as stale:
+            page.locator("#advance" if width == 1440 else "#link").click()
+        assert stale.value.status == 409
+        expect(page.locator("#match-error")).to_contain_text("Refresh and compare again")
+        for button in ["#same", "#link", "#advance", "#separate"]:
+            expect(page.locator(button)).to_be_disabled()
+        expect(page.locator("#same")).not_to_be_checked()
+        page.screenshot(path=output / f"stale-review-{width}.png")
+        page.locator("#later").click()
+        expect(page.locator(".idea")).to_have_count(0)
+        page.locator("#pending").click()
+        expect(page.locator("#gap-status")).to_contain_text("Gap resolved")
+        expect(page.locator("#gap-status")).to_contain_text(source)
+        expect(page.locator("#gap-status")).to_contain_text("keeps this idea off Home")
+        expect(page.locator("#same")).not_to_be_checked()
+        for section, quote in [("#new-result", "Need · github:141: “Webhook retries drop custom headers”"),
+                               ("#old-result", "Need · hn:5: “send a second receipt to the customer”")]:
+            page.locator(f"{section} summary").click()
+            expect(page.locator(section)).to_contain_text(quote)
+            expect(page.locator(section)).to_contain_text("Comparison · github:147: “Relay shows headers”")
+            expect(page.locator(section)).not_to_contain_text("hn:6")
+        page.locator("#match article").evaluate("node => node.scrollTop = 0")
+        page.screenshot(path=output / f"cited-review-{width}.png")
+        page.locator("#same").check()
+        page.screenshot(path=output / f"resolved-review-{width}.png")
+        page.locator("#advance").click()
+        expect(page.locator("#kind")).to_contain_text("Active · Gap resolved")
+        expect(page.locator("#record")).to_contain_text(f"{idea} · Revision 2")
+        expect(page.locator("#checks")).to_contain_text(source)
+        expect(page.locator("#decisions")).to_be_hidden()
+        page.locator("#close").click()
+        page.locator("#home").click()
+        expect(page.locator(".idea")).to_have_count(0)
 
 
 def verify_discover(browser, output, width, height, fixture, fixtures):
@@ -775,6 +840,47 @@ def verify_discover(browser, output, width, height, fixture, fixtures):
             expect(page.locator("#citations a")).to_have_count(2)
             page.screenshot(path=output / f"discover-analysis-{width}.png")
         shutil.copy(db, fixtures / "discover")
+        with TemporaryDirectory() as comparison:
+            library = Path(comparison) / ".needhound"
+            library.mkdir(mode=0o700)
+            copy = shutil.copy(db, library / "needhound.sqlite3")
+            windows = browser, comparison, width, height
+            with app(*windows, "--discover") as (page, url):
+                page.goto(url)
+                verify_analysis(page, comparison, copy, output, width, update="title")
+            verify_match_conflict(windows, output, width, idea)
+        with app(*args, "--library") as (page, url):
+            page.goto(url)
+            page.locator(".idea").click()
+            page.locator("#dismiss").click()
+            expect(page.locator(".idea")).to_have_count(0)
+        with app(*args, "--discover") as (page, url):
+            page.goto(url)
+            verify_analysis(page, home, db, output, width, update=True)
+        with app(*args, "--library") as (page, url):
+            page.goto(url)
+            page.locator("#pending").click()
+            expect(page.locator("#difference")).to_contain_text("Added · github:141")
+            expect(page.locator("#difference")).to_contain_text("drops our signature")
+            assert not page.locator("#difference img").count()
+            expect(page.locator("#advance")).to_be_disabled()
+            page.locator("#same").check()
+            page.locator("#advance").click()
+            expect(page.locator("#kind")).to_contain_text("Dismissed")
+            expect(page.locator("#updates")).to_contain_text("Revision 2")
+            expect(page.locator("#record")).to_contain_text(idea)
+            page.screenshot(path=output / f"updated-discover-{width}.png")
+            page.locator("#close").click()
+            page.locator("#home").click()
+            expect(page.locator(".idea")).to_have_count(0)
+        with app(*args, "--discover") as (page, url):
+            page.goto(url)
+            for index in [0, -1]:
+                page.locator("#analyses button").nth(index).click()
+                expect(page.locator("#idea-id")).to_contain_text(idea)
+                page.locator("#decision").click()
+                expect(page.locator("#decision")).to_contain_text("dismissed")
+                page.locator("#back").click()
         print(f"{width}x{height}: project-free Discover, consent, grouping, recovery and offline history passed")
 
 
@@ -797,7 +903,7 @@ def revoke_during_approval(page, home):
             };
         }""")
         page.locator("#allow-return").click()
-        page.wait_for_function("!!window.deliverApproval")
+        page.wait_for_function("() => !!window.deliverApproval")
         page.keyboard.press("Escape")
         expect(page.locator("#review")).to_have_count(0)
         page.evaluate("window.deliverApproval()")
@@ -1035,6 +1141,154 @@ def verify_library(browser, output, width, height, fixtures):
         print(f"{width}x{height}: personal ideas, shared decisions, isolation and old records passed")
 
 
+def verify_revisions(browser, output, width, height):
+    with TemporaryDirectory() as home:
+        args = browser, home, width, height
+        root = Path(home) / "rivet"
+        root.mkdir()
+        readme = root / "README.md"
+        readme.write_text("CI cache")
+
+        def record(title, proposal, edit=""):
+            with app(*args, "--project", root) as (page, url):
+                page.goto(url)
+                page.locator("#approve").click()
+                if edit:
+                    field = page.locator("#draft")
+                    expect(field).to_have_value(re.compile(".*README.md", re.DOTALL))
+                    field.fill(field.input_value() + "\n" + edit)
+                page.locator("#report").click()
+                expect(page.locator("#command")).to_contain_text("--report")
+                with recipient(page, "mcp", home, "--report") as proc:
+                    rpc = mcp(proc)
+                    page.locator("#release").click()
+                    page.locator("#allow-return").click()
+                    expect(page.locator("#return-title")).to_have_text("Waiting for one result")
+                    packet = rpc(2, "tools/call", name="read_context", arguments={})["result"]
+                    grant = json.loads(packet["content"][0]["text"])
+                    assert set(grant) == {"draft", "evidence_ids", "review_id", "project_id"}
+                    assert grant["evidence_ids"] == ["README.md"], grant
+                    result = dict(kind="recommendation", title=title, proposal=proposal,
+                                  trigger="Build maintainers investigate recurring CI cache misses.",
+                                  evidence_ids=["README.md"], alternative="CI logs",
+                                  existing_capability="Show misses.", gap="No key comparison.")
+                    reply = rpc(3, "tools/call", name="submit_result",
+                                arguments=dict(review_id=grant["review_id"], result=result))["result"]
+                    assert json.loads(reply["content"][0]["text"]) == {"accepted": True}
+                    expect(page.locator("#title")).to_have_text(title)
+                    return grant["project_id"], page.locator("#idea-id").text_content()
+
+        proposal = "Compare cache keys between builds."
+        project, label = record("Explain cache misses", proposal)
+        idea = label.split()[-1]
+        with app(*args, "--library") as (page, url):
+            page.goto(url)
+            page.locator(".idea").click()
+            page.locator("#save").click()
+            expect(page.locator("#save")).to_have_text("Unsave")
+        assert "Review updates" in record("Compare CI cache inputs", proposal, "Rephrase")[1]
+        with app(*args, "--library") as (page, url):
+            page.goto(url)
+            page.locator("#pending").click()
+            expect(page.locator("#difference")).to_contain_text("No newer evidence")
+            expect(page.locator("#advance")).to_be_hidden()
+            page.locator("#same").check()
+            page.locator("#link").click()
+            expect(page.locator("#record")).to_contain_text("Revision 1")
+            expect(page.locator("#pending")).to_be_hidden()
+        readme.write_text("CI cache and CLI workflows now use Rust")
+        assert "Review updates" in record("Compare build inputs", proposal)[1]
+        with app(*args, "--library") as (old, old_url), app(*args, "--library") as (page, url):
+            old.goto(old_url)
+            old.locator(".idea").click()
+            old.locator("#codex").click()
+            expect(old.locator("#command")).to_contain_text("--evidence")
+            with recipient(old, "mcp", home, "--evidence") as proc:
+                rpc = mcp(proc)
+                old.locator("#release").click()
+                old.locator("#allow-return").click()
+                expect(old.locator("#terms")).to_contain_text("review ID")
+                packet = rpc(2, "tools/call", name="read_context", arguments={})["result"]
+                grant = json.loads(packet["content"][0]["text"])
+                assert grant["revision"] == 1 and grant["decision"] == "saved"
+                page.goto(url)
+                page.locator("#pending").click()
+                expect(page.locator("#difference")).to_contain_text("Changed · README.md")
+                expect(page.locator("#difference")).to_contain_text("Now:")
+                page.locator("#same").check()
+                page.screenshot(path=output / f"review-update-{width}.png")
+                page.locator("#advance").click()
+                expect(page.locator("#updates")).to_contain_text("Revision 2")
+                expect(page.locator("#kind")).to_contain_text("Saved")
+                expect(page.locator("#record")).to_contain_text(idea)
+                late = dict(review_id=grant["review_id"], idea_id=idea, revision=1,
+                            source="Test", observation="Late note")
+                assert rpc(3, "tools/call", name="add_evidence", arguments=late)["result"]["isError"]
+                assert rpc(4, "tools/call", name="read_context", arguments={})["result"]["isError"]
+        assert record("Compare build inputs", proposal)[1] == label
+        assert "Review updates" in record("Compare build inputs", "Show costs to billing admins.", "Costs")[1]
+        with app(*args, "--library") as (page, url):
+            page.goto(url)
+            page.locator("#pending").click()
+            expect(page.locator("#new-result")).to_contain_text("billing admins")
+            page.locator("#separate").click()
+            expect(page.locator(".idea")).to_have_count(2)
+            expect(page.locator("#kind")).to_contain_text("Active")
+            page.locator("#close").click()
+            page.locator("#library").click()
+            expect(page.locator(".idea")).to_have_count(1)
+            page.locator(".idea").click()
+            expect(page.locator("#record")).to_contain_text(idea)
+            expect(page.locator("#updates")).not_to_contain_text("Late note")
+            expect(page.locator("#updates")).to_contain_text("Before:")
+            page.screenshot(path=output / f"updated-project-{width}.png")
+            page.locator("#cli").click()
+            expect(page.locator("#command")).to_contain_text("needhound idea")
+            with recipient(page, "idea", home) as cli:
+                page.locator("#release").click()
+                assert cli.wait(timeout=5) == 0
+                packet = json.load(cli.stdout)
+                assert packet["idea_id"] == idea and packet["revision"] == 2
+                assert "updates" not in packet and "Explain cache misses" not in str(packet)
+            expect(page.locator("#back")).to_have_text("Done")
+            page.locator("#back").click()
+            expect(page.locator("#review")).to_have_count(0)
+            page.locator("#gap-review summary").click()
+            page.locator("#fix-source").fill("Build logs 3.1, cache key comparison")
+            page.locator("#check-gap").click()
+            expect(page.locator("#kind")).to_contain_text("Saved · Gap resolved")
+            expect(page.locator("#checks")).to_contain_text("Build logs 3.1")
+            page.locator("#close").click()
+            page.locator("#home").click()
+            expect(page.locator(".idea")).to_have_count(1)
+            expect(page.locator(".idea")).not_to_have_attribute("data-id", idea)
+        with app(*args, "--library") as (page, url):
+            page.goto(url)
+            page.locator("#library").click()
+            page.locator("#tabs").get_by_text("Resolved", exact=True).click()
+            page.locator(".idea").click()
+            expect(page.locator("#kind")).to_contain_text("Saved · Gap resolved")
+            page.locator("#gap-review summary").click()
+            page.locator("#check-gap").click()
+            expect(page.locator("#kind")).to_have_text("Recommendation · Saved")
+            expect(page.locator(".idea")).to_have_count(2)
+        with app(*args, "--results", project) as (page, url):
+            page.goto(url)
+            page.locator("#history button").last.click()
+            expect(page.locator("#title")).to_have_text("Explain cache misses")
+            page.locator("#decision").click()
+            expect(page.locator("#decision")).to_contain_text("saved")
+            page.locator("#export").click()
+            expect(page.locator("#command")).to_contain_text("needhound result")
+            with recipient(page, "result", home) as cli:
+                page.locator("#release").click()
+                assert cli.wait(timeout=5) == 0
+                packet = json.load(cli.stdout)
+                assert packet["idea_id"] == idea and packet["agent_claims"]["title"] == "Explain cache misses"
+                assert "saved" not in str(packet) and "Compare build inputs" not in str(packet)
+        print(f"{width}x{height}: explicit matches, stale grants, updated evidence and original CLI exports passed")
+
+
 if __name__ == "__main__":
     output = Path(sys.argv[1])
     output.mkdir(parents=True, exist_ok=True)
@@ -1056,4 +1310,5 @@ if __name__ == "__main__":
                 verify_github(browser, output, width, height, fixture, fixtures)
                 verify_discover(browser, output, width, height, fixture, fixtures)
                 verify_library(browser, output, width, height, fixtures)
+                verify_revisions(browser, output, width, height)
         browser.close()

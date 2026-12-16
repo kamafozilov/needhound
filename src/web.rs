@@ -223,6 +223,31 @@ fn library_router(host: &str, library: Library) -> Result<Router> {
             }),
         )
         .route(
+            "/library/check-gap",
+            axum::routing::post(
+                async |State(store): State<Store>, Json(check): Json<needhound::GapCheck>| {
+                    query(store, move |db| {
+                        db.check_gap(check).map_err(|_| StatusCode::CONFLICT)
+                    })
+                    .await
+                },
+            ),
+        )
+        .route(
+            "/library/review/{snapshot}",
+            put(
+                async |State(store): State<Store>,
+                       Path(snapshot): Path<String>,
+                       Json(choice): Json<needhound::Placement>| {
+                    query(store, move |db| {
+                        db.place(&snapshot, choice)
+                            .map_err(|_| StatusCode::CONFLICT)
+                    })
+                    .await
+                },
+            ),
+        )
+        .route(
             "/library/{id}",
             put(
                 async |State(store): State<Store>,
