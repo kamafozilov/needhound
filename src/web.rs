@@ -1,0 +1,205 @@
+use std::{
+    env,
+    net::Ipv4Addr,
+    sync::{Arc, Mutex},
+};
+
+use anyhow::{Context, Result};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Request, State},
+    http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::{get, put},
+};
+use needhound::{Idea, Library, Scope};
+use serde::Deserialize;
+use tokio::{net::TcpListener, runtime::Builder, task};
+
+#[cfg(test)]
+mod tests;
+
+pub fn serve_sample() -> Result<()> {
+    let home = env::home_dir().context("Cannot find your home directory")?;
+    let mut library = Library::open(&home.join(".needhound"))?;
+    library.seed_sample()?;
+    Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+            let host = listener.local_addr()?.to_string();
+            let app = router(&host, library)?;
+            println!("Open http://{host}/ in your browser. Press Ctrl+C to stop.");
+            axum::serve(listener, app).await?;
+            Ok(())
+        })
+}
+
+struct Session {
+    host: String,
+    origin: String,
+    token: String,
+}
+
+fn router(host: &str, library: Library) -> Result<Router> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes)?;
+    let session = Arc::new(Session {
+        host: host.to_owned(),
+        origin: format!("http://{host}"),
+        token: format!("{:032x}", u128::from_be_bytes(bytes)),
+    });
+    let api = Router::new()
+        .route("/ideas", get(ideas))
+        .route("/ideas/{id}/saved", put(save))
+        .layer(DefaultBodyLimit::max(1024))
+        .route_layer(middleware::from_fn_with_state(
+            session.clone(),
+            authenticate,
+        ))
+        .with_state(Arc::new(Mutex::new(library)));
+
+    Ok(Router::new()
+        .nest("/api", api)
+        .route("/", get(index))
+        .route(
+            "/app.css",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/css")],
+                    include_str!("../web/app.css"),
+                )
+            }),
+        )
+        .route(
+            "/app.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../web/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/inter-latin.woff2",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "font/woff2")],
+                    include_bytes!("../web/inter-latin.woff2").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/inter-license.txt",
+            get(async || include_str!("../web/inter-license.txt")),
+        )
+        .layer(middleware::from_fn_with_state(session.clone(), guard))
+        .with_state(session))
+}
+
+async fn index(State(session): State<Arc<Session>>) -> Html<String> {
+    Html(include_str!("../web/index.html").replace("{{session}}", &session.token))
+}
+
+fn exact(headers: &HeaderMap, name: &str, value: &str) -> bool {
+    headers.get_all(name).iter().eq([value])
+}
+
+async fn guard(State(session): State<Arc<Session>>, request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    if !exact(headers, "host", &session.host)
+        || request.uri().authority().is_some()
+        || ((!request.method().is_safe() || headers.contains_key(header::ORIGIN))
+            && !exact(headers, "origin", &session.origin))
+        || (headers.contains_key("sec-fetch-site")
+            && !exact(headers, "sec-fetch-site", "same-origin")
+            && !exact(headers, "sec-fetch-site", "none"))
+    {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
+    headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+    headers.insert(
+        "cross-origin-resource-policy",
+        "same-origin".parse().unwrap(),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        concat!(
+            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; ",
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        )
+        .parse()
+        .unwrap(),
+    );
+    response
+}
+
+async fn authenticate(
+    State(session): State<Arc<Session>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !exact(request.headers(), "x-needhound-session", &session.token) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
+type Store = Arc<Mutex<Library>>;
+type ApiResult<T> = Result<T, StatusCode>;
+const FAILURE: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
+
+async fn query<T: Send + 'static>(
+    store: Store,
+    operation: impl FnOnce(&Library) -> ApiResult<T> + Send + 'static,
+) -> ApiResult<Json<T>> {
+    task::spawn_blocking(move || {
+        let library = store.lock().map_err(|_| FAILURE)?;
+        operation(&library).map(Json)
+    })
+    .await
+    .map_err(|_| FAILURE)?
+}
+
+async fn ideas(State(store): State<Store>) -> ApiResult<Json<Vec<Idea>>> {
+    query(store, |library| {
+        library.ideas(Scope::Sample).map_err(|_| FAILURE)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    revision: i64,
+    saved: bool,
+}
+
+async fn save(
+    State(store): State<Store>,
+    Path(id): Path<String>,
+    Json(decision): Json<Decision>,
+) -> ApiResult<Json<Idea>> {
+    query(store, move |library| {
+        let read = || {
+            library
+                .idea(Scope::Sample, &id)
+                .map_err(|_| FAILURE)?
+                .ok_or(StatusCode::NOT_FOUND)
+        };
+        if read()?.revision != decision.revision {
+            return Err(StatusCode::CONFLICT);
+        }
+        library
+            .set_saved(Scope::Sample, &id, decision.revision, decision.saved)
+            .map_err(|_| FAILURE)?;
+        read()
+    })
+    .await
+}

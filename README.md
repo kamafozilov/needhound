@@ -4,11 +4,25 @@
 
 NeedHound is a local-first assistant for developers. Each recommendation should show the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-**What runs today:** an offline command-line demo built from source. It uses fictional data, not your projects, live sources or an AI service. There is no web app or agent integration yet.
+**What runs today:** a desktop web app with one sample idea and a separate command-line demo. Both use fictional data. Neither reads your projects, contacts live sources or calls an AI service.
+
+## Open the sample library
+
+Use stable Rust with Cargo and a C compiler for bundled SQLite. Run this from the repository root:
+
+```sh
+cargo run --locked -- serve --sample
+```
+
+Open the `http://127.0.0.1:…/` address printed in the terminal on the same computer. Select the Rivet idea to read both reports, compare KeyWatch and see what's missing. On wide screens the details start open. Choose **Save idea**, then check **Saved**.
+
+Press Ctrl+C to stop. Run the same command and open the newly printed address. The same idea stays saved until you choose **Unsave**. The first build needs network access unless dependencies are cached. After that, you can run the built `target/debug/needhound serve --sample` directly offline. No frontend tools or account are required.
+
+`--sample` loads the example once in a separate sample scope in `~/.needhound/needhound.sqlite3`. The browser does not store the library. Keep the service on this computer. Do not forward its port.
 
 ## Try the offline demo
 
-Use stable Rust with Cargo and a C compiler for bundled SQLite. Start at the repository root in a POSIX shell with Cargo's default target directory. The first build needs network access unless the dependencies are cached. The demo itself runs offline.
+To try the collection and analysis steps separately, start at the repository root in a POSIX shell with Cargo's default target directory.
 
 ```sh
 cargo build --locked
@@ -24,11 +38,11 @@ The first scan reports `2 new` and `1 added`. `Model calls: 1` means it used the
 
 `ideas` reads **Explain build cache misses between CI runs**, both reports and the comparison with KeyWatch from SQLite alone. The links are placeholders. The second scan reports `Model calls: 0. Ideas: unchanged.`
 
-`init --demo` creates `.needhound-demo/config.toml` and `.needhound-demo/library.sqlite3` in the temporary directory. It refuses to overwrite an existing directory. Stay there to repeat a scan or use a fresh directory to start over. Scans store results automatically. You can't rank, bookmark or dismiss ideas yet.
+`init --demo` creates `.needhound-demo/config.toml` and `.needhound-demo/library.sqlite3` in the temporary directory. It refuses to overwrite an existing directory. Stay there to repeat a scan or use a fresh directory to start over. The demo does not change the app's library.
 
 ## Where we're headed
 
-A desktop web app on localhost, with an offline library and no NeedHound account:
+The next steps for the local app:
 
 - **Improve a project.** Start with one local folder. Approve selected files, then review exactly what your agent could receive. Ask it for a recommendation or an explanation of what's missing. Read-only GitHub links will follow.
 - **Discover ideas.** Look for recurring problems in Ask HN and public GitHub issues without linking a project or sharing project data.
@@ -43,4 +57,4 @@ Do not include private conversations, personal data, or credentials.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The bundled [Inter](https://github.com/rsms/inter) font uses the [SIL Open Font License](web/inter-license.txt).
