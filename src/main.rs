@@ -5,6 +5,8 @@ use clap::{Parser, Subcommand};
 use needhound::{Record, demo};
 use rusqlite::{Connection, OpenFlags};
 
+mod web;
+
 const DIRECTORY: &str = ".needhound-demo";
 const CONFIG: &str = ".needhound-demo/config.toml";
 const DATABASE: &str = ".needhound-demo/library.sqlite3";
@@ -18,6 +20,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Serve the desktop app on this computer
+    Serve {
+        /// Load the fictional example in the local application library
+        #[arg(long, required = true)]
+        sample: bool,
+    },
     /// Create an isolated library in the current directory
     Init {
         /// Use synthetic issues, alternative documentation and model replies
@@ -34,6 +42,7 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     println!("Offline demo: all reports, links and model replies are fictional.");
     match cli.command {
+        Command::Serve { .. } => web::serve_sample()?,
         Command::Init { .. } => {
             fs::create_dir(DIRECTORY).with_context(|| {
                 format!("Cannot create {DIRECTORY}. If it exists, run needhound scan or use a clean directory")

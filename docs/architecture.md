@@ -1,16 +1,18 @@
 # NeedHound architecture
 
-The [offline demo](../README.md#try-the-offline-demo) is a Rust CLI. This design is for the [planned desktop web app](spec.md). The library must remain usable when every source and agent is offline.
+The [sample library](../README.md#open-the-sample-library) runs in a desktop browser. The [offline demo](../README.md#try-the-offline-demo) is a separate CLI workflow. The rest of the [product spec](spec.md) is a plan. The library must remain usable when every source and agent is offline.
 
 ## One local service
 
-Keep one Rust package. Run one process on demand, bind it to loopback only and open the user's browser. No hosted backend, always-on daemon, separate database server or additional runtime to install.
+Keep one Rust package. Run one process on demand and bind it to loopback only. The [sample service](../src/web.rs) prints the address to open in a browser. No hosted backend, always-on daemon, separate database server or additional runtime to install.
 
 - **Web:** Use Axum on Tokio for HTTP routing, request limits and shared authentication checks. Embed HTML, CSS and small JavaScript modules in the binary. Native controls and same-origin JSON requests are enough for lists, detail panels and forms. No frontend build chain or remote assets.
 - **Application:** Rust owns project identity, permissions, evidence checks, decisions and jobs. Keep routes thin. Later, a local MCP bridge over standard input/output and a CLI will call the same service with their own scoped credentials. Neither opens the database or inherits the browser session.
 - **Storage:** Keep `rusqlite` with bundled SQLite. Run blocking database work off the async request loop. Use short transactions and never hold one open while waiting for a source or agent. Bundling needs a C compiler at build time, not on the installed desktop.
 
 Loopback is not authentication. Check the exact Host and port. Require an unpredictable per-launch token for browser API calls. Check Origin on writes and protect against cross-site requests. Reject foreign origins, including other localhost ports. No permissive CORS, state-changing GETs or arbitrary file routes. Serve a restrictive content security policy. Render evidence and agent output as untrusted text, never HTML or instructions.
+
+The sample binds `127.0.0.1` on a port chosen by the OS. The page passes a random session value to the API in a request header, not in a URL or cookie. Only the sample scope is available. These checks keep other websites out. They do not protect against untrusted programs running on the same computer.
 
 ## One library
 
@@ -40,10 +42,19 @@ Commit each bounded page with its source checkpoint. That means **collected**, n
 Use isolated fixtures in automated checks. No personal accounts, paid services or live inference. A scripted MCP exchange is not a real client test.
 
 1. **Local foundation.** The [library tests](../tests/library.rs) check explicit seeding, stable IDs, evidence and decisions after reopening. [Storage tests](../src/library/tests.rs) cover isolation, failed writes and incompatible databases. CI checks formatting, build, lint and tests, including the offline demo.
-2. **First browser workflow, next.** Start one loopback service with a clean data directory. Browse the sample library, open a recommendation, inspect evidence, save it and restart offline. Verify the same ID and Saved state at 1440 × 900 (inline details) and 1024 × 768 (details closed until opened over the list). Test that a second website cannot read data, access files or change decisions.
+2. **First browser workflow.** The [HTTP tests](../src/web/tests.rs) check request boundaries, rejected writes and session renewal. The [browser check](../tests/browser.py) opens the sample at 1440 × 900 (inline details) and 1024 × 768 (overlay). It checks evidence, a second website on a different port, and the same ID and decision after restarting with a fresh browser profile.
 3. **Link one folder.** Verify cancellation reads nothing, excluded files stay private and the outgoing preview matches what can be shared. No agent needed yet.
 4. **First real recommendation.** Test one real client with a disposable profile and synthetic project first. Then verify the reviewed request and result through MCP, CLI and browser with one ID, no duplicate on retry and no cross-project access. Also test insufficient evidence.
 5. **Extend coverage.** Add read-only GitHub linking and independent Discover. Then complete shared decisions, agent evidence updates and [quality checks](spec.md#measuring-quality-and-speed). Before public preview, add activity, settings, recovery, Manual and Review first schedules. Test installation, upgrade and removal on supported desktops. Publish tested client versions and limits.
+
+To repeat the optional browser check on Linux, install `uv` and Chromium (`chromium` on `PATH`). From the repository root:
+
+```sh
+cargo build --locked
+uv run --with playwright==1.66.0 tests/browser.py target/screenshots
+```
+
+Only the test needs Playwright. It uses temporary home directories, blocks external page requests and writes three PNGs to the output directory.
 
 ## Integration limits and later work
 

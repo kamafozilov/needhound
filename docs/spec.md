@@ -1,6 +1,6 @@
 # NeedHound product spec
 
-This is the plan, not a list of shipped features. The [offline demo](../README.md#try-the-offline-demo) uses fixed examples.
+This is the plan, not a list of shipped features. The [sample library](../README.md#open-the-sample-library) and [offline demo](../README.md#try-the-offline-demo) use fixed examples.
 
 NeedHound helps a developer decide **what is worth building and why**. It runs on their computer and opens a desktop web app on localhost. Opening the app reads the local library. It does not scan projects, contact outside services or require an account with NeedHound.
 
