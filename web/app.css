@@ -181,7 +181,37 @@ footer p { color: #ffbbaf; font-size: 13px; }
 .bookmarked { background: #252d45; border-color: transparent; color: var(--accent); }
 .bookmarked svg { fill: currentColor; }
 
-.personal nav { overflow-y: auto; }
+nav:has(#settings) { display: flex; flex-direction: column; overflow-y: auto; }
+nav:has(#settings) > * { flex: none; }
+#settings { margin: auto 0 10px; position: sticky; bottom: 10px; background: var(--panel); box-shadow: 0 10px var(--panel); }
+#settings:hover, #settings:focus-visible { background: var(--selected); color: var(--accent); }
+#access {
+  position: fixed; inset: 0; margin: auto;
+  width: 660px; height: fit-content; max-height: calc(100dvh - 48px);
+  border: 1px solid var(--line); border-radius: 12px;
+}
+#access::backdrop { background: rgb(0 0 0 / 60%); }
+#access header { height: 62px; padding: 0 22px 0 28px; }
+#access h1 { color: var(--text); }
+#access article { padding: 18px 28px 26px; }
+#access .origin { justify-content: space-between; color: var(--muted); }
+#access section { margin-top: 22px; }
+#access p { margin-top: 5px; line-height: 21px; }
+#access p:not(.accent) { color: #c1c1cb; }
+#access #permission-time { color: var(--accent); }
+#access section:has(> p:empty) { display: none; }
+#access-state { display: flex; align-items: center; gap: 22px; margin-top: 12px; }
+#access-state > div { flex: 1; }
+#access-state button { height: 38px; padding-inline: 14px; background: #303036; border-radius: 6px; font-weight: 500; }
+#access-state button:hover { background: #3b3b42; }
+#access-state:has(+ details:not([hidden])) button { background: #40272b; color: #ffb7ba; }
+#access-state:has(+ details:not([hidden])) button:hover { background: #552e35; }
+#check-access { padding: 6px; border-radius: 4px; }
+#access summary { cursor: pointer; color: var(--accent); font-size: 13px; margin-top: 10px; }
+#access pre { max-height: 20dvh; overflow: auto; white-space: pre-wrap; background: #111113; padding: 12px; border-radius: 6px; font: 13px/19px monospace; }
+#access #access-message:not(:empty) { margin-top: 12px; color: var(--accent); }
+#access .privacy { font-size: 13px; }
+#access .privacy b { font-weight: 500; }
 .personal nav span, .personal h1, .personal .idea :is(.project, strong, .observation), #notice span {
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -586,6 +616,9 @@ article #result #recorded { margin-top: 0; }
 #checks select { margin-top: 12px; }
 
 @media (max-width: 1199px) {
+  #access article { padding-block: 10px 18px; }
+  #access section { margin-top: 16px; }
+  #access pre { max-height: 14dvh; }
   .personal .idea { grid-template-columns: 146px minmax(0, 1fr) auto; }
   .lead { padding-block: 10px; gap: 3px; }
   .idea {

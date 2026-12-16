@@ -1,3 +1,5 @@
+import { settings, timeLeft } from "/access.js";
+
 const $ = selector => document.querySelector(selector);
 const compact = matchMedia("(max-width: 1199px)");
 const panel = $("#details");
@@ -495,12 +497,12 @@ function render(id) {
   $("#pending").onclick = () => matchResults(queue);
   $("h1").textContent = project?.name ?? $(`#${view}`).title;
   document.title = `${$("h1").textContent} | NeedHound`;
-  for (const button of document.querySelectorAll("nav > button[id]")) {
+  for (const button of document.querySelectorAll("nav > button[id]:not(#settings)")) {
     button.setAttribute("aria-pressed", button.id === view);
   }
-  for (const button of document.querySelectorAll("#linked ~ button")) button.remove();
+  for (const button of document.querySelectorAll("#linked ~ button:not(#settings)")) button.remove();
   $("#linked").hidden = !projects.length;
-  $("nav").append(...projects.map(p => projectButton(p, true)));
+  $("#settings").before(...projects.map(p => projectButton(p, true)));
   $("#start").hidden = true;
   $("#tabs").replaceChildren();
   $("#status").textContent = "";
@@ -563,6 +565,13 @@ function busy(value) {
 
 const sharing = "/agent/share";
 
+function blockSharing() {
+  $("#codex").hidden = $("#cli").hidden = true;
+  $("#sharing-blocked").hidden = false;
+}
+
+settings("/api/library/agent", "library", { blocked: blockSharing });
+
 async function share(idea, recipient) {
   busy(true);
   notice.hidden = true;
@@ -570,8 +579,9 @@ async function share(idea, recipient) {
     const target = targetFor(idea);
     const { offer, context } = await request(sharing, { target, recipient }, "POST");
     review(offer, context);
-  } catch {
-    notify("Could not start sharing. Reload to check for an existing connection or a changed idea.");
+  } catch (error) {
+    if (error.message === "423") blockSharing();
+    else notify("Could not start sharing. Check Settings for another review or refresh the idea.");
   } finally {
     busy(false);
   }
@@ -584,11 +594,10 @@ function review(offer, context) {
   const agent = recipient === "evidence";
   const name = agent ? "Codex" : "CLI";
   let timer, generation = 0;
-  $("#destination").textContent = context ? `Share one idea with ${name}` : `Existing ${name} connection`;
+  $("#destination").textContent = `Share one idea with ${name}`;
   $("#privacy").textContent = agent ?
     "Includes your current decision. Codex may retain this text or send it to a provider. Charges are unknown. Closing this tab does not revoke access." :
     "One print of this idea, including your decision. Use a private terminal. No updates allowed.";
-  $("#packet").hidden = !context;
   $("#packet pre").textContent = JSON.stringify(context, null, 2);
   $("#instructions").textContent = agent ?
     "Run in an empty folder. Verify the bridge PID and its Codex parent before sharing." :
@@ -601,16 +610,17 @@ function review(offer, context) {
   function show(status) {
     offer = status;
     const { pid, ended, released, returning, result } = status;
-    $("#connection").textContent = pid ? `${name} bridge · PID ${pid}` : "Waiting for a connection";
-    release.hidden = !context || ended || released;
+    $("#connection").textContent = ended ? "Connection ended" : pid ?
+      `${agent ? "Local MCP" : "CLI"} · PID ${pid}${released ? ` · ${timeLeft(status)}` : ""}` : "Waiting for a connection";
+    release.hidden = status.stale || ended || released;
     release.disabled = !pid;
-    allow.hidden = !agent || !context || !released || ended || returning;
+    allow.hidden = !agent || status.stale || !released || ended || returning;
     allow.disabled = false;
     back.textContent = ended ? "Done" : released ? "Revoke access" : "Cancel";
-    $("#terms").textContent = result ? (result.inserted ? "Note recorded. Your decision is unchanged." :
+    $("#terms").textContent = status.stale ? "Review out of date. End this connection and refresh the idea." :
+      result ? (result.inserted ? "Note recorded. Your decision is unchanged." :
       "Already recorded. No changes.") :
       ended ? "Connection ended." :
-      !context ? "End this connection before starting a new review." :
       returning ? "One note allowed. Ask Codex to call read_context again for a review ID, then add_evidence." :
       released && agent ? "Read only. You can also let this connection add one unverified note before the same deadline. It cannot change your decision." :
       released ? "Waiting for delivery." : "Nothing shared yet.";
@@ -737,7 +747,7 @@ $("#close").onclick = () => {
   row?.focus();
 };
 document.onkeydown = event => {
-  if (event.key === "Escape" && panel.open && !$("#review") && !$("#match") && !$("#activity-log")) {
+  if (event.key === "Escape" && panel.open && !$("#review") && !$("#match") && !$("#activity-log") && !$("#access")) {
     event.preventDefault();
     $("#close").click();
   }
@@ -761,7 +771,10 @@ $("#refresh").onclick = async () => {
     busy(false);
   }
 };
-$("#refresh").click();
+await $("#refresh").onclick();
 request(sharing).then(offer => {
-  if (offer && !$("#review")) review(offer);
-}).catch(() => notify("Could not check sharing. Stop the service to end any active access."));
+  if (offer && !$("dialog:modal")) $("#settings").click();
+}).catch(error => {
+  if (error.message === "423") blockSharing();
+  else notify("Could not check sharing. Stop the service to end any active access.");
+});

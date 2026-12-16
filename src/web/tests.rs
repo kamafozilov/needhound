@@ -294,6 +294,18 @@ mod local {
         );
         let prepared = send(&app, authenticated(), &body, StatusCode::OK);
         assert!(!prepared.contains("aaa") && !prepared.contains(id));
+        send(&app, get("/api/access"), "", StatusCode::FORBIDDEN);
+        let inspection = send(
+            &app,
+            get("/api/access").header(SESSION, &session),
+            "",
+            StatusCode::OK,
+        );
+        let access: Value = serde_json::from_str(&inspection)?;
+        assert_eq!(access["context"]["project_id"], id);
+        assert_eq!(access["offer"]["released"], false);
+        assert_eq!(access["mode"], "folder");
+        assert!(!inspection.contains("repo"));
         let revoke = Request::delete("/api/share")
             .header("host", HOST)
             .header("content-type", "application/json")
@@ -400,6 +412,70 @@ fn browser_boundary_applies_to_pages_and_api_calls() -> Result<()> {
         send(
             &app,
             get(path).header(SESSION, &session),
+            "",
+            StatusCode::NOT_FOUND,
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn only_the_personal_launch_can_block_new_reviews() -> Result<()> {
+    let dir = tempdir()?;
+    let open = || Library::open(dir.path());
+    let app = library_router(HOST, open()?)?;
+    let session = token(&app);
+    let path = "/api/library/agent/access";
+    let block = || {
+        Request::put(path)
+            .header("host", HOST)
+            .header("content-type", "application/json")
+    };
+    send(&app, get(path), "", StatusCode::FORBIDDEN);
+    send(
+        &app,
+        block().header("origin", ORIGIN),
+        "true",
+        StatusCode::FORBIDDEN,
+    );
+    send(
+        &app,
+        block().header(SESSION, &session),
+        "true",
+        StatusCode::FORBIDDEN,
+    );
+    let authorized = || block().header("origin", ORIGIN).header(SESSION, &session);
+    send(&app, authorized(), "true", StatusCode::NO_CONTENT);
+    send(&app, authorized(), "false", StatusCode::CONFLICT);
+    let inspect = |router: &Router, expected| {
+        let response = send(
+            router,
+            get(path).header(SESSION, token(router)),
+            "",
+            StatusCode::OK,
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&response).unwrap()["blocked"],
+            expected
+        );
+    };
+    inspect(&app, true);
+    inspect(&library_router(HOST, open()?)?, false);
+    let discover = super::discover::router(HOST, open()?)?;
+    send(
+        &discover,
+        Request::put("/api/discover/agent/access")
+            .header("host", HOST)
+            .header("origin", ORIGIN)
+            .header(SESSION, token(&discover)),
+        "true",
+        StatusCode::METHOD_NOT_ALLOWED,
+    );
+    for other in [discover, router(HOST, open()?)?] {
+        send(
+            &other,
+            get(path).header(SESSION, token(&other)),
             "",
             StatusCode::NOT_FOUND,
         );

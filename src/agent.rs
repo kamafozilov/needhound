@@ -96,7 +96,11 @@ pub struct Status {
     pid: Option<i32>,
     released: bool,
     ended: bool,
+    seconds_left: Option<u64>,
+    stale: bool,
     returning: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evidence_ids: Option<Vec<String>>,
     conflict: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     result: Option<serde_json::Value>,
@@ -113,6 +117,9 @@ pub struct Approval<T = Context> {
 
 trait Permit: Send + Sync {
     fn payload(&self) -> &[u8];
+    fn evidence_ids(&self) -> Option<Vec<String>> {
+        None
+    }
     fn submit(&self, gate: &Mutex<Gate>, bytes: &[u8]) -> Result<()>;
 }
 
@@ -172,16 +179,24 @@ impl<T: Serialize + PartialEq> Offer<T> {
 
     pub fn status(&self) -> Status {
         let gate = self.gate.lock().unwrap();
+        let left = gate.expires.map(|end| end.saturating_sub(now()));
         Status {
             channel: self.channel.clone(),
             recipient: self.recipient,
             pid: gate.pid,
             released: gate.expires.is_some(),
-            ended: self.task.is_finished() || gate.expires.is_some_and(|end| now() >= end),
+            ended: self.task.is_finished() || left == Some(Duration::ZERO),
+            seconds_left: left.map(|d| d.as_secs() + u64::from(d.subsec_nanos() != 0)),
+            stale: false,
             returning: gate.permit.is_some(),
+            evidence_ids: gate.permit.as_ref().and_then(|p| p.evidence_ids()),
             conflict: gate.conflict,
             result: gate.result.clone(),
         }
+    }
+
+    pub fn preview(&self) -> &T {
+        &self.context
     }
 
     fn matches(&self, gate: &Gate, approval: &Approval<T>) -> bool {

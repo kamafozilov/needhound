@@ -69,6 +69,8 @@ The [local service](../src/agent.rs) listens on a Linux abstract Unix socket for
 
 The [stdio MCP tool](../src/agent/mcp.rs) takes no arguments. Each read checks the live connection and a five-minute deadline including suspend time. The CLI uses the same response and requires its own approval for a single delivery. Ending a review closes the connection. A new connection cannot inherit approval. Revocation stops new reads, not delivery already in progress. Closing the browser does not stop the service. Reload to revoke or stop it in the terminal.
 
+The authenticated [access panel](../web/access.js) reads this launch’s offer, reviewed content and remaining time from the service. It cannot grant access. Revocation names the original channel, never a replacement. Only `--library` can block new sharing reviews, under the same lock that creates them and only with no open review. Neither grants nor the block persist across launches.
+
 ## Optional result
 
 `mcp --report` advertises `submit_result` but grants no write. Only after a read release can a separate browser approval bind a return to that connection, PID, recipient, project, draft and evidence IDs. The [service](../src/agent/report.rs) matches whole draft lines to observations from the approved read. A subsequent `read_context` adds only their file names as IDs and a fresh review ID. No other files, history, tools or stored ideas are available through MCP.
@@ -126,7 +128,7 @@ Use isolated fixtures in automated checks. No personal accounts, paid services o
 4. **First recommendation path.** Codex CLI 0.178.0 read a synthetic draft and returned a scripted result via the [app-server](https://learn.chatgpt.com/docs/app-server) `mcpServer/tool/call` interface in a disposable, signed-out profile. This checks client transport, not the interactive UI, live inference or quality.
 5. **Extend coverage.** [GitHub tests](../src/github/tests.rs) check fixed endpoints, public visibility, tree modes and content integrity. [HTTP tests](../src/web/tests/github.rs) cover cancellation and partial failure. [Discover tests](../src/web/tests/discover.rs) cover public queries, copies and recovery. [Agent tests](../src/agent/tests.rs) cover separate approval and stale reviews.
 6. **Shared decisions.** Chromium checks identity, decisions, notes, gap checks and original exports across revisions and restarts. Codex CLI 0.178.0 also read a synthetic saved idea and returned one scripted note through its signed-out app-server. [Home quality](#home-quality) uses fixed cases.
-7. **Public preview.** Chromium interrupts a search between sources, opens Activity offline and checks the retry scope. Settings, Manual and Review first schedules, installation and removal tests on supported desktops and tested client limits are still planned.
+7. **Public preview.** Chromium interrupts a search between sources, opens Activity offline, checks the retry scope and tests sharing controls across tabs and launches. Manual and Review first schedules, installation and removal tests on supported desktops and tested client limits are still planned.
 
 To repeat the optional browser check on Linux, install `uv` and Chromium (`chromium` on `PATH`). From the repository root:
 

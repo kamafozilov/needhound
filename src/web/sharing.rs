@@ -10,44 +10,77 @@ pub(super) enum Scope {
 
 struct Sharing {
     store: Store,
-    offer: Mutex<Option<AnalysisOffer>>,
+    slot: Mutex<Slot>,
+}
+
+#[derive(Default)]
+struct Slot {
+    offer: Option<AnalysisOffer>,
+    blocked: bool,
 }
 
 pub(super) fn router(store: Store, scope: Scope) -> Router {
     let share = get(status).put(release).delete(revoke);
-    let share = match scope {
-        Scope::Discover => share.post(prepare_discover),
-        Scope::Idea => share.post(prepare_idea),
+    let (share, settings) = match scope {
+        Scope::Discover => (share.post(prepare_discover), get(access)),
+        Scope::Idea => (share.post(prepare_idea), get(access).put(block)),
     };
     Router::new()
+        .route("/access", settings)
         .route("/share", share)
         .route("/return", put(allow_return))
         .layer(DefaultBodyLimit::max(32768))
         .with_state(Arc::new(Sharing {
             store,
-            offer: Mutex::default(),
+            slot: Mutex::default(),
         }))
 }
 
 async fn status(State(app): State<Arc<Sharing>>) -> ApiResult<Json<Option<Status>>> {
-    Ok(Json(
-        app.offer
-            .lock()
-            .map_err(|_| FAILURE)?
-            .as_ref()
-            .map(AnalysisOffer::status),
-    ))
+    query(app.store.clone(), move |db| {
+        let slot = app.slot.lock().map_err(|_| FAILURE)?;
+        if slot.blocked {
+            return Err(StatusCode::LOCKED);
+        }
+        Ok(slot.offer.as_ref().map(|offer| offer.checked_status(db)))
+    })
+    .await
+}
+
+async fn access(State(app): State<Arc<Sharing>>) -> ApiResult<Json<Value>> {
+    query(app.store.clone(), move |db| {
+        let slot = app.slot.lock().map_err(|_| FAILURE)?;
+        let offer = slot.offer.as_ref();
+        Ok(json!({
+            "blocked": slot.blocked,
+            "offer": offer.map(|o| o.checked_status(db)),
+            "context": offer.map(AnalysisOffer::preview),
+        }))
+    })
+    .await
+}
+
+async fn block(State(app): State<Arc<Sharing>>, Json(block): Json<bool>) -> ApiResult<StatusCode> {
+    let mut slot = app.slot.lock().map_err(|_| FAILURE)?;
+    if !block || slot.offer.is_some() {
+        return Err(StatusCode::CONFLICT);
+    }
+    slot.blocked = true;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 impl Sharing {
     fn prepare(&self, start: impl FnOnce() -> Result<AnalysisOffer>) -> ApiResult<Value> {
-        let mut slot = self.offer.lock().map_err(|_| FAILURE)?;
-        if slot.is_some() {
+        let mut slot = self.slot.lock().map_err(|_| FAILURE)?;
+        if slot.blocked {
+            return Err(StatusCode::LOCKED);
+        }
+        if slot.offer.is_some() {
             return Err(StatusCode::CONFLICT);
         }
         let offer = start().map_err(|_| FAILURE)?;
         let preview = json!({"offer":offer.status(),"context":offer.preview()});
-        *slot = Some(offer);
+        slot.offer = Some(offer);
         Ok(preview)
     }
 }
@@ -111,8 +144,8 @@ async fn grant(
     returning: bool,
 ) -> ApiResult<Json<Status>> {
     query(app.store.clone(), move |db| {
-        let slot = app.offer.lock().map_err(|_| FAILURE)?;
-        let offer = slot.as_ref().ok_or(StatusCode::GONE)?;
+        let slot = app.slot.lock().map_err(|_| FAILURE)?;
+        let offer = slot.offer.as_ref().ok_or(StatusCode::GONE)?;
         offer
             .approve(db, approval, returning)
             .map_err(|_| StatusCode::CONFLICT)?;
@@ -131,10 +164,17 @@ async fn revoke(
     State(app): State<Arc<Sharing>>,
     Json(request): Json<Revocation>,
 ) -> ApiResult<StatusCode> {
-    let mut slot = app.offer.lock().map_err(|_| FAILURE)?;
-    if slot.as_ref().ok_or(StatusCode::GONE)?.status().channel != request.channel {
+    let mut slot = app.slot.lock().map_err(|_| FAILURE)?;
+    if slot
+        .offer
+        .as_ref()
+        .ok_or(StatusCode::GONE)?
+        .status()
+        .channel
+        != request.channel
+    {
         return Err(StatusCode::CONFLICT);
     }
-    slot.take();
+    slot.offer.take();
     Ok(StatusCode::NO_CONTENT)
 }

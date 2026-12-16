@@ -74,7 +74,8 @@ pub(super) fn github(host: &str, target: github::Target, directory: PathBuf) -> 
 
 fn review(host: &str, pending: Pending, directory: PathBuf) -> Result<Router> {
     let mut actions = get(scope).post(approve).delete(cancel);
-    if matches!(pending, Pending::Repository(_)) {
+    let remote = matches!(pending, Pending::Repository(_));
+    if remote {
         actions = actions.put(check);
     }
     let project = Project {
@@ -95,7 +96,7 @@ fn review(host: &str, pending: Pending, directory: PathBuf) -> Result<Router> {
             axum::routing::post(prepare).layer(axum::extract::DefaultBodyLimit::max(16384)),
         )
         .with_state(Arc::new(project));
-    page(host, api, slot)
+    page(host, api, slot, if remote { "github" } else { "folder" })
 }
 
 pub(super) fn results(host: &str, id: &str, directory: PathBuf) -> Result<Router> {
@@ -144,14 +145,26 @@ pub(super) fn results(host: &str, id: &str, directory: PathBuf) -> Result<Router
             axum::routing::post(export).layer(axum::extract::DefaultBodyLimit::max(16384)),
         )
         .with_state((results, slot.clone()));
-    page(host, api, slot)
+    page(host, api, slot, "results")
 }
 
-fn page<T>(host: &str, api: Router, slot: Slot<T>) -> Result<Router>
+fn page<T>(host: &str, api: Router, slot: Slot<T>, mode: &'static str) -> Result<Router>
 where
     T: DeserializeOwned + Serialize + PartialEq + Send + 'static,
 {
     let sharing = Router::new()
+        .route(
+            "/access",
+            get(move |State(slot): State<Slot<T>>| async move {
+                let slot = slot.lock().map_err(|_| FAILURE)?;
+                let offer = slot.as_ref();
+                Ok::<_, StatusCode>(Json(serde_json::json!({
+                    "mode": mode,
+                    "offer": offer.map(Offer::status),
+                    "context": offer.map(Offer::preview),
+                })))
+            }),
+        )
         .route(
             "/share",
             get(status::<T>)

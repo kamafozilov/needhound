@@ -86,6 +86,12 @@ impl AnalysisOffer {
         self.offer.status()
     }
 
+    pub fn checked_status(&self, db: &Library) -> Status {
+        let mut status = self.status();
+        status.stale = !status.ended && !self.source.reviewed.active(db);
+        status
+    }
+
     pub fn preview(&self) -> &Value {
         &self.offer.context
     }

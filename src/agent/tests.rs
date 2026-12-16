@@ -106,6 +106,7 @@ async fn one_idea_per_connection_and_one_note_per_live_approval() -> Result<()> 
                         "revision":1, "version":0, "action":"dismiss"
                     }))?
                 )?);
+                assert!(offer.checked_status(&writer).stale);
                 assert!(submit(&mut socket, &bytes).await?.is_none());
                 assert!(read(&mut socket).await.is_err());
             }
@@ -391,6 +392,13 @@ async fn return_is_separate_exact_and_expires_or_revokes_with_the_read() -> Resu
         assert!(allow(request).is_err());
         let released: Value = serde_json::from_str(&read(&mut bridge).await?.unwrap())?;
         assert_eq!(released["evidence_ids"], json!(["README.md"]));
+        let status = serde_json::to_value(offer.status())?;
+        assert_eq!(status["evidence_ids"], released["evidence_ids"]);
+        assert!(
+            !status
+                .to_string()
+                .contains(released["review_id"].as_str().unwrap())
+        );
         assert!(!released.to_string().contains("Scripts: 2."));
         let body = serde_json::to_vec(&json!({
             "review_id":released["review_id"],
@@ -420,6 +428,7 @@ fn context() -> Context {
 #[tokio::test]
 async fn release_is_exact_single_recipient_and_checked_on_each_read() -> Result<()> {
     let offer = Offer::prepare(Recipient::Codex, context())?;
+    assert!(offer.status().seconds_left.is_none());
     let approval = || Approval {
         channel: offer.channel.clone(),
         recipient: Recipient::Codex,
@@ -456,6 +465,7 @@ async fn release_is_exact_single_recipient_and_checked_on_each_read() -> Result<
     assert!(!offer.release(other));
     assert!(read(&mut bridge).await?.is_none());
     assert!(offer.release(approval()));
+    assert!(matches!(offer.status().seconds_left, Some(1..=300)));
     assert!(!offer.release(approval()));
     for _ in 0..2 {
         assert_eq!(
@@ -465,6 +475,7 @@ async fn release_is_exact_single_recipient_and_checked_on_each_read() -> Result<
     }
     offer.gate.lock().unwrap().expires = Some(now());
     assert!(offer.status().ended);
+    assert_eq!(offer.status().seconds_left, Some(0));
     assert!(read(&mut bridge).await.is_err());
     assert!(!offer.release(approval()));
     Ok(())
