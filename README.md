@@ -4,7 +4,7 @@
 
 NeedHound is a local-first assistant for developers. It will look for recurring problems in the repositories and communities you follow, check what other tools already solve, and suggest projects that fill the gaps.
 
-**Status:** This repository contains the [specification for the first release](docs/spec.md). There is no CLI to install yet.
+**Status:** Read the [first release specification](docs/spec.md) and [technical design](docs/architecture.md). There is no CLI to install yet.
 
 ## What an idea looks like
 
