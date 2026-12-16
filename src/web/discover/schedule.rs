@@ -1,42 +1,8 @@
 use super::*;
+use crate::web::runner::{boot, now};
 use axum::routing::post;
 use jiff::Timestamp;
-use rustix::time::{ClockId, clock_gettime};
 use std::time::Duration;
-
-fn boot() -> Duration {
-    clock_gettime(ClockId::Boottime).try_into().unwrap()
-}
-
-fn suspended() -> Duration {
-    boot().saturating_sub(clock_gettime(ClockId::Monotonic).try_into().unwrap())
-}
-
-fn now() -> i64 {
-    Timestamp::now().as_second()
-}
-
-pub(crate) fn run_schedules() -> Result<()> {
-    let home = env::home_dir().context("Cannot find your home directory")?;
-    let db = project::private_library(&home.join(".needhound"))?;
-    let mut started = now();
-    let mut slept = suspended();
-    let fetch = public::anonymous();
-    println!(
-        "Checking approved Discover schedules. Ctrl+C stops this runner, not saved schedules."
-    );
-    loop {
-        let current = suspended();
-        if current.abs_diff(slept) > Duration::from_millis(100) {
-            started = now() + 1;
-        }
-        slept = current;
-        tick(&db, started, &fetch, now, || {
-            suspended().abs_diff(slept) > Duration::from_millis(100)
-        })?;
-        std::thread::sleep(std::time::Duration::from_secs(5));
-    }
-}
 
 pub(in crate::web) fn tick(
     db: &Library,
@@ -49,7 +15,7 @@ pub(in crate::web) fn tick(
         if interrupted() {
             break;
         }
-        let Some(job) = db.claim_topic(&topic, started, clock())? else {
+        let Some(job) = db.claim_topic_at(&topic, started, &clock)? else {
             continue;
         };
         let claimed = boot();
@@ -80,7 +46,9 @@ pub(in crate::web) fn tick(
         if interrupted() {
             break;
         }
-        db.finish_topic(job, pages, clock())?;
+        db.finish_topic_at(job, pages, || {
+            (!interrupted() && boot() - claimed < Duration::from_secs(180)).then(&clock)
+        })?;
     }
     Ok(())
 }

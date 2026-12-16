@@ -73,7 +73,7 @@ pub struct GitHubRevision {
 }
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"NHND");
-const VERSION: i32 = 11;
+const VERSION: i32 = 12;
 const ANALYSES: &str = "CREATE TABLE discover_analyses (
         reference TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
         topic TEXT NOT NULL,
@@ -198,6 +198,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
         if version >= 11 {
             schema.push(schedule::SCHEMA);
         }
+        if version >= 12 {
+            schema.push(schedule::PROJECT_REVIEWS);
+        }
         let definitions = tx
             .prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")?
             .query_map([], |r| r.get::<_, String>(0))?
@@ -248,6 +251,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if version < 11 {
         tx.execute_batch(schedule::SCHEMA)?;
+    }
+    if version < 12 {
+        tx.execute_batch(schedule::PROJECT_REVIEWS)?;
         tx.pragma_update(None, "user_version", VERSION)?;
     }
     tx.commit()?;
@@ -314,6 +320,38 @@ impl Library {
         files: &[&str],
         read: Option<(Option<i64>, usize)>,
     ) -> Result<String> {
+        self.save_link(source, files, read, None).map(|(id, _)| id)
+    }
+
+    pub fn link_review(
+        &mut self,
+        source: ReadSource<'_>,
+        attempt: Option<i64>,
+        skipped: usize,
+        scope: schedule::ProjectScope,
+        facts: &[String],
+    ) -> Result<schedule::ReviewedProject> {
+        let files = scope.files.iter().map(String::as_str).collect::<Vec<_>>();
+        let (id, revision) = self.save_link(
+            source,
+            &files,
+            Some((attempt, skipped)),
+            Some((&scope, facts)),
+        )?;
+        Ok(schedule::ReviewedProject {
+            id,
+            revision,
+            scope,
+        })
+    }
+
+    fn save_link(
+        &mut self,
+        source: ReadSource<'_>,
+        files: &[&str],
+        read: Option<(Option<i64>, usize)>,
+        review: Option<(&schedule::ProjectScope, &[String])>,
+    ) -> Result<(String, i64)> {
         ensure!(!files.is_empty(), "Invalid link");
         let tx = self
             .db
@@ -349,8 +387,9 @@ impl Library {
         if let Some((attempt, skipped)) = read {
             activity::complete(&tx, &id, attempt, files.len(), skipped)?;
         }
+        let revision = schedule::record(&tx, &id, source, review)?;
         tx.commit()?;
-        Ok(id)
+        Ok((id, revision))
     }
 
     pub fn ideas(&self, scope: Scope) -> Result<Vec<Idea>> {

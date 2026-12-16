@@ -87,6 +87,36 @@ function activityRow(item, dialog) {
       failed: "File read failed",
     };
     line(read ? status[read.status] : "No read history", instant(read?.updated), read && read.status !== "complete");
+    const s = item.schedule;
+    if (s.version) {
+      const mode = s.scope_changed ? "Paused · Scope changed" : s.hours ? `Review first · Every ${s.hours}h` : "Manual";
+      line(mode, null, s.scope_changed);
+      if (s.status) line(`Schedule · ${s.status}`, s.updated * 1000, s.pending || s.status.startsWith("Paused"));
+      if (s.status === "Unfinished") row.append(element("p", "The read may still be running or was interrupted. A claimed slot is not replayed."));
+      if (s.pending) row.append(element("p", "Inspect or discard offline before another read:"),
+        element("code", `needhound serve --draft ${project_id}`));
+      if (s.hours) {
+        if (!s.pending && !s.scope_changed) {
+          const label = s.due * 1000 < Date.now() ? "Last due" : "Next slot";
+          row.append(element("p", `${label}: ${localDate.format(s.due * 1000)} · Separate runner required:`),
+            element("code", "needhound run-schedules --projects"));
+        }
+        const stop = element("button", "Switch to Manual");
+        stop.className = "accent";
+        stop.onclick = async () => {
+          stop.disabled = true;
+          try {
+            await request(`/schedule/${project_id}/${s.version}`, undefined, "DELETE");
+            const fresh = (await request("/activity")).find(entry => entry.project_id === project_id);
+            Object.assign(item, fresh);
+            row.replaceWith(activityRow(item, dialog));
+          } catch {
+            stop.textContent = "Could not confirm. Reopen Activity.";
+          }
+        };
+        row.append(stop);
+      } else if (!s.pending) row.append(element("p", "Start a new project review to approve another schedule."));
+    }
   } else {
     const s = item.schedule;
     if (s.version) {

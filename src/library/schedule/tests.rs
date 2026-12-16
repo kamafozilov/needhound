@@ -35,19 +35,111 @@ fn enabled(path: &Path) -> Result<Library> {
 }
 
 #[test]
+fn v11_preserves_a_pending_topic_and_stopped_history_without_project_consent() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = enabled(dir.path())?;
+    let project = db.link_folder("identity", &dir.path().join("private"), &["README.md"])?;
+    let outcome = Outcome::Recommendation {
+        recommendation: demo::sample()?,
+    };
+    let result = db
+        .record_result(&project, &[1; 32], outcome, || Ok(()))?
+        .unwrap();
+    let idea = result.idea_id.as_ref().unwrap();
+    db.set_saved(Scope::Personal, idea, 1, true)?;
+    let before = db.personal()?;
+    let due = START + STEP;
+    let job = db.claim_topic(TOPIC, START, due)?.unwrap();
+    db.finish_topic(job, reports("B"), due)?;
+    let version = db.schedule(TOPIC)?.version;
+    db.stop_schedule(TOPIC, version)?;
+    db.db
+        .execute_batch("DROP TABLE project_reviews; PRAGMA user_version=11")?;
+    drop(db);
+    let db = Library::open(dir.path())?;
+    assert_eq!(
+        db.db
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
+        12
+    );
+    let state = db.schedule(TOPIC)?;
+    assert!(state.pending && matches!(state.mode, Mode::Manual));
+    assert_eq!(
+        db.pending_collection(TOPIC, state.version)?
+            .reports()
+            .next()
+            .unwrap()
+            .title,
+        "B"
+    );
+    assert_eq!(
+        db.search(TOPIC)?
+            .complete
+            .unwrap()
+            .reports()
+            .next()
+            .unwrap()
+            .title,
+        "A"
+    );
+    assert_eq!(db.project_schedule(&project)?.version, 0);
+    assert!(db.due_projects(due + STEP)?.is_empty());
+    assert_eq!(db.results(&project)?, [result]);
+    assert_eq!(db.personal()?, before);
+    Ok(())
+}
+
+#[test]
+fn write_contention_counts_toward_the_claim_window() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = enabled(dir.path())?;
+    let other = Library::open(dir.path())?;
+    let due = START + STEP;
+    let tx = Transaction::new_unchecked(&other.db, TransactionBehavior::Immediate)?;
+    std::thread::scope(|scope| -> Result<()> {
+        let (go, started) = std::sync::mpsc::channel();
+        let release = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let late = release.clone();
+        let worker = scope.spawn(move || {
+            go.send(()).unwrap();
+            db.claim_topic_at(TOPIC, START, || {
+                if late.load(std::sync::atomic::Ordering::SeqCst) {
+                    due + 31
+                } else {
+                    due + 29
+                }
+            })
+        });
+        started.recv()?;
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(!worker.is_finished());
+        release.store(true, std::sync::atomic::Ordering::SeqCst);
+        tx.commit()?;
+        assert!(worker.join().unwrap()?.is_none());
+        Ok(())
+    })?;
+    assert_eq!(
+        other.schedule(TOPIC)?.status.as_deref(),
+        Some("Missed interval")
+    );
+    Ok(())
+}
+
+#[test]
 fn v10_search_and_link_are_not_consent_and_changed_scope_stops() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Library::open(dir.path())?;
     db.link_folder("identity", &dir.path().join("private"), &["README.md"])?;
     db.checkpoint(TOPIC, 0, &reports("A"))?;
-    db.db
-        .execute_batch("DROP TABLE schedules; PRAGMA user_version=10")?;
+    db.db.execute_batch(
+        "DROP TABLE project_reviews; DROP TABLE schedules; PRAGMA user_version=10",
+    )?;
     drop(db);
     let mut db = Library::open(dir.path())?;
     assert_eq!(
         db.db
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
-        11
+        12
     );
     assert_eq!(db.schedule(TOPIC)?.version, 0);
     assert!(db.due_topics(START)?.is_empty());

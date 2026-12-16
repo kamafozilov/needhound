@@ -12,6 +12,8 @@ use super::*;
 mod discover;
 #[cfg(target_os = "linux")]
 mod github;
+#[cfg(target_os = "linux")]
+mod schedules;
 
 const HOST: &str = "127.0.0.1:48901";
 const ORIGIN: &str = "http://127.0.0.1:48901";
