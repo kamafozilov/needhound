@@ -67,6 +67,31 @@
         <p id="outcome"></p>
         <div id="facts"></div>
         <section id="skipped"><h3>Skipped</h3></section>
+        <section id="sharing" hidden>
+          <h3>Optional sharing</h3>
+          <p>Choose where to review a read-only release. Nothing leaves the app until you approve a connection.</p>
+          <div id="destinations">
+            <button id="codex">Review for Codex</button>
+            <button id="cli">Review for CLI</button>
+          </div>
+          <p id="invalid" role="alert" hidden></p>
+        </section>
+      </div>
+      <div id="pair" hidden>
+        <h2 id="recipient"></h2>
+        <p id="instructions"></p>
+        <code id="command"></code>
+        <section>
+          <h3>Verify the connection</h3>
+          <p id="verify"></p>
+          <code id="processes">ps -C needhound,codex -o pid,ppid,comm</code>
+          <p id="connection" role="status"></p>
+        </section>
+        <section>
+          <h3>Read-only scope</h3>
+          <p id="permission"></p>
+          <p>No file access through this connection. Revoking access cannot recall data already released.</p>
+        </section>
       </div>
     </div>
   </main>
@@ -81,7 +106,8 @@
       </div>
       <div id="preview" hidden>
         <label for="draft">Full outgoing text</label>
-        <p>Refine the draft or add a short description. Leave out private details and secrets.</p>
+        <p id="edit-help">Remove secrets, private details and paths. Use plain text up to 4 KiB without slashes.</p>
+        <p id="project-id" hidden></p>
         <textarea id="draft" autocomplete="off" spellcheck="false" aria-describedby="privacy"></textarea>
         <p id="sources"></p>
         <button id="reset">Reset draft</button>
@@ -89,7 +115,7 @@
       <div class="privacy">
         <svg aria-hidden="true"><use href="#lock"/></svg>
         <div>
-          <b>Local only</b>
+          <b id="boundary">Local only</b>
           <p id="privacy">NeedHound saves the folder link and file names only after a successful read. No files or drafts are sent. No agent or cost.</p>
         </div>
       </div>
@@ -97,6 +123,8 @@
     <footer>
       <button id="cancel">Cancel</button>
       <button id="approve" disabled>Link and read</button>
+      <button id="back" hidden>Back to edit</button>
+      <button id="release" hidden disabled>Release draft</button>
     </footer>
   </aside>
 </body>

@@ -1,7 +1,9 @@
 """Run each workflow in a disposable home with only loopback requests allowed."""
 
+import json
 import os
 import re
+import select
 import shutil
 import sqlite3
 import subprocess
@@ -75,6 +77,9 @@ def check_other_origin(browser, url, idea_id):
             fetch(url + 'api/project'),
             fetch(url + 'api/project', { method: 'POST', body: '{"files":["README.md"]}' }),
             fetch(url + 'api/project', { method: 'DELETE' }),
+            fetch(url + 'api/share'),
+            fetch(url + 'api/share', { method: 'PUT', body: '{}' }),
+            fetch(url + 'api/share', { method: 'DELETE' }),
             fetch(url + 'needhound.sqlite3'),
             fetch(`${url}api/ideas/${id}/saved`, { method: 'PUT', body: '{}' }),
         ];
@@ -132,6 +137,92 @@ def verify(browser, output, width, height):
         with sample(browser, home, width, height) as (_, unsaved):
             assert unsaved == original
         print(f"{width}x{height}: evidence, save, reopen, restart and unsave passed")
+
+
+@contextmanager
+def recipient(page, command, home):
+    channel = re.search(r"\d+", page.locator("#command").text_content()).group()
+    proc = subprocess.Popen(
+        [Path("target/debug/needhound").resolve(), command, channel],
+        cwd=home, env={"HOME": home}, text=True,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    try:
+        expect(page.locator("#connection")).to_contain_text(f"PID {proc.pid}")
+        assert not select.select([proc.stdout], [], [], 0)[0]
+        yield proc
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+
+
+def verify_release(page, output, home, project, width):
+    field = page.locator("#draft")
+    release = page.locator("#release")
+    field.fill(" ")
+    page.locator("#codex").click()
+    expect(page.locator("#invalid")).to_be_visible()
+    field.fill("Unapproved draft")
+    page.locator("#codex").click()
+    expect(release).to_be_disabled()
+    page.locator("#back").click()
+    draft = "CI cache misses slow down public builds.\nCompare the existing tools and identify one gap."
+    context = {"project_id": project, "draft": draft}
+    field.fill(draft)
+    with page.expect_response("**/api/share") as response:
+        page.locator("#codex").click()
+    assert response.value.ok
+    expect(field).to_have_value(draft)
+    expect(field).not_to_be_editable()
+    expect(page.locator("#project-id")).to_contain_text(project)
+    expect(page.locator("#privacy")).to_contain_text("charges are unknown")
+    with recipient(page, "mcp", home) as proc:
+        def rpc(idx, method, **params):
+            body = {"jsonrpc": "2.0", "method": method, "params": params}
+            if idx:
+                body["id"] = idx
+            print(json.dumps(body), file=proc.stdin, flush=True)
+            if idx:
+                assert select.select([proc.stdout], [], [], 5)[0]
+                reply = json.loads(proc.stdout.readline())
+                assert reply["jsonrpc"] == "2.0" and reply["id"] == idx
+                return reply
+
+        def read(idx, **args):
+            return rpc(idx, "tools/call", name="read_context", arguments=args)
+
+        info = rpc(1, "initialize", protocolVersion="2025-11-25", capabilities={},
+                   clientInfo={"name": "synthetic-test", "version": "1"})
+        assert "tools" in info["result"]["capabilities"]
+        rpc(None, "notifications/initialized")
+        [tool] = rpc(2, "tools/list")["result"]["tools"]
+        assert tool["name"] == "read_context" and tool["inputSchema"]["additionalProperties"] is False
+        assert read(3)["result"]["isError"]
+        for region in ["main", "article"]:
+            assert page.locator(region).evaluate("el => el.scrollHeight <= el.clientHeight")
+        page.screenshot(path=output / f"release-{width}.png")
+        release.click()
+        expect(page.locator("#back")).to_have_text("Revoke access")
+        assert "error" in read(4, project_id=project)
+        assert "error" in read(5, path="README.md")
+        assert "error" in rpc(6, "tools/call", name="close", arguments={})
+        for idx in [7, 8]:
+            result = read(idx)["result"]
+            assert not result["isError"]
+            [block] = result["content"]
+            assert json.loads(block["text"]) == context
+        page.locator("#back").click()
+        expect(field).to_be_editable()
+        assert read(9)["result"]["isError"]
+        page.locator("#cli").click()
+        expect(page.locator("#recipient")).to_have_text("NeedHound CLI")
+        with recipient(page, "context", home) as cli:
+            assert read(10)["result"]["isError"]
+            release.click()
+            assert cli.wait(timeout=5) == 0
+            assert json.load(cli.stdout) == context
+        assert read(11)["result"]["isError"]
+    print(f"{width}px: scripted stdio MCP, consent, exact edits, revocation and CLI parity passed")
 
 
 def verify_project(browser, output, width, height):
@@ -201,10 +292,14 @@ def verify_project(browser, output, width, height):
                 page.locator("#reset").click()
                 assert field.input_value() == draft and not requests
                 assert not (root / "should-not-run").exists()
+                if launch == 1:
+                    shutil.rmtree(root)
+                    verify_release(page, output, home, project, width)
         with sqlite3.connect(db) as library:
             assert library.execute("SELECT id, scope FROM projects").fetchall() == [(project, "personal")]
             assert library.execute("SELECT files FROM local_links").fetchone()[0] == '["README.md","package.json"]'
         assert b"PrivateLabel" not in db.read_bytes()
+        assert b"public builds" not in db.read_bytes()
         print(f"{width}x{height}: cancel, changed file, scope, offline draft and stable link passed")
 
 

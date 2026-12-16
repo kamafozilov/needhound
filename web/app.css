@@ -54,7 +54,7 @@ svg {
 
 nav { flex: none; width: 196px; padding: 0 10px; background: var(--panel); }
 nav.rail { width: 64px; }
-header, nav button, footer, footer button, h4, .origin, .tail, .context {
+header, nav button, footer, footer button, h4, .origin, .tail, .context, #destinations {
   display: flex;
   align-items: center;
 }
@@ -167,7 +167,7 @@ h4 svg, footer svg { width: 17px; height: 17px; }
 #alternative h4 { margin: 13px 0 7px; font-size: 14px; color: #e5e5e9; }
 #gap { margin-top: 9px; }
 footer { flex: none; min-height: 78px; padding: 10px 32px; gap: 16px; border-top: 1px solid var(--line); }
-footer button {
+footer button, #destinations button {
   flex: none;
   gap: 8px;
   padding: 0 14px;
@@ -245,10 +245,25 @@ footer p { color: #ffbbaf; font-size: 13px; }
 .privacy svg { color: var(--accent); margin-top: 1px; }
 .privacy p { margin-top: 3px; }
 .local footer { padding-inline: 26px; justify-content: end; gap: 12px; }
-#approve { background: var(--accent); color: #151924; border: none; }
-#approve:hover { background: #acc1ff; }
-#approve:focus-visible { outline-color: #151924; outline-offset: -4px; }
-#approve:disabled { cursor: not-allowed; }
+#approve, #release { background: var(--accent); color: #151924; border: none; }
+#approve:hover, #release:hover { background: #acc1ff; }
+#approve:focus-visible, #release:focus-visible { outline-color: #151924; outline-offset: -4px; }
+#approve:disabled, #release:disabled { cursor: not-allowed; }
+#destinations { gap: 12px; margin-top: 15px; flex-wrap: wrap; }
+#destinations #codex { background: var(--selected); border-color: transparent; color: var(--accent); }
+#destinations button:hover { border-color: var(--accent); }
+#invalid { color: #ffbbaf; }
+#pair code {
+  display: block;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border-radius: 7px;
+  background: var(--panel);
+  color: #d9d9df;
+  user-select: all;
+  font: 13px/20px monospace;
+}
+#connection, #status button { color: var(--accent); margin-top: 12px; }
 #preview label { font-size: 16px; line-height: 22px; font-weight: 600; letter-spacing: -0.02em; }
 #draft {
   margin: 16px 0 4px;
@@ -264,6 +279,8 @@ footer p { color: #ffbbaf; font-size: 13px; }
   color: #e5e5e9;
 }
 #draft:focus { outline: 1px solid var(--accent); }
+#draft:read-only { resize: none; height: min(33vh, 300px); }
+#draft:read-only ~ #sources { display: none; }
 #reset { color: var(--accent); margin-top: 12px; }
 
 @media (max-width: 1199px) {
