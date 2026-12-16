@@ -6,9 +6,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Recommendation, demo};
 
+mod decisions;
 pub mod discover;
 mod results;
 mod text;
+pub use decisions::Change;
 pub use results::{LocalResult, Outcome};
 pub use text::validate_text;
 
@@ -45,6 +47,10 @@ pub struct Idea {
     pub revision: i64,
     pub recommendation: Recommendation,
     pub saved: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recorded_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github: Option<GitHubRevision>,
 }
 
 pub struct Library {
@@ -59,7 +65,7 @@ pub struct GitHubRevision {
 }
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"NHND");
-const VERSION: i32 = 6;
+const VERSION: i32 = 7;
 const ANALYSES: &str = "CREATE TABLE discover_analyses (
         reference TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
         topic TEXT NOT NULL,
@@ -168,6 +174,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
         if version >= 6 {
             schema.push(ANALYSES);
         }
+        if version >= 7 {
+            schema.remove(2);
+            schema.extend(decisions::SCHEMA);
+        }
         let definitions = tx
             .prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")?
             .query_map([], |r| r.get::<_, String>(0))?
@@ -201,6 +211,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if version < 6 {
         tx.execute_batch(ANALYSES)?;
+    }
+    if version < 7 {
+        decisions::migrate(&tx)?;
         tx.pragma_update(None, "user_version", VERSION)?;
     }
     tx.commit()?;
@@ -315,9 +328,11 @@ impl Library {
 
     fn read(&self, scope: Scope, id: Option<&str>) -> Result<Vec<Idea>> {
         let mut query = self.db.prepare(
-            "SELECT i.id, p.id, p.name, i.revision, i.snapshot, coalesce(d.saved, 0)
+            "SELECT i.id, p.id, p.name, i.revision, i.snapshot,
+                    coalesce((SELECT state = 'saved' FROM decisions WHERE idea_id = i.id
+                              ORDER BY version DESC LIMIT 1), 0), r.recorded_at, r.github
              FROM ideas i JOIN projects p ON i.project_id = p.id
-             LEFT JOIN decisions d ON i.id = d.idea_id
+             LEFT JOIN local_results r ON i.id = r.idea_id AND p.id = r.project_id
              WHERE p.scope = ?1 AND (?2 IS NULL OR i.id = ?2)
              ORDER BY i.rowid DESC",
         )?;
@@ -335,21 +350,15 @@ impl Library {
                 recommendation: serde_json::from_str(&row.get::<_, String>(4)?)
                     .context("Invalid recommendation snapshot")?,
                 saved: row.get(5)?,
+                recorded_at: row.get(6)?,
+                github: row
+                    .get::<_, Option<String>>(7)?
+                    .as_deref()
+                    .map(serde_json::from_str)
+                    .transpose()?,
             });
         }
         Ok(ideas)
-    }
-
-    pub fn set_saved(&self, scope: Scope, id: &str, revision: i64, saved: bool) -> Result<()> {
-        let updated = self.db.execute(
-            "INSERT INTO decisions (idea_id, saved)
-             SELECT i.id, ?4 FROM ideas i JOIN projects p ON i.project_id = p.id
-             WHERE p.scope = ?1 AND i.id = ?2 AND i.revision = ?3
-             ON CONFLICT(idea_id) DO UPDATE SET saved = excluded.saved",
-            params![scope.name(), id, revision, saved],
-        )?;
-        ensure!(updated == 1, "Unknown idea or stale revision");
-        Ok(())
     }
 }
 

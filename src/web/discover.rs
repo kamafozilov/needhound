@@ -43,6 +43,7 @@ pub(super) fn with_sources(host: &str, library: Library, fetch: Box<Fetch>) -> R
             get(topics).put(review).post(approve).delete(cancel),
         )
         .route("/discover/{topic}", get(open))
+        .route("/discover/{reference}/decision", get(decision))
         .route(
             "/discover/agent/share",
             get(status)
@@ -75,6 +76,18 @@ pub(super) fn with_sources(host: &str, library: Library, fetch: Box<Fetch>) -> R
 
 async fn topics(State(app): State<Arc<Discover>>) -> ApiResult<Json<Vec<String>>> {
     query(app.store.clone(), |db| db.topics().map_err(|_| FAILURE)).await
+}
+
+async fn decision(
+    State(app): State<Arc<Discover>>,
+    Path(reference): Path<String>,
+) -> ApiResult<Json<String>> {
+    query(app.store.clone(), move |db| {
+        db.discover_decision(&reference)
+            .map_err(|_| FAILURE)?
+            .ok_or(StatusCode::NOT_FOUND)
+    })
+    .await
 }
 
 fn view(collection: Collection) -> Value {

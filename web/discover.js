@@ -407,6 +407,17 @@ function outcome(result) {
   $("#verdict").textContent = verdict(result);
   $("#headline").textContent = assessment?.reason || reply.reason || reply.title;
   $("#idea-id").textContent = idea_id ? `Idea ID: ${idea_id}` : "";
+  const decision = $("#decision");
+  decision.hidden = !idea_id;
+  decision.textContent = "Check current decision";
+  decision.onclick = async () => {
+    try {
+      const state = await request("GET", undefined, `/${result.reference}/decision`);
+      if ($("#idea-id").textContent === `Idea ID: ${idea_id}`) decision.textContent = `Current decision: ${state} · Refresh`;
+    } catch {
+      decision.textContent = "Could not check decision. Retry";
+    }
+  };
   const summary = $("#summary");
   summary.replaceChildren();
   const line = (label, text) => {

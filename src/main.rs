@@ -31,8 +31,11 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Serve the desktop app on this computer
-    #[command(group(clap::ArgGroup::new("source").required(true).args(["sample", "project", "github", "results", "discover"])))]
+    #[command(group(clap::ArgGroup::new("source").required(true).args(["library", "sample", "project", "github", "results", "discover"])))]
     Serve {
+        /// Browse personal ideas and manage decisions offline (Linux only)
+        #[arg(long)]
+        library: bool,
         /// Load the fictional example in the local application library
         #[arg(long)]
         sample: bool,
@@ -88,6 +91,7 @@ fn main() -> Result<()> {
     }
     match cli.command {
         Command::Serve {
+            library,
             project,
             github,
             results,
@@ -98,6 +102,7 @@ fn main() -> Result<()> {
             github.as_deref(),
             results.as_deref(),
             discover,
+            library,
         )?,
         #[cfg(target_os = "linux")]
         Command::Mcp {

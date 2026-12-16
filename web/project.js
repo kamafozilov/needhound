@@ -229,6 +229,17 @@ async function archive(results) {
     row.onclick = () => {
       for (const item of $("#history").children) item.setAttribute("aria-pressed", item === row);
       showResult(result);
+      const decision = $("#decision");
+      decision.hidden = !result.idea_id;
+      decision.textContent = "Check current decision";
+      decision.onclick = async () => {
+        try {
+          const state = await request("GET", undefined, `project/${result.idea_id}/decision`);
+          if (row.getAttribute("aria-pressed") === "true") decision.textContent = `Current decision: ${state} · Refresh`;
+        } catch {
+          decision.textContent = "Could not check decision. Retry";
+        }
+      };
       $("article").scrollTop = 0;
       $("#export").onclick = () => exportResult(result, browse);
     };
@@ -263,7 +274,7 @@ async function exportResult(result, browse) {
     $("#verify").textContent = "Match the PID below with the one in your terminal before releasing.";
     $("#step").textContent = "Review result";
     $("#boundary").textContent = "Terminal output";
-    $("#privacy").textContent = "Includes this project ID, time, idea ID if present, and all details above. No draft or other records.";
+    $("#privacy").textContent = "Includes this project ID, time, idea ID if present and recorded result. No decision, draft or other records.";
     $("#back").hidden = $("#back").disabled = false;
     $("#release").textContent = "Release to CLI";
     watch(offer, result, browse);

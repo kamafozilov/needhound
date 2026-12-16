@@ -29,6 +29,7 @@ pub fn serve(
     github: Option<&str>,
     results: Option<&str>,
     discover: bool,
+    personal: bool,
 ) -> Result<()> {
     let home = env::home_dir().context("Cannot find your home directory")?;
     let directory = home.join(".needhound");
@@ -36,6 +37,12 @@ pub fn serve(
     socket.set_nonblocking(true)?;
     let host = socket.local_addr()?.to_string();
     let app = match (path, github, results) {
+        #[cfg(target_os = "linux")]
+        (None, None, None) if personal => {
+            library_router(&host, project::private_library(&directory)?)?
+        }
+        #[cfg(not(target_os = "linux"))]
+        (None, None, None) if personal => anyhow::bail!("Personal ideas require Linux"),
         #[cfg(target_os = "linux")]
         (None, None, None) if discover => {
             discover::router(&host, project::private_library(&directory)?)?
@@ -202,6 +209,40 @@ async fn authenticate(
 type Store = Arc<Mutex<Library>>;
 type ApiResult<T> = Result<T, StatusCode>;
 const FAILURE: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
+
+#[cfg(target_os = "linux")]
+fn library_router(host: &str, library: Library) -> Result<Router> {
+    let api = Router::new()
+        .route(
+            "/library",
+            get(async |State(store): State<Store>| {
+                query(store, |db| db.personal().map_err(|_| FAILURE)).await
+            }),
+        )
+        .route(
+            "/library/{id}",
+            put(
+                async |State(store): State<Store>,
+                       Path(id): Path<String>,
+                       Json(change): Json<needhound::Change>| {
+                    query(store, move |db| {
+                        if !db.decide(&id, change).map_err(|_| FAILURE)? {
+                            return Err(StatusCode::CONFLICT);
+                        }
+                        Ok(())
+                    })
+                    .await
+                },
+            ),
+        )
+        .with_state(Arc::new(Mutex::new(library)));
+    application(
+        host,
+        api,
+        include_str!("../web/library.html"),
+        include_str!("../web/library.js"),
+    )
+}
 
 async fn query<T: Send + 'static>(
     store: Store,
