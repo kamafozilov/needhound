@@ -406,7 +406,8 @@ function outcome(result) {
   stage("outcome", `Local analysis · ${result.received} UTC`);
   $("#verdict").textContent = verdict(result);
   $("#headline").textContent = assessment?.reason || reply.reason || reply.title;
-  $("#idea-id").textContent = idea_id ? `Idea ID: ${idea_id}` : "";
+  $("#idea-id").textContent = idea_id ? `Idea ID: ${idea_id}` : assessment?.kind === "supported" ?
+    "Check for a match in Home → Review updates (needhound serve --library)." : "";
   const decision = $("#decision");
   decision.hidden = !idea_id;
   decision.textContent = "Check current decision";

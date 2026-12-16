@@ -241,6 +241,7 @@ async fn only_a_complete_cited_reply_can_create_an_idea() -> Result<()> {
     let id = library.link_folder("repo", &dir.path().join("repo"), &["README.md"])?;
     let draft = "README.md: word count 1.".to_owned();
     let link = Link {
+        started: std::time::SystemTime::now(),
         github: None,
         id: id.clone(),
         facts: vec![draft.clone()],
@@ -336,6 +337,7 @@ async fn return_is_separate_exact_and_expires_or_revokes_with_the_read() -> Resu
     let mut library = needhound::Library::open(dir.path())?;
     let id = library.link_folder("repo", &dir.path().join("repo"), &["README.md"])?;
     let link = Link {
+        started: std::time::SystemTime::now(),
         github: None,
         id: id.clone(),
         facts: vec![

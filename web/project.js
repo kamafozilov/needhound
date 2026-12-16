@@ -180,7 +180,7 @@ function edit() {
 }
 
 function showResult({ recorded_at, idea_id, project_id, agent_claims, reviewed_observations, github }) {
-  const recommendation = !!idea_id;
+  const recommendation = !!reviewed_observations;
   $("#result").hidden = false;
   $("#recorded").textContent = `Recorded locally · ${recorded_at} UTC`;
   $("#provenance").hidden = !github;
@@ -195,7 +195,8 @@ function showResult({ recorded_at, idea_id, project_id, agent_claims, reviewed_o
   $("#trigger").textContent = agent_claims.trigger ?? agent_claims.reason;
   $("#suggestion").hidden = !recommendation;
   if (!recommendation) return;
-  $("#idea-id").textContent = `Idea ID: ${idea_id}`;
+  $("#idea-id").textContent = idea_id ? `Idea ID: ${idea_id}` :
+    "Check for a match in Home → Review updates (needhound serve --library).";
   $("#citations").replaceChildren(...reviewed_observations.map(({ id, text }) => {
     const p = document.createElement("p");
     p.textContent = `${id}: ${text}`;
@@ -224,7 +225,7 @@ async function archive(results) {
     const title = document.createElement("strong");
     title.textContent = result.agent_claims.title ?? "Insufficient evidence";
     const meta = document.createElement("span");
-    meta.textContent = `${result.recorded_at} UTC · ${result.idea_id ? "Recommendation" : "No idea"}`;
+    meta.textContent = `${result.recorded_at} UTC · ${result.idea_id ? "Recommendation" : result.reviewed_observations ? "Needs review" : "No idea"}`;
     row.append(title, meta);
     row.onclick = () => {
       for (const item of $("#history").children) item.setAttribute("aria-pressed", item === row);

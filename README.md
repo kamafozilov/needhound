@@ -16,13 +16,21 @@ cargo run --locked -- serve --library
 
 Open the loopback address printed in the terminal. After the first build, run `target/debug/needhound serve --library` offline. This opens your stored ideas, not the sample. It does not read project files, contact sources or connect an agent.
 
-- **Home** combines project recommendations and [Discover ideas you confirmed](#review-a-possible-idea), newest records first. **Projects** narrows the list to one project. Open an idea to compare its original evidence, alternative and remaining gap.
-- **Save idea** keeps it active and adds it to **Library**. **Dismiss** and **Mark implemented** hide it from recommendations everywhere. Neither changes files or issues. **Undo** returns to the previous decision. **Restore as unsaved** returns a hidden idea to Home.
+- **Home** combines project recommendations and [Discover ideas you confirmed](#review-a-possible-idea), newest evidence first. **Projects** narrows the list to one project.
+- **Save idea** adds it to **Library**. **Dismiss** and **Mark implemented** hide it from recommendations everywhere. Neither changes files or issues. **Undo** returns to the previous decision. **Restore as unsaved** clears a dismissal or implementation.
 - Nothing yet? Start a separate [folder](#preview-one-local-project), [GitHub](#preview-a-public-github-repository) or [Discover](#discover-public-reports) review. Refresh the library after recording a result. Older results in `--results` and `--discover` have a **Check current decision** button. Those reviews and exports do not share decisions.
+
+### Review updates
+
+The first recommendation for a project and the first supported Discover idea appear immediately. Later results wait under **Review updates** in Home. Compare within the same project or across Discover topics. Identical retries skip this step.
+
+- Different audience, problem or outcome? Choose **Separate idea**. If unsure, choose **Not now**.
+- Same need? **Link only** keeps the ID, decision, evidence and date. **Update evidence** is available for a new observation. Check the difference before confirming. This creates a revision, not another recommendation. Both links are permanent. Earlier results remain available in their original reviews.
+- Verified a fix upstream? Open **Check an upstream fix** and name the source. The **Resolved** tab keeps the idea and its decision, but it leaves recommendations until you reopen the gap. A solved Discover report alone does not identify an existing idea.
 
 ### Share one idea or add a note
 
-1. Open a specific idea in Home, a project or Library. Choose **Review for Codex**. Read the full JSON preview, including the idea ID, **current decision** and original recommendation or Discover candidate. Your check notes, decision history and later agent reports stay local. **Codex may send the text to its provider. Costs and limits are unknown.**
+1. Open a specific idea in Home, a project or Library. Choose **Review for Codex**. Read the full JSON preview, including the idea ID, **current decision** and the current revision’s recommendation or Discover candidate. Your checks, decision history, earlier versions and agent reports stay local. **Codex may send the text to its provider. Costs and limits are unknown.**
 2. With `needhound` on your `PATH`, run the displayed command in an empty folder. Use a dedicated session. Check the bridge PID and its Codex parent before choosing **Allow read for 5 minutes**. The agent can call `read_context` for this snapshot only.
 3. Optionally choose **Allow one note**. Ask Codex to call `read_context` again, then `add_evidence` with the review ID, idea ID, revision, source and what changed. No new deadline, file access, execution or decision rights. **Revoke access** ends both grants. Closing a tab does not. Reload to end a previous connection or stop the service.
 4. **What changed** shows the dated, unverified report separately from the original evidence. Identical retries keep the first date. Even a passing test leaves the order and your decision unchanged.
@@ -139,10 +147,7 @@ The first scan reports `2 new` and `1 added`. `Model calls: 1` means it used the
 
 ## Where we're headed
 
-The next steps for the local app:
-
-- **Review new evidence.** Explain changes without letting an agent close an idea.
-- **Evaluate ideas.** Measure supported suggestions and missed opportunities on fixed cases.
+Next, measure supported suggestions and missed opportunities on fixed cases.
 
 The first agent clients to test are Codex and Claude Code. The plan is for your agent to call NeedHound, not for NeedHound to take over your login. See the [product spec](docs/spec.md) and [architecture and next steps](docs/architecture.md).
 

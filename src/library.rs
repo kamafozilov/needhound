@@ -9,10 +9,12 @@ use crate::{Recommendation, demo};
 mod decisions;
 pub mod discover;
 mod evidence;
+mod identity;
 mod results;
 mod text;
 pub use decisions::Change;
 pub use evidence::{EvidenceNote, IdeaReview, IdeaTarget};
+pub use identity::{GapCheck, Placement};
 pub use results::{LocalResult, Outcome};
 pub use text::validate_text;
 
@@ -67,7 +69,7 @@ pub struct GitHubRevision {
 }
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"NHND");
-const VERSION: i32 = 8;
+const VERSION: i32 = 9;
 const ANALYSES: &str = "CREATE TABLE discover_analyses (
         reference TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
         topic TEXT NOT NULL,
@@ -183,6 +185,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
         if version >= 8 {
             schema.push(evidence::SCHEMA);
         }
+        if version >= 9 {
+            schema.extend(identity::SCHEMA);
+        }
         let definitions = tx
             .prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")?
             .query_map([], |r| r.get::<_, String>(0))?
@@ -222,6 +227,11 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if version < 8 {
         tx.execute_batch(evidence::SCHEMA)?;
+    }
+    if version < 9 {
+        for sql in identity::SCHEMA {
+            tx.execute_batch(sql)?;
+        }
         tx.pragma_update(None, "user_version", VERSION)?;
     }
     tx.commit()?;
@@ -327,24 +337,26 @@ impl Library {
     }
 
     pub fn ideas(&self, scope: Scope) -> Result<Vec<Idea>> {
-        self.read(scope, None)
+        self.read(scope, None, false)
     }
 
     pub fn idea(&self, scope: Scope, id: &str) -> Result<Option<Idea>> {
-        Ok(self.read(scope, Some(id))?.pop())
+        Ok(self.read(scope, Some(id), false)?.pop())
     }
 
-    fn read(&self, scope: Scope, id: Option<&str>) -> Result<Vec<Idea>> {
+    fn read(&self, scope: Scope, id: Option<&str>, pending: bool) -> Result<Vec<Idea>> {
         let mut query = self.db.prepare(
-            "SELECT i.id, p.id, p.name, i.revision, i.snapshot,
-                    coalesce((SELECT state = 'saved' FROM decisions WHERE idea_id = i.id
+            "SELECT coalesce(v.idea_id, i.id), p.id, p.name, coalesce(v.revision, 0), i.snapshot,
+                    coalesce((SELECT state = 'saved' FROM decisions WHERE idea_id = v.idea_id
                               ORDER BY version DESC LIMIT 1), 0), r.recorded_at, r.github
              FROM ideas i JOIN projects p ON i.project_id = p.id
+             JOIN idea_versions v ON v.snapshot_id=i.id
              LEFT JOIN local_results r ON i.id = r.idea_id AND p.id = r.project_id
-             WHERE p.scope = ?1 AND (?2 IS NULL OR i.id = ?2)
+             WHERE p.scope = ?1 AND (?2 IS NULL OR v.idea_id = ?2)
+             AND CASE WHEN ?3 THEN v.idea_id IS NULL ELSE v.is_current END
              ORDER BY i.rowid DESC",
         )?;
-        let mut rows = query.query(params![scope.name(), id])?;
+        let mut rows = query.query(params![scope.name(), id, pending])?;
         let mut ideas = Vec::new();
         while let Some(row) = rows.next()? {
             ideas.push(Idea {

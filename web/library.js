@@ -4,7 +4,7 @@ const panel = $("#details");
 const list = $("#ideas");
 const notice = $("#notice");
 const labels = { active: "Active", saved: "Saved", dismissed: "Dismissed", implemented: "Implemented" };
-let projects = [], ideas = [], visible = [];
+let projects = [], ideas = [], pending = [], visible = [];
 let view = "home", tab = "all", selected;
 
 async function request(path = "", body, method = body ? "PUT" : "GET") {
@@ -38,10 +38,137 @@ function active(idea) {
   return ["active", "saved"].includes(state(idea));
 }
 
+function resolved(idea) {
+  return !!idea.checks[0]?.source;
+}
+
+function eligible(idea) {
+  return active(idea) && !resolved(idea);
+}
+
+function showUpdated(idea) {
+  if (eligible(idea)) navigate("home", "all", idea.id);
+  else navigate("library", resolved(idea) ? "resolved" : state(idea), idea.id);
+}
+
 function caption(idea) {
   const summary = idea.recommendation?.summary;
   const reply = idea.analysis?.reply;
   return summary ?? { title: reply.title, observation: reply.need, proposal: reply.proposal, gap: reply.gap };
+}
+
+function targetFor(idea) {
+  return {
+    idea_id: idea.id, revision: idea.revision, project_id: idea.project_id,
+    decision_version: idea.history[0]?.version ?? 0,
+  };
+}
+
+function changeLines({ changes }) {
+  return changes.flatMap(({ id, before, after, repeated }) => {
+    const label = !after ? "Not cited this time" : repeated ? "Seen before" : before ? "Changed" : "Added";
+    const lines = [element("h4", `${label} · ${id}`)];
+    if (before) lines.push(element("p", `Before: ${before}`));
+    if (after) lines.push(element("p", `${before ? "Now: " : ""}${after}`));
+    return lines;
+  });
+}
+
+function describeResult(node, idea) {
+  const { title, observation, proposal, gap } = caption(idea);
+  const source = idea.analysis?.reviewed.selection.topic ?? projectFor(idea)?.name;
+  const details = element("details", "");
+  const alternative = idea.recommendation?.alternative;
+  const comparison = alternative ? `${alternative.id}: ${alternative.text}` :
+    `${idea.analysis.reply.alternative}: ${idea.analysis.reply.existing_capability}`;
+  details.append(element("summary", `Evidence and gap · ${source} · ${idea.recorded_at} UTC`),
+    element("h4", title), element("p", comparison), element("p", `Gap: ${gap}`));
+  const reports = idea.recommendation?.reports ?? idea.analysis.reviewed.reports;
+  for (const r of reports) details.append(element("p", `${r.id}: ${r.text ?? (r.excerpt || r.title)}`));
+  if (idea.github) details.append(element("small", idea.github.commit));
+  if (idea.analysis) {
+    const { source, observation } = idea.analysis.assessment;
+    details.append(element("p", `Your check · ${source}: ${observation}`));
+  }
+  if (idea.project_id) details.append(element("small", `Project: ${idea.project_id}`));
+  if (idea.id) details.append(element("small", `Revision ${idea.revision} · ${idea.id}`));
+  node.replaceChildren(element("p", observation), element("p", proposal), details);
+}
+
+function matchResults(queue) {
+  document.body.append($("#matching").content.cloneNode(true));
+  const dialog = $("#match"), incoming = $("#incoming"), existing = $("#existing");
+  const delta = $("#difference"), error = $("#match-error");
+  const separate = $("#separate"), link = $("#link"), advance = $("#advance");
+  const same = $("#same");
+  same.onchange = () => {
+    link.disabled = advance.disabled = !same.checked;
+    separate.disabled = same.checked;
+  };
+  let result, target, generation = 0;
+  for (const item of queue) {
+    const source = projectFor(item)?.name ?? "Discover";
+    incoming.add(new Option(`${source} · ${caption(item).title}`, item.snapshot));
+  }
+  const submit = body => request(`/review/${result.snapshot}`, body);
+  async function compare() {
+    const current = ++generation;
+    const idea = ideas.find(i => i.id === existing.value);
+    target = targetFor(idea);
+    describeResult($("#old-result"), idea);
+    error.textContent = "";
+    delta.textContent = "Checking reviewed evidence...";
+    same.checked = false;
+    same.disabled = true;
+    same.onchange();
+    advance.hidden = true;
+    try {
+      const diff = await submit({ action: "compare", target });
+      if (current !== generation) return;
+      delta.replaceChildren(element("h3", diff.can_advance ? "What changed" : "No newer evidence"),
+        ...changeLines(diff), element("small", diff.can_advance ?
+          "Update only if the change matters. Link only keeps the current revision." :
+          "Wording, older results and repeated observations don’t change the revision."));
+      same.disabled = false;
+      advance.hidden = !diff.can_advance;
+    } catch {
+      if (current === generation) delta.textContent = "Could not compare. Close and refresh the library.";
+    }
+  }
+  incoming.onchange = () => {
+    result = queue.find(i => i.snapshot === incoming.value);
+    describeResult($("#new-result"), result);
+    existing.replaceChildren();
+    for (const idea of ideas.filter(i => i.project_id === result.project_id)) {
+      existing.add(new Option(`${labels[state(idea)]} · ${caption(idea).title}`, idea.id));
+    }
+    compare();
+  };
+  existing.onchange = compare;
+  async function confirm(body) {
+    ++generation;
+    dialog.inert = true;
+    try {
+      const { id } = await submit(body);
+      ({ projects, ideas, pending } = await request());
+      const idea = ideas.find(i => i.id === id);
+      dialog.close();
+      showUpdated(idea);
+      notify(body.action === "separate" ? "Added as a separate idea." :
+        body.advance ? "Evidence updated. Decision unchanged." : "Linked without changing the evidence or date.");
+    } catch {
+      error.textContent = "Could not confirm this match. Close and refresh the library.";
+      dialog.inert = false;
+    }
+  }
+  separate.onclick = () => confirm({ action: "separate" });
+  link.onclick = () => confirm({ action: "same", target, advance: false });
+  advance.onclick = () => confirm({ action: "same", target, advance: true });
+  $("#later").onclick = () => dialog.close();
+  dialog.oncancel = event => { if (dialog.inert) event.preventDefault(); };
+  dialog.onclose = () => dialog.remove();
+  incoming.onchange();
+  dialog.showModal();
 }
 
 function origin(node, idea) {
@@ -60,7 +187,7 @@ function rowFor(idea, index) {
   row.querySelector("strong").textContent = title;
   row.querySelector(".observation").textContent = observation;
   row.querySelector(".accent").hidden = state(idea) !== "saved";
-  const date = view === "library" ? idea.history[0].decided_at : idea.recorded_at;
+  const date = tab === "resolved" ? idea.checks[0].checked : view === "library" ? idea.history[0].decided_at : idea.recorded_at;
   const time = row.querySelector("time");
   time.textContent = date?.slice(0, 10) ?? "";
   time.title = date ? `${date} UTC` : "";
@@ -112,9 +239,17 @@ function evidence(idea) {
     if (recorded_at) record.append(element("p", `Recorded: ${recorded_at} UTC`));
     record.append(element("p", `Project ID: ${idea.project_id}`));
   }
-  record.append(element("p", `Idea ID: ${idea.id}`));
-  $("#updates").hidden = !idea.notes.length;
-  $("#updates div").replaceChildren(...idea.notes.flatMap(note => [
+  record.append(element("p", `Idea ID: ${idea.id} · Revision ${idea.revision}`));
+  $("#updates").hidden = !idea.notes.length && !idea.updates?.length;
+  const updates = $("#updates div");
+  updates.replaceChildren();
+  for (const [index, update] of (idea.updates ?? []).entries()) {
+    const entry = element("details", "");
+    entry.open = index === 0;
+    entry.append(element("summary", `Revision ${update.revision} · ${update.date} UTC`), ...changeLines(update));
+    updates.append(entry);
+  }
+  updates.append(...idea.notes.flatMap(note => [
     element("h4", `Unverified agent report · ${note.received} UTC`),
     element("p", note.observation),
     element("small", `Source reported: ${note.source}`),
@@ -136,13 +271,22 @@ function openIdea(index) {
   selected.scrollIntoView({ block: "nearest" });
   const { title, proposal, observation, gap } = caption(idea);
   origin(panel, idea);
-  $("#kind").textContent = `${idea.analysis ? "Discover idea" : "Recommendation"} · ${labels[state(idea)]}`;
+  $("#kind").textContent = `${idea.analysis ? "Discover idea" : "Recommendation"} · ${labels[state(idea)]}${resolved(idea) ? " · Gap resolved" : ""}`;
   $("#open-project").hidden = !idea.project_id || view === idea.project_id;
   $("#open-project").onclick = () => navigate(idea.project_id, "all", idea.id);
   $("#title").textContent = title;
   $("#proposal").textContent = proposal;
   $("#trigger").textContent = `${idea.analysis ? "Agent’s interpretation" : "Agent claim, not verified"} · ${observation}`;
   $("#gap").textContent = gap;
+  $("#gap-title").textContent = resolved(idea) ? "Original gap · Resolved upstream" : "What’s missing";
+  $("#checks").replaceChildren(...idea.checks.map(check =>
+    element("p", `${check.source ? `Fix confirmed: ${check.source}` : "Gap reopened"} · Revision ${check.revision} · ${check.checked} UTC`)));
+  $("#gap-review").open = false;
+  $("#gap-review summary").textContent = resolved(idea) ? "Recheck this gap" : "Check an upstream fix";
+  $("#gap-review label").hidden = resolved(idea);
+  $("#fix-source").value = "";
+  $("#check-gap").textContent = resolved(idea) ? "Gap is open again" : "Confirm gap resolved";
+  $("#check-gap").onclick = () => checkGap(idea);
   evidence(idea);
   $("article").scrollTop = 0;
   const saved = state(idea) === "saved";
@@ -180,7 +324,7 @@ function projectButton(project, shortcut) {
   button.append($("#row").content.querySelector(".origin svg").cloneNode(true), element("span", project.name));
   button.querySelector("use").setAttribute("href", "#layers");
   if (!shortcut) {
-    const count = ideas.filter(i => i.project_id === project.id && active(i)).length;
+    const count = ideas.filter(i => i.project_id === project.id && eligible(i)).length;
     button.append(element("small", `${project.github ? "GitHub" : "Local folder"} · ${project.id}`),
       element("span", `${count} active`));
   }
@@ -190,6 +334,10 @@ function projectButton(project, shortcut) {
 
 function render(id) {
   const project = projects.find(p => p.id === view);
+  const queue = pending.filter(item => !project || item.project_id === project.id);
+  $("#pending").hidden = !queue.length;
+  $("#pending").textContent = `Review updates (${queue.length})`;
+  $("#pending").onclick = () => matchResults(queue);
   $("h1").textContent = project?.name ?? $(`#${view}`).title;
   document.title = `${$("h1").textContent} | NeedHound`;
   for (const button of document.querySelectorAll("nav > button[id]")) {
@@ -209,7 +357,7 @@ function render(id) {
     $("#start").hidden = !!projects.length;
     return;
   }
-  const tabs = view === "library" ? { saved: "Saved", dismissed: "Dismissed", implemented: "Implemented" } :
+  const tabs = view === "library" ? { saved: "Saved", dismissed: "Dismissed", implemented: "Implemented", resolved: "Resolved" } :
     project ? { all: "Recommendations", saved: "Saved" } :
     { all: "All ideas", projects: "For my projects", discover: "New projects" };
   for (const [key, label] of Object.entries(tabs)) {
@@ -219,13 +367,14 @@ function render(id) {
     $("#tabs").append(button);
   }
   visible = ideas.filter(idea => {
-    if (view === "library") return state(idea) === tab;
-    if (!active(idea)) return false;
+    if (view === "library") return tab === "resolved" ? resolved(idea) : state(idea) === tab;
+    if (!eligible(idea)) return false;
     if (project) return idea.project_id === project.id && (tab === "all" || state(idea) === "saved");
     return tab === "all" || (tab === "discover" ? idea.analysis : idea.project_id);
   });
   if (view === "library") {
-    visible.sort((a, b) => (b.history[0].decided_at ?? "").localeCompare(a.history[0].decided_at ?? ""));
+    const date = idea => tab === "resolved" ? idea.checks[0].checked : idea.history[0].decided_at ?? "";
+    visible.sort((a, b) => date(b).localeCompare(date(a)));
   }
   const n = visible.length;
   $("#count").textContent = `${n} idea${n === 1 ? "" : "s"}`;
@@ -233,8 +382,8 @@ function render(id) {
   if (!n) {
     $("#status").textContent = view === "library" ? `No ${tab} ideas.` :
       tab === "saved" ? "No saved ideas for this project." :
-      ideas.some(i => !active(i) && (!project || i.project_id === view)) ?
-        "No active ideas here. Check Dismissed and Implemented in Library." : "No recommendations here yet.";
+      ideas.some(i => !eligible(i) && (!project || i.project_id === view)) ?
+        "No active ideas here. Check Dismissed, Implemented and Resolved in Library." : "No recommendations here yet.";
     $("#start").hidden = view === "library" || tab === "saved" || ideas.some(i => !project || i.project_id === view);
   }
   const index = visible.findIndex(i => i.id === id);
@@ -252,7 +401,7 @@ function notify(message, undo) {
 }
 
 function busy(value) {
-  for (const node of document.querySelectorAll("nav, main, #details header, #details footer, #open-project, #undo, .evidence-title")) {
+  for (const node of document.querySelectorAll("nav, main, #details header, #details footer, #open-project, #gap-review, #undo, .evidence-title")) {
     node.inert = value;
   }
 }
@@ -263,10 +412,7 @@ async function share(idea, recipient) {
   busy(true);
   notice.hidden = true;
   try {
-    const target = {
-      idea_id: idea.id, revision: idea.revision, project_id: idea.project_id,
-      decision_version: idea.history[0]?.version ?? 0,
-    };
+    const target = targetFor(idea);
     const { offer, context } = await request(sharing, { target, recipient }, "POST");
     review(offer, context);
   } catch {
@@ -369,12 +515,31 @@ function review(offer, context) {
   dialog.showModal();
 }
 
+async function checkGap(idea) {
+  const source = resolved(idea) ? null : $("#fix-source").value.trim();
+  if (source === "" || (source && new TextEncoder().encode(source).length > 160)) {
+    notify("Enter a source label of up to 160 UTF-8 bytes.");
+    return;
+  }
+  busy(true);
+  try {
+    await request("/check-gap", { target: targetFor(idea), version: idea.checks[0]?.version ?? 0, source }, "POST");
+    ({ projects, ideas, pending } = await request());
+    showUpdated(ideas.find(i => i.id === idea.id));
+    notify("Gap check recorded. Decision unchanged.");
+  } catch {
+    notify("Could not confirm the check. Refresh and verify your source.");
+  } finally {
+    busy(false);
+  }
+}
+
 async function decide(idea, action) {
   busy(true);
   const version = idea.history[0]?.version ?? 0;
   try {
     await request(`/${encodeURIComponent(idea.id)}`, { action, revision: idea.revision, version });
-    ({ projects, ideas } = await request());
+    ({ projects, ideas, pending } = await request());
     const updated = ideas.find(i => i.id === idea.id);
     render(idea.id);
     if (updated.history[0].version !== version + 1) {
@@ -417,7 +582,7 @@ $("#close").onclick = () => {
   row?.focus();
 };
 document.onkeydown = event => {
-  if (event.key === "Escape" && panel.open && !$("#review")) {
+  if (event.key === "Escape" && panel.open && !$("#review") && !$("#match")) {
     event.preventDefault();
     $("#close").click();
   }
@@ -431,7 +596,7 @@ $("#library").onclick = () => navigate("library", "saved");
 $("#refresh").onclick = async () => {
   busy(true);
   try {
-    ({ projects, ideas } = await request());
+    ({ projects, ideas, pending } = await request());
     notice.hidden = true;
     render(selected?.dataset.id);
   } catch {

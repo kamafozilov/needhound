@@ -416,6 +416,12 @@ fn personal_decisions_require_a_fresh_version_and_a_separate_launch() -> Result<
         };
         db.record_result(&project, &[key; 32], outcome, || Ok(()))?;
     }
+    let pending = db.personal()?["pending"][0]["snapshot"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(db.ideas(Scope::Personal)?.len(), 1);
+    db.place(&pending, needhound::Placement::Separate)?;
     let ideas = db.ideas(Scope::Personal)?;
     let id = &ideas[1].id;
     let reference = db.recorded(&project, &[1; 32])?.unwrap();
@@ -482,6 +488,15 @@ fn personal_decisions_require_a_fresh_version_and_a_separate_launch() -> Result<
     let discover_app = super::discover::router(HOST, Library::open(&data)?)?;
     for other in [&archive, &sample_app, &discover_app] {
         let session = token(other);
+        send(
+            other,
+            Request::put(format!("/api/library/review/{pending}"))
+                .header("host", HOST)
+                .header("origin", ORIGIN)
+                .header(SESSION, &session),
+            r#"{"action":"separate"}"#,
+            StatusCode::NOT_FOUND,
+        );
         send(
             other,
             get("/api/library").header(SESSION, &session),

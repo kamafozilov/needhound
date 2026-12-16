@@ -1,6 +1,15 @@
 use super::*;
 
+pub(super) fn downgrade_to_v8(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "DROP VIEW idea_versions; DROP TABLE idea_links; DROP TABLE project_observations;
+         DROP TABLE gap_checks; PRAGMA user_version=8",
+    )?;
+    Ok(())
+}
+
 fn downgrade_to_v6(db: &Connection) -> Result<()> {
+    downgrade_to_v8(db)?;
     db.execute_batch(
         "DROP TABLE agent_notes; DROP TRIGGER project_idea; DROP TRIGGER discover_idea;
          ALTER TABLE decisions RENAME TO events",
@@ -40,6 +49,7 @@ fn v7_notes_are_scoped_append_only_and_independent_of_decisions() -> Result<()> 
         .unwrap();
     let id = result.idea_id.as_ref().unwrap();
     assert!(db.decide(id, change(0, "save"))?);
+    downgrade_to_v8(&db.db)?;
     db.db
         .execute_batch("DROP TABLE agent_notes; PRAGMA user_version=7")?;
     drop(db);
@@ -138,9 +148,15 @@ fn migrating_mixed_bookmarks_keeps_the_original_results_and_decision_order() -> 
         .record_result(&project, &[1; 32], result(), || Ok(()))?
         .unwrap();
     let id = first.idea_id.as_ref().unwrap();
-    let second = library
+    library
         .record_result(&project, &[2; 32], result(), || Ok(()))?
         .unwrap();
+    let pending = library.personal()?;
+    library.place(
+        pending["pending"][0]["snapshot"].as_str().unwrap(),
+        Placement::Separate,
+    )?;
+    let second = library.results(&project)?.remove(0);
     let reference = library.recorded(&project, &[1; 32])?.unwrap();
     downgrade_to_v6(&library.db)?;
     library.db.execute(
@@ -721,7 +737,10 @@ fn failed_writes_do_not_leave_partial_samples_or_change_a_decision() -> Result<(
 #[test]
 fn unsupported_or_damaged_libraries_are_not_reinitialized() -> Result<()> {
     for change in [
-        "PRAGMA user_version = 9",
+        "PRAGMA user_version = 10",
+        "PRAGMA user_version = 8",
+        "DROP VIEW idea_versions",
+        "DROP TABLE idea_links",
         "PRAGMA user_version = 7",
         "DROP TABLE agent_notes",
         "PRAGMA user_version = 6",

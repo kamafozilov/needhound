@@ -1,6 +1,7 @@
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
+use std::time::SystemTime;
 
 use super::{GitHubRevision, Library, Recommendation};
 
@@ -64,9 +65,10 @@ fn read(
     reference: Option<&str>,
 ) -> Result<Vec<LocalResult>> {
     let mut query = db.prepare(
-        "SELECT r.recorded_at, r.idea_id, r.reason, i.snapshot, r.github
+        "SELECT r.recorded_at, v.idea_id, r.reason, i.snapshot, r.github
          FROM local_results r JOIN projects p ON p.id = r.project_id
          LEFT JOIN ideas i ON i.id = r.idea_id AND i.project_id = p.id
+         LEFT JOIN idea_versions v ON v.snapshot_id=r.idea_id
          WHERE p.scope = 'personal' AND p.id = ?1 AND (?2 IS NULL OR r.fingerprint = ?2)
            AND (?3 IS NULL OR r.reference = ?3)
          ORDER BY r.rowid DESC",
@@ -133,6 +135,25 @@ impl Library {
         outcome: Outcome,
         authorize: impl FnOnce() -> Result<G>,
     ) -> Result<Option<LocalResult>> {
+        self.record_review_at(
+            project,
+            fingerprint,
+            github,
+            SystemTime::now(),
+            outcome,
+            authorize,
+        )
+    }
+
+    pub fn record_review_at<G>(
+        &mut self,
+        project: &str,
+        fingerprint: &[u8; 32],
+        github: Option<&GitHubRevision>,
+        started: SystemTime,
+        outcome: Outcome,
+        authorize: impl FnOnce() -> Result<G>,
+    ) -> Result<Option<LocalResult>> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Exclusive)?;
@@ -164,6 +185,15 @@ impl Library {
                 "INSERT INTO local_results (project_id, fingerprint, idea_id, reason, github) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![project, fingerprint, idea, reason, github.map(serde_json::to_string).transpose()?],
             )?;
+            if let Some(id) = &idea {
+                let micros =
+                    i64::try_from(started.duration_since(SystemTime::UNIX_EPOCH)?.as_micros())?;
+                tx.execute(
+                    "INSERT INTO project_observations (snapshot_id, started) VALUES (?1, ?2)",
+                    params![id, micros],
+                )?;
+                super::identity::queue(&tx, id, Some(project))?;
+            }
             read(&tx, project, Some(fingerprint), None)?.pop()
         };
         let _grant = authorize()?;

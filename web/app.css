@@ -241,9 +241,30 @@ use[href="#spark"], .personal .origin:has(use[href="#spark"]) .project { color: 
 .personal #decisions h3 { margin-bottom: 8px; }
 .evidence-title { display: flex; align-items: center; gap: 16px; }
 .evidence-title h3 { margin-right: auto; }
-#updates { padding: 14px 16px; border-radius: 8px; background: var(--selected); }
-#updates h3 { color: var(--accent); }
-#updates h4 { margin: 12px 0 4px; }
+#pending { margin-left: auto; width: auto; padding-inline: 12px; background: var(--selected); }
+#pending:not([hidden]) + #refresh { margin-left: 0; }
+#updates, #difference { padding: 14px 16px; border-radius: 8px; background: var(--selected); }
+#updates h3, #match label, #difference h3 { color: var(--accent); }
+#updates h4, #difference h4 { margin: 12px 0 4px; }
+#updates details { margin-top: 12px; }
+#match { position: fixed; inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 48px);
+  width: 700px; border-radius: 12px; border: 1px solid var(--line); }
+#match::backdrop { background: rgb(0 0 0 / 60%); }
+#match article { padding: 24px 28px; }
+#match h2 { margin-top: 0; font-size: 22px; }
+#match select { width: 100%; margin: 6px 0; background: #111113; color: var(--text); border: 1px solid #424248;
+  border-radius: 6px; padding: 8px; font: inherit; }
+#match p, #match details { margin-top: 4px; color: #c1c1cb; }
+#match small { display: block; margin-top: 8px; color: var(--muted); }
+#match #confirm-match { display: flex; align-items: center; margin-top: 16px; gap: 8px; color: var(--text); }
+#same { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
+#match #match-error { color: #ffbbaf; }
+#match button:disabled { cursor: default; opacity: .45; }
+#later { margin-right: auto; }
+#gap-review, #gap-review p, .personal #checks p { margin-top: 10px; }
+.personal #checks p { color: var(--muted); font-size: 13px; }
+#gap-review label { display: grid; gap: 6px; margin: 10px 0; }
+#gap-review button { margin-top: 8px; }
 #updates small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; }
 .personal #review { inset: 0; width: 610px; max-height: calc(100dvh - 48px); }
 .personal #review pre {
