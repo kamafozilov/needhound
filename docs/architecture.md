@@ -147,7 +147,7 @@ Use isolated fixtures in automated checks. No personal accounts, paid services o
 4. **First recommendation path.** Codex CLI 0.178.0 read a synthetic draft and returned a scripted result via the [app-server](https://learn.chatgpt.com/docs/app-server) `mcpServer/tool/call` interface in a disposable, signed-out profile. This checks client transport, not the interactive UI, live inference or quality.
 5. **Extend coverage.** [GitHub tests](../src/github/tests.rs) check fixed endpoints, public visibility, tree modes and content integrity. [HTTP tests](../src/web/tests/github.rs) cover cancellation and partial failure. [Discover tests](../src/web/tests/discover.rs) cover public queries, copies and recovery. [Agent tests](../src/agent/tests.rs) cover separate approval and stale reviews.
 6. **Shared decisions.** Chromium checks identity, decisions, notes, gap checks and original exports across revisions and restarts. Codex CLI 0.178.0 also read a synthetic saved idea and returned one scripted note through its signed-out app-server. [Home quality](#home-quality) uses fixed cases.
-7. **Public preview.** Chromium interrupts a search between sources, opens Activity offline, checks the retry scope and tests sharing controls across tabs and launches. Two fixture processes compete for a controlled slot. Chromium checks consent, discard and stop for Discover and both project sources. Project summaries open offline for a separate read and return approval. Installation, upgrade and removal tests on supported desktops are still planned.
+7. **Public preview.** Chromium interrupts a search between sources, opens Activity offline, checks the retry scope and tests sharing controls across tabs and launches. Two fixture processes compete for a controlled slot. Chromium checks consent, discard and stop for Discover and both project sources. Project summaries open offline for a separate read and return approval. The [Linux package check](#linux-package) runs these workflows against the installed executable.
 
 To repeat the optional browser check on Linux, install `uv` and Chromium (`chromium` on `PATH`). From the repository root:
 
@@ -157,6 +157,19 @@ uv run --with playwright==1.66.0 tests/browser.py target/screenshots
 ```
 
 Only the test needs Playwright. It uses temporary homes and projects, blocks external page requests and writes PNGs. It builds GitHub and Discover fixtures with `cargo +stable` and runs them on loopback without contacting either public source. Its scripted MCP client and CLI check read-only sharing, return approval, citation failures, retries across restarts, insufficient evidence, offline ID parity and provenance after a failed refresh. It does not run Codex.
+
+## Linux package
+
+From a clean checkout on native x86-64 Linux with glibc, use stable Rust via rustup, GCC, CMake, Make and Python 3.12. Use the default Cargo target directory and paths without spaces. No cross-compilation. The first build needs the locked crates. Build and verify from the repository root:
+
+```sh
+python3 packaging/linux.py
+sh tests/package.sh target/needhound-0.1.0-linux-x86_64.tar.gz
+```
+
+The [builder](../packaging/linux.py) runs `cargo +stable build --release --locked`, remaps build paths and emits a versioned archive and SHA-256 file in `target/`. It packages one executable, the [user instructions](linux.md), shell helper and notices for NeedHound, Inter, Rust and the locked Linux dependencies. File order, modes, timestamps and ownership are fixed. Compare checksums with the same toolchain and inputs, not across compiler or system upgrades.
+
+The [check](../tests/package.sh) additionally needs Chromium, `uv` and standard GNU shell tools. It verifies the checksum and contents, installs outside the checkout, checks version, help, demo, upgrade, removal, conflicts and reinstall, then runs the browser suite and Home baseline. App launches use temporary homes and only the installed binary directory on `PATH`. Test-only source servers and controlled schedule slots still use Rust fixtures. No agent or live sources required.
 
 ## Home quality
 

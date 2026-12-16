@@ -6,6 +6,8 @@ NeedHound is a local-first assistant for developers. Each recommendation should 
 
 **What runs today:** a personal library on Linux, reviews of local folders and public GitHub repositories, and project-free public searches. You can share selected reports or a reviewed draft with a local agent and separately allow one result. NeedHound makes no model calls. The sample and command-line demo use fictional data.
 
+**Linux x86-64 desktop preview:** [Install, upgrade or remove a local archive](docs/linux.md) or [build and check one](docs/architecture.md#linux-package). With the installed binary, replace `cargo run --locked --` or `target/debug/needhound` in the examples below with `needhound`.
+
 ## Open your ideas offline
 
 On Linux, use stable Rust with Cargo and a C compiler for bundled SQLite. From the repository root:

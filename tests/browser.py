@@ -14,11 +14,13 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
+BINARY = Path(os.environ.get("NEEDHOUND_TEST_BIN", "target/debug/needhound")).resolve()
+
 
 @contextmanager
 def app(browser, home, width, height, *args, fixture=None, fail=False, discover=None):
-    command = [Path("target/debug/needhound").resolve(), "serve", *args]
-    environment = {**os.environ, "HOME": home}
+    command = [BINARY, "serve", *args]
+    environment = {"HOME": home, "PATH": BINARY.parent}
     if fixture:
         mode = "discover" if discover else "github"
         command = [fixture, "--ignored", "--exact", f"web::tests::{mode}::serve_fixture", "--nocapture"]
@@ -165,8 +167,8 @@ def verify(browser, output, width, height):
 def recipient(page, command, home, *options):
     channel = re.search(r"\d+", page.locator("#command").text_content()).group()
     proc = subprocess.Popen(
-        [Path("target/debug/needhound").resolve(), command, *options, channel],
-        cwd=home, env={"HOME": home}, text=True,
+        [BINARY, command, *options, channel],
+        cwd=home, env={"HOME": home, "PATH": BINARY.parent}, text=True,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )
     try:
