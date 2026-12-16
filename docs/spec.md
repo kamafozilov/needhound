@@ -1,6 +1,6 @@
 # NeedHound product spec
 
-This is the plan, not a list of shipped features. The [sample library](../README.md#open-the-sample-library) and [offline demo](../README.md#try-the-offline-demo) use fixed examples. The Linux folder preview supports optional read-only sharing and a [separately approved result](../README.md#allow-one-result). Live recommendation quality is unverified.
+This is the plan, not a list of shipped features. The [sample library](../README.md#open-the-sample-library) and [offline demo](../README.md#try-the-offline-demo) use fixed examples. Linux previews for folders and [public GitHub repositories](../README.md#preview-a-public-github-repository) support optional read-only sharing and a [separately approved result](../README.md#allow-one-result). Live recommendation quality is unverified.
 
 NeedHound helps a developer decide **what is worth building and why**. It runs on their computer and opens a desktop web app on localhost. Opening the app reads the local library. It does not scan projects, contact outside services or require an account with NeedHound.
 
@@ -14,7 +14,7 @@ Start with the user's existing agent, without copying a prompt or importing conv
 4. **Ask the agent.** After approval, the user's agent calls NeedHound through the Model Context Protocol (MCP) for this project and returns a result. Offer the same records through a project-bound CLI. A retry with unchanged inputs must not create a second idea.
 5. **Review the result.** Show the specific trigger in approved material, a feature, improvement or technology that could help, the closest alternative and the remaining gap. Otherwise explain what evidence is missing. A local observation is not proof of wider demand.
 
-Next, support read-only GitHub links. Show when GitHub will be contacted, the repository and the revision to read. Confirm file scope before fetching content. Don't silently use an existing account. A checkout and its remote can differ. Keep them separate.
+For a **public GitHub repository**, replace the first two steps with a read-only link. Show the target before any network request. Check public metadata without credentials, then confirm the exact revision and file scope before reading content. A checkout and its remote can differ. Keep them separate. Preserve the source commit on recorded results. Never forward repository metadata, raw files or other project data to an agent automatically.
 
 ## Discover ideas without a project
 

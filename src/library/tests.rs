@@ -1,6 +1,77 @@
 use super::*;
 
 #[test]
+fn v3_upgrade_preserves_old_results_and_separates_repository_identity() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut library = Library::open(dir.path())?;
+    let folder = library.link_folder("42", &dir.path().join("tide"), &["README.md"])?;
+    library
+        .db
+        .execute_batch("DROP TABLE local_results; DROP TABLE github_links")?;
+    library.db.execute_batch(RESULTS_V3)?;
+    library.db.execute(
+        "INSERT INTO local_results(project_id, fingerprint, reason) VALUES (?1, ?2, 'No tests')",
+        params![folder, [1u8; 32]],
+    )?;
+    library.db.pragma_update(None, "user_version", 3)?;
+    drop(library);
+
+    let mut library = Library::open(dir.path())?;
+    let missing = || Outcome::InsufficientEvidence {
+        reason: "No tests".into(),
+    };
+    let old = library.results(&folder)?.pop().unwrap();
+    assert_eq!(old.outcome, missing());
+    assert!(old.github.is_none());
+    assert_eq!(
+        library.record_result(&folder, &[1; 32], missing(), || Ok(()))?,
+        Some(old)
+    );
+    let mut source = GitHubRevision {
+        repository_id: 42,
+        repository: "example/tide".into(),
+        commit: "1".repeat(40),
+    };
+    let files = ["README.md"];
+    let id = library.link_github(&source, &files)?;
+    assert_ne!(folder, id);
+    assert!(
+        library
+            .record_review(&folder, &[1; 32], Some(&source), missing(), || Ok(()))
+            .is_err()
+    );
+    assert!(
+        library
+            .record_result(&id, &[1; 32], missing(), || Ok(()))
+            .is_err()
+    );
+    let first = library
+        .record_review(&id, &[1; 32], Some(&source), missing(), || Ok(()))?
+        .unwrap();
+    let reference = library.recorded(&id, &[1; 32])?.unwrap();
+    source.commit = "2".repeat(40);
+    source.repository = "example/renamed".into();
+    assert_eq!(library.link_github(&source, &files)?, id);
+    assert_eq!(
+        library.record_review(&id, &[1; 32], Some(&source), missing(), || Ok(()))?,
+        Some(first)
+    );
+    library.record_review(&id, &[2; 32], Some(&source), missing(), || Ok(()))?;
+    source.repository_id = 43;
+    let other = library.link_github(&source, &files)?;
+    assert_ne!(other, id);
+    drop(library);
+    let library = Library::open(dir.path())?;
+    assert!(library.result_by_reference(&other, &reference)?.is_empty());
+    assert_eq!(library.results(&id)?.len(), 2);
+    let matched = library.result_by_reference(&id, &reference)?;
+    assert_eq!(matched.len(), 1);
+    assert_eq!(matched[0].view()["github"]["repository"], "example/tide");
+    assert_eq!(matched[0].view()["github"]["commit"], "1".repeat(40));
+    Ok(())
+}
+
+#[test]
 fn upgrading_v2_preserves_links_and_records_only_committed_results() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut library = Library::open(dir.path())?;
@@ -8,9 +79,9 @@ fn upgrading_v2_preserves_links_and_records_only_committed_results() -> Result<(
     let other = library.link_folder("other", &dir.path().join("other"), &["README.md"])?;
     library.seed_sample()?;
     let sample = library.ideas(Scope::Sample)?.pop().unwrap();
-    library
-        .db
-        .execute_batch("DROP TABLE local_results; PRAGMA user_version = 2")?;
+    library.db.execute_batch(
+        "DROP TABLE github_links; DROP TABLE local_results; PRAGMA user_version = 2",
+    )?;
     drop(library);
     let mut library = Library::open(dir.path())?;
     let outcome = || Outcome::Recommendation {
@@ -74,7 +145,7 @@ fn folder_links_upgrade_an_existing_library_and_preserve_decisions() -> Result<(
     library.set_saved(Scope::Sample, &sample.id, 1, true)?;
     sample.saved = true;
     library.db.execute_batch(
-        "DROP TABLE local_results; DROP TABLE local_links; PRAGMA user_version = 1",
+        "DROP TABLE github_links; DROP TABLE local_results; DROP TABLE local_links; PRAGMA user_version = 1",
     )?;
     drop(library);
     let mut library = Library::open(dir.path())?;
@@ -226,7 +297,8 @@ fn failed_writes_do_not_leave_partial_samples_or_change_a_decision() -> Result<(
 #[test]
 fn unsupported_or_damaged_libraries_are_not_reinitialized() -> Result<()> {
     for change in [
-        "PRAGMA user_version = 4",
+        "PRAGMA user_version = 5",
+        "DROP TABLE github_links",
         "DROP TABLE local_results",
         "PRAGMA user_version = 1",
         "PRAGMA user_version = -1",

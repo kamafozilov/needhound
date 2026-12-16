@@ -4,7 +4,7 @@
 
 NeedHound is a local-first assistant for developers. Each recommendation should show the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-**What runs today:** an offline sample library and a Linux project preview. You can share a reviewed draft with a local agent and separately allow one result. NeedHound makes no model calls. The command-line demo uses fictional data.
+**What runs today:** an offline sample library and Linux previews for local folders and public GitHub repositories. You can share a reviewed draft with a local agent and separately allow one result. NeedHound makes no model calls. The command-line demo uses fictional data.
 
 ## Open the sample library
 
@@ -36,6 +36,20 @@ target/debug/needhound serve --project /absolute/path/to/project
 A successful read stores the folder name, path, identity and file names used in the local library, separate from the sample. It does not store file contents or drafts. The [read limits](docs/architecture.md#local-folder-preview) exclude links, nested projects and files over 64 KiB. No project code runs.
 
 Each launch allows one review. Press Ctrl+C and restart to review again, including after cancellation or a file change. The same folder keeps its ID. A saved link never grants another read.
+
+## Preview a public GitHub repository
+
+On Linux, use the built binary with `owner/repo` or `https://github.com/owner/repo`. Use only a public name, not a token or private repository.
+
+```sh
+target/debug/needhound serve --github kamafozilov/needhound
+```
+
+1. Open the printed address. **Cancel** now to stay offline. **Check repository** contacts `api.github.com` without signing in. GitHub sees the repository lookup and your IP address. NeedHound checks public visibility, the default branch, its commit and the root file list. It sends no local project data.
+2. Check the commit and select individual files. **Cancel** here saves nothing and reads no file contents. **Link and read** fetches just the selected files at that commit, without cloning or running code. The [limits](docs/architecture.md#public-github-preview) exclude links and files over 64 KiB.
+3. Check the local observations and edit the outgoing draft. The repository name and commit stay out of the agent request. Sharing and recording still require separate approval. A stored result includes its original repository and commit, also visible before CLI export.
+
+Restart to refresh. A successful read saves the repository ID, name, commit and file names locally, separate from any checkout. An unchanged original draft with a recorded result shows a command to open that exact result offline. A failed read leaves previous results intact. If GitHub limits requests, try later or use the saved `--results` command. No private repositories, sign-in or background refresh.
 
 ## Release a draft to one local connection
 
@@ -82,7 +96,7 @@ The first scan reports `2 new` and `1 added`. `Model calls: 1` means it used the
 
 The next steps for the local app:
 
-- **Improve a project.** Validate live recommendation quality and add read-only GitHub links.
+- **Improve a project.** Validate live recommendation quality and track decisions across views.
 - **Discover ideas.** Look for recurring problems in Ask HN and public GitHub issues without linking a project or sharing project data.
 
 The first agent clients to test are Codex and Claude Code. The plan is for your agent to call NeedHound, not for NeedHound to take over your login. See the [product spec](docs/spec.md) and [architecture and next steps](docs/architecture.md).

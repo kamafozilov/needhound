@@ -15,11 +15,20 @@ use super::{
 };
 use crate::{
     agent::{Approval, Context, Link, Offer, Recipient, ReturnApproval, Status},
+    github,
     local::{Review, Snapshot},
 };
 
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Pending {
+    Folder(Review),
+    Repository(github::Target),
+    GitHub(github::Review),
+}
+
 struct Project {
-    review: Mutex<Option<Review>>,
+    review: Mutex<Option<Pending>>,
     directory: PathBuf,
     link: Mutex<Option<Link>>,
     offer: Slot<Context>,
@@ -56,15 +65,27 @@ pub(super) fn router(host: &str, path: &Path, directory: PathBuf) -> Result<Rout
         !directory.starts_with(path) && !path.starts_with(&directory),
         "Keep the application library outside your project"
     );
+    review(host, Pending::Folder(Review::prepare(path)?), directory)
+}
+
+pub(super) fn github(host: &str, target: github::Target, directory: PathBuf) -> Result<Router> {
+    review(host, Pending::Repository(target), directory)
+}
+
+fn review(host: &str, pending: Pending, directory: PathBuf) -> Result<Router> {
+    let mut actions = get(scope).post(approve).delete(cancel);
+    if matches!(pending, Pending::Repository(_)) {
+        actions = actions.put(check);
+    }
     let project = Project {
-        review: Mutex::new(Some(Review::prepare(path)?)),
+        review: Mutex::new(Some(pending)),
         directory,
         link: Mutex::new(None),
         offer: Slot::default(),
     };
     let slot = project.offer.clone();
     let api = Router::new()
-        .route("/project", get(scope).post(approve).delete(cancel))
+        .route("/project", actions)
         .route(
             "/return",
             axum::routing::put(allow_return).layer(axum::extract::DefaultBodyLimit::max(16384)),
@@ -78,11 +99,17 @@ pub(super) fn router(host: &str, path: &Path, directory: PathBuf) -> Result<Rout
 }
 
 pub(super) fn results(host: &str, id: &str, directory: PathBuf) -> Result<Router> {
+    let (project, reference) = id.split_once(':').map_or((id, None), |(p, r)| (p, Some(r)));
+    let valid = |s: &str| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit());
     ensure!(
-        id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+        valid(project) && reference.is_none_or(valid),
         "Invalid project ID"
     );
-    let results = private_library(&directory)?.results(id)?;
+    let library = private_library(&directory)?;
+    let results = match reference {
+        Some(key) => library.result_by_reference(project, key)?,
+        None => library.results(project)?,
+    };
     ensure!(!results.is_empty(), "No recorded results for this project");
     let results = Arc::new(
         results
@@ -134,6 +161,35 @@ async fn scope(State(project): State<Arc<Project>>) -> ApiResult<Json<serde_json
     Ok(Json(serde_json::to_value(review).map_err(|_| FAILURE)?))
 }
 
+fn remote_error(error: github::Error) -> StatusCode {
+    match error {
+        github::Error::NotPublic => StatusCode::NOT_FOUND,
+        github::Error::Limited => StatusCode::TOO_MANY_REQUESTS,
+        github::Error::Unavailable => StatusCode::BAD_GATEWAY,
+        github::Error::Invalid => StatusCode::CONFLICT,
+    }
+}
+
+async fn check(State(project): State<Arc<Project>>) -> ApiResult<Json<Value>> {
+    let target = {
+        let mut pending = project.review.lock().map_err(|_| FAILURE)?;
+        if !matches!(*pending, Some(Pending::Repository(_))) {
+            return Err(StatusCode::GONE);
+        }
+        let Some(Pending::Repository(target)) = pending.take() else {
+            unreachable!()
+        };
+        target
+    };
+    let review = task::spawn_blocking(move || target.check())
+        .await
+        .map_err(|_| FAILURE)?
+        .map_err(remote_error)?;
+    let view = serde_json::to_value(&review).map_err(|_| FAILURE)?;
+    *project.review.lock().map_err(|_| FAILURE)? = Some(Pending::GitHub(review));
+    Ok(Json(view))
+}
+
 async fn cancel(State(project): State<Arc<Project>>) -> ApiResult<StatusCode> {
     project
         .review
@@ -148,11 +204,14 @@ async fn cancel(State(project): State<Arc<Project>>) -> ApiResult<StatusCode> {
 #[serde(deny_unknown_fields)]
 struct Selection {
     files: Vec<String>,
+    commit: Option<String>,
 }
 
 #[derive(Serialize)]
 struct Preview {
     project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recorded: Option<String>,
     snapshot: Snapshot,
 }
 
@@ -162,37 +221,62 @@ async fn approve(
 ) -> ApiResult<Json<Preview>> {
     let review = {
         let mut pending = project.review.lock().map_err(|_| FAILURE)?;
-        if !pending
-            .as_ref()
-            .ok_or(StatusCode::GONE)?
-            .accepts(&selection.files)
-        {
+        let accepted = match pending.as_ref().ok_or(StatusCode::GONE)? {
+            Pending::Folder(review) => {
+                selection.commit.is_none() && review.accepts(&selection.files)
+            }
+            Pending::GitHub(review) => {
+                selection.commit.as_ref() == Some(&review.github.commit)
+                    && review.accepts(&selection.files)
+            }
+            Pending::Repository(_) => false,
+        };
+        if !accepted {
             return Err(StatusCode::UNPROCESSABLE_ENTITY);
         }
         pending.take().ok_or(StatusCode::GONE)?
     };
     task::spawn_blocking(move || {
-        let snapshot = review
-            .read(&selection.files)
-            .map_err(|_| StatusCode::CONFLICT)?;
-        let project_id = if snapshot.used.is_empty() {
-            None
-        } else {
+        let snapshot = match &review {
+            Pending::Folder(local) => local
+                .read(&selection.files)
+                .map_err(|_| StatusCode::CONFLICT)?,
+            Pending::GitHub(remote) => remote.read(&selection.files).map_err(remote_error)?,
+            Pending::Repository(_) => return Err(StatusCode::CONFLICT),
+        };
+        let mut preview = Preview {
+            project_id: None,
+            recorded: None,
+            snapshot,
+        };
+        let snapshot = &preview.snapshot;
+        if !snapshot.used.is_empty() {
             let mut library = private_library(&project.directory).map_err(|_| FAILURE)?;
-            let id = library
-                .link_folder(&snapshot.identity, &snapshot.root, &snapshot.used)
-                .map_err(|_| FAILURE)?;
-            *project.link.lock().map_err(|_| FAILURE)? = Some(Link {
+            let (id, github) = match review {
+                Pending::Folder(local) => (
+                    library.link_folder(&local.identity, &local.root, &snapshot.used),
+                    None,
+                ),
+                Pending::GitHub(remote) => (
+                    library.link_github(&remote.github, &snapshot.used),
+                    Some(remote.github),
+                ),
+                Pending::Repository(_) => return Err(StatusCode::CONFLICT),
+            };
+            let id = id.map_err(|_| FAILURE)?;
+            let link = Link {
                 id: id.clone(),
                 facts: snapshot.facts.clone(),
+                github,
                 library: Arc::new(Mutex::new(library)),
-            });
-            Some(id)
-        };
-        Ok(Json(Preview {
-            project_id,
-            snapshot,
-        }))
+            };
+            if link.github.is_some() {
+                preview.recorded = link.recorded(&snapshot.draft).map_err(|_| FAILURE)?;
+            }
+            preview.project_id = Some(id);
+            *project.link.lock().map_err(|_| FAILURE)? = Some(link);
+        }
+        Ok(Json(preview))
     })
     .await
     .map_err(|_| FAILURE)?

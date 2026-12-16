@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="needhound-session" content="{{session}}">
-  <title>Local project | NeedHound</title>
+  <title>Project review | NeedHound</title>
   <link rel="stylesheet" href="/app.css">
   <script type="module" src="/app.js"></script>
 </head>
@@ -35,15 +35,31 @@
       <h1>Projects</h1>
       <span class="accent">Local folder</span>
     </header>
-    <p id="status" role="status">Loading file names...</p>
+    <p id="status" role="status">Loading review...</p>
     <div id="workspace" hidden>
       <div class="origin">
-        <svg aria-hidden="true"><use href="#folder"/></svg>
+        <svg aria-hidden="true" id="folder-icon"><use href="#folder"/></svg>
+        <svg aria-hidden="true" id="link-icon" viewBox="0 0 24 24" hidden>
+          <path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2m2 7a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"/>
+        </svg>
         <bdi id="root"></bdi>
       </div>
+      <div id="repository" hidden>
+        <h2>Check a public repository</h2>
+        <p>Confirm the repository above before contacting GitHub. To change it, restart with a different owner/repo.</p>
+        <section>
+          <h3>Public metadata only</h3>
+          <p>Check visibility, the default branch, its latest commit and the root file list. No file contents yet.</p>
+        </section>
+        <section>
+          <h3>Choose files next</h3>
+          <p>Review README.md, Cargo.toml, package.json and pyproject.toml if available. Only the files you select will be read at that commit.</p>
+        </section>
+      </div>
+      <p id="revision" hidden></p>
       <div id="review">
         <h2>Include in this read</h2>
-        <p>Choose individual files. Current edits are included.</p>
+        <p id="file-help">Choose individual files. Current edits are included.</p>
         <div id="choices"></div>
         <template id="choice">
           <label>
@@ -65,6 +81,11 @@
       <div id="summary" hidden>
         <h2>Local summary</h2>
         <p id="outcome"></p>
+        <section id="unchanged" hidden>
+          <h3>Original draft already analyzed</h3>
+          <p>The same draft and observations have a recorded result. Open it offline without another agent request.</p>
+          <code id="previous"></code>
+        </section>
         <div id="facts"></div>
         <section id="skipped"><h3>Skipped</h3></section>
         <section id="sharing" hidden>
@@ -106,12 +127,13 @@
       </div>
       <div id="archive" hidden>
         <h2>Project results</h2>
-        <p>Stored locally. No folder read or agent connection.</p>
+        <p>Stored locally. No project read or agent connection.</p>
         <div id="history"></div>
         <button id="export">Review for CLI</button>
       </div>
       <div id="result" hidden>
         <p id="recorded"></p>
+        <p id="provenance" hidden></p>
         <h2 id="title"></h2>
         <p id="idea-id" hidden></p>
         <section id="observations">
@@ -143,7 +165,7 @@
         <h3 id="selected"></h3>
         <p id="selection"></p>
         <p id="policy"></p>
-        <p>Only project rules apply. Deselect files covered by your personal Git settings.</p>
+        <p id="scope-help">Only project rules apply. Deselect files covered by your personal Git settings.</p>
       </div>
       <div id="preview" hidden>
         <label for="draft">Full outgoing text</label>

@@ -209,6 +209,13 @@ footer p { color: #ffbbaf; font-size: 13px; }
 #workspace { padding: 12px 24px 32px; max-width: 760px; }
 #workspace .origin { color: var(--accent); font-size: 14px; gap: 9px; }
 #root { white-space: pre-wrap; }
+#workspace #revision, #result #provenance {
+  font: 13px/21px monospace;
+  color: var(--muted);
+  margin-top: 10px;
+}
+#repository { max-width: 660px; }
+#unchanged h3 { color: var(--accent); }
 #workspace h2 { margin: 28px 0 0; }
 #choices { margin-top: 16px; }
 #choices label {

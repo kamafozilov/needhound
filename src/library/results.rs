@@ -1,8 +1,8 @@
 use anyhow::{Result, ensure};
-use rusqlite::{Connection, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 
-use super::{Library, Recommendation};
+use super::{GitHubRevision, Library, Recommendation};
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -15,6 +15,7 @@ pub struct LocalResult {
     pub project_id: String,
     pub recorded_at: String,
     pub idea_id: Option<String>,
+    pub github: Option<GitHubRevision>,
     pub outcome: Outcome,
 }
 
@@ -25,6 +26,9 @@ impl LocalResult {
             "recorded_at": self.recorded_at,
             "idea_id": self.idea_id,
         });
+        if let Some(source) = &self.github {
+            view["github"] = json!(source);
+        }
         match &self.outcome {
             Outcome::InsufficientEvidence { reason } => {
                 view["kind"] = json!("insufficient_evidence");
@@ -53,15 +57,21 @@ impl LocalResult {
     }
 }
 
-fn read(db: &Connection, project: &str, key: Option<&[u8]>) -> Result<Vec<LocalResult>> {
+fn read(
+    db: &Connection,
+    project: &str,
+    key: Option<&[u8]>,
+    reference: Option<&str>,
+) -> Result<Vec<LocalResult>> {
     let mut query = db.prepare(
-        "SELECT r.recorded_at, r.idea_id, r.reason, i.snapshot
+        "SELECT r.recorded_at, r.idea_id, r.reason, i.snapshot, r.github
          FROM local_results r JOIN projects p ON p.id = r.project_id
          LEFT JOIN ideas i ON i.id = r.idea_id AND i.project_id = p.id
          WHERE p.scope = 'personal' AND p.id = ?1 AND (?2 IS NULL OR r.fingerprint = ?2)
+           AND (?3 IS NULL OR r.reference = ?3)
          ORDER BY r.rowid DESC",
     )?;
-    let mut rows = query.query(params![project, key])?;
+    let mut rows = query.query(params![project, key, reference])?;
     let mut results = Vec::new();
     while let Some(row) = rows.next()? {
         let outcome = match row.get(2)? {
@@ -74,6 +84,11 @@ fn read(db: &Connection, project: &str, key: Option<&[u8]>) -> Result<Vec<LocalR
             project_id: project.to_owned(),
             recorded_at: row.get(0)?,
             idea_id: row.get(1)?,
+            github: row
+                .get::<_, Option<String>>(4)?
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?,
             outcome,
         });
     }
@@ -82,7 +97,22 @@ fn read(db: &Connection, project: &str, key: Option<&[u8]>) -> Result<Vec<LocalR
 
 impl Library {
     pub fn results(&self, project: &str) -> Result<Vec<LocalResult>> {
-        read(&self.db, project, None)
+        read(&self.db, project, None, None)
+    }
+
+    pub fn result_by_reference(&self, project: &str, reference: &str) -> Result<Vec<LocalResult>> {
+        read(&self.db, project, None, Some(reference))
+    }
+
+    pub fn recorded(&self, project: &str, fingerprint: &[u8; 32]) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT reference FROM local_results WHERE project_id = ?1 AND fingerprint = ?2",
+                params![project, fingerprint],
+                |row| row.get(0),
+            )
+            .optional()?)
     }
 
     pub fn record_result<G>(
@@ -92,19 +122,33 @@ impl Library {
         outcome: Outcome,
         authorize: impl FnOnce() -> Result<G>,
     ) -> Result<Option<LocalResult>> {
+        self.record_review(project, fingerprint, None, outcome, authorize)
+    }
+
+    pub fn record_review<G>(
+        &mut self,
+        project: &str,
+        fingerprint: &[u8; 32],
+        github: Option<&GitHubRevision>,
+        outcome: Outcome,
+        authorize: impl FnOnce() -> Result<G>,
+    ) -> Result<Option<LocalResult>> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        let result = if let Some(existing) = read(&tx, project, Some(fingerprint))?.pop() {
+        let linked: bool = tx.query_row(
+            "SELECT EXISTS (SELECT 1 FROM projects p
+             LEFT JOIN local_links l ON l.project_id = p.id
+             LEFT JOIN github_links g ON g.project_id = p.id
+             WHERE p.id = ?1 AND p.scope = 'personal'
+             AND ((?2 IS NULL AND l.project_id IS NOT NULL) OR g.repository_id = ?2))",
+            params![project, github.map(|g| g.repository_id)],
+            |row| row.get(0),
+        )?;
+        ensure!(linked, "Not a linked project");
+        let result = if let Some(existing) = read(&tx, project, Some(fingerprint), None)?.pop() {
             (existing.outcome == outcome).then_some(existing)
         } else {
-            let linked: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM local_links l JOIN projects p ON p.id = l.project_id
-                 WHERE p.id = ?1 AND p.scope = 'personal')",
-                [project],
-                |row| row.get(0),
-            )?;
-            ensure!(linked, "Not a linked project");
             let (idea, reason) = match outcome {
                 Outcome::Recommendation { recommendation } => {
                     let id: String = tx.query_row(
@@ -117,10 +161,10 @@ impl Library {
                 Outcome::InsufficientEvidence { reason } => (None, Some(reason)),
             };
             tx.execute(
-                "INSERT INTO local_results (project_id, fingerprint, idea_id, reason) VALUES (?1, ?2, ?3, ?4)",
-                params![project, fingerprint, idea, reason],
+                "INSERT INTO local_results (project_id, fingerprint, idea_id, reason, github) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![project, fingerprint, idea, reason, github.map(serde_json::to_string).transpose()?],
             )?;
-            read(&tx, project, Some(fingerprint))?.pop()
+            read(&tx, project, Some(fingerprint), None)?.pop()
         };
         let _grant = authorize()?;
         tx.commit()?;

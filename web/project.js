@@ -43,13 +43,68 @@ function update() {
   $("#approve").disabled = !files.length;
 }
 
-function showReview({ root, sources, rules }) {
-  $("#root").textContent = root;
-  for (const { name, unavailable } of sources) {
+function publicSource(name) {
+  $("main .accent").textContent = "GitHub repository";
+  $("#folder-icon").setAttribute("hidden", "");
+  $("#link-icon").removeAttribute("hidden");
+  $("#root").textContent = name;
+  $("#status").hidden = true;
+  $("#workspace").hidden = $("aside").hidden = false;
+}
+
+function showRepository(name) {
+  publicSource(name);
+  $("#repository").hidden = $("#approve").disabled = false;
+  $("#review").hidden = true;
+  $("#step").textContent = "Review connection";
+  $("#selected").textContent = "api.github.com";
+  $("#selection").textContent = `Look up ${name} without signing in. GitHub receives this repository name, metadata requests and your IP address.`;
+  $("#scope-help").textContent = "No local files, account credentials or previous project data are sent.";
+  $("#boundary").textContent = "Read only";
+  $("#privacy").textContent = "No clone, link or AI request. GitHub limits anonymous requests. Cancel now to stay offline.";
+  $("#approve").textContent = "Check repository";
+  $("#approve").onclick = async () => {
+    $("#approve").disabled = $("#cancel").disabled = true;
+    $("#approve").textContent = "Checking GitHub...";
+    try {
+      showReview(await request("PUT"));
+    } catch (error) {
+      remoteFailure(error, true);
+    }
+  };
+}
+
+function remoteFailure(error, checking = false) {
+  const reason = {
+    404: checking ? "Repository or revision not found, empty or private." : "This public revision is no longer available.",
+    429: "GitHub denied or rate-limited this request. Try again later.",
+    409: checking ? "Unsupported branch or incomplete repository metadata." : "A selected file was empty, invalid or did not match the review.",
+    502: "Could not complete the GitHub read. Check your connection and the repository size.",
+  }[error.message] ?? "Could not confirm this review.";
+  finish(`${reason} No new analysis. Restart to review again, or open saved results offline with needhound serve --results PROJECT_ID.`);
+}
+
+function showReview({ root, sources, rules = [], github, branch }) {
+  if (github) {
+    publicSource(github.repository);
+    $("#repository").hidden = true;
+    $("#review").hidden = $("#revision").hidden = $("#cancel").disabled = false;
+    $("#revision").textContent = `Public · ${branch} · ${github.commit}`;
+    $("#file-help").textContent = "Choose root files at this commit. No local changes are included.";
+    $("#step").textContent = "Review access";
+    $("#scope-help").textContent = "Fetch only the selected files from api.github.com by object ID. No sign-in or clone.";
+    $("#boundary").textContent = "Read from GitHub";
+    $("#privacy").textContent = "Save the repository link, commit and file names locally after a successful read. No raw files saved. No agent or cost.";
+    $("#approve").textContent = "Link and read";
+    $("#approve").onclick = () => decide(true, github.commit);
+  } else {
+    $("#root").textContent = root;
+  }
+  for (const { name, unavailable, size } of sources) {
     const row = $("#choice").content.firstElementChild.cloneNode(true);
     row.querySelector("b").textContent = name;
     row.querySelector("small").textContent = unavailable ?
-      "Unavailable, unsafe or over 64 KiB" : descriptions[name];
+      "Unavailable, unsafe or over 64 KiB" : descriptions[name] + (size ? ` · ${size.toLocaleString()} bytes` : "");
     const box = row.querySelector("input");
     box.value = name;
     box.disabled = unavailable;
@@ -69,7 +124,7 @@ function showReview({ root, sources, rules }) {
   $("aside").hidden = false;
 }
 
-function showPreview({ project_id, snapshot }) {
+function showPreview({ project_id, snapshot, recorded }) {
   $("#review").hidden = true;
   $("#summary").hidden = false;
   $("#outcome").textContent = project_id ?
@@ -90,6 +145,10 @@ function showPreview({ project_id, snapshot }) {
   }
   $("aside").hidden = !project_id;
   if (!project_id) return;
+  if (recorded) {
+    $("#unchanged").hidden = false;
+    $("#previous").textContent = `needhound serve --results ${project_id}:${recorded}`;
+  }
   $("#sharing").hidden = false;
   $("#scope").hidden = true;
   $("#approve").hidden = $("#cancel").hidden = true;
@@ -120,10 +179,12 @@ function edit() {
   $("#result").hidden = true;
 }
 
-function showResult({ recorded_at, idea_id, project_id, agent_claims, reviewed_observations }) {
+function showResult({ recorded_at, idea_id, project_id, agent_claims, reviewed_observations, github }) {
   const recommendation = !!idea_id;
   $("#result").hidden = false;
   $("#recorded").textContent = `Recorded locally · ${recorded_at} UTC`;
+  $("#provenance").hidden = !github;
+  if (github) $("#provenance").textContent = `GitHub · ${github.repository} (ID ${github.repository_id}) · ${github.commit}`;
   if ($("#workspace").contains($("#result"))) {
     $("#offline").hidden = false;
     $("#reopen").textContent = `needhound serve --results ${project_id}`;
@@ -350,16 +411,20 @@ function watch(offer, context, reset, evidence_ids) {
   update(offer);
 }
 
-async function decide(approve) {
+async function decide(approve, commit) {
   const files = selected();
   for (const el of document.querySelectorAll("input, footer button")) el.disabled = true;
   try {
-    if (approve) showPreview(await request("POST", JSON.stringify({ files })));
+    if (approve) {
+      if (commit) $("#approve").textContent = "Reading GitHub...";
+      showPreview(await request("POST", JSON.stringify({ files, commit })));
+    }
     else {
       await request("DELETE");
       finish("Canceled. No file contents read or link saved. Restart the command to review again.");
     }
   } catch (error) {
+    if (commit) return remoteFailure(error);
     finish(error.message === "409" ?
       "The folder changed or could not be read safely. No link saved. Restart the command to review the files again." :
       "This review ended or could not be confirmed. Restart the command to review again.");
@@ -371,6 +436,7 @@ $("#cancel").onclick = () => decide(false);
 try {
   const data = await request("GET");
   if (data.results) await archive(data.results);
+  else if (data.repository) showRepository(data.repository);
   else showReview(data);
 } catch {
   finish("This review is no longer available. Restart the command to review again.");
