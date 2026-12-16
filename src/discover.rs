@@ -66,15 +66,14 @@ fn excerpt(text: &str, limit: usize) -> String {
 }
 
 fn phrase(text: &str, needle: &str) -> Option<usize> {
-    text.to_ascii_lowercase()
-        .match_indices(needle)
-        .find_map(|(i, _)| {
-            let before = text[..i].chars().next_back();
-            let after = text[i + needle.len()..].chars().next();
-            (!before.is_some_and(char::is_alphanumeric)
-                && !after.is_some_and(char::is_alphanumeric))
+    let lower = text.to_ascii_lowercase();
+    lower.char_indices().find_map(|(i, _)| {
+        let rest = lower[i..].strip_prefix(needle)?;
+        let before = text[..i].chars().next_back();
+        let after = rest.chars().next();
+        (!before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric))
             .then_some(i)
-        })
+    })
 }
 
 fn report(
@@ -231,6 +230,23 @@ fn ask(fetch: &Fetch, topic: &str) -> Result<Vec<Report>> {
         }
     }
     Ok(reports)
+}
+
+#[test]
+fn rejected_word_boundaries_do_not_hide_overlapping_phrases() {
+    let find = |text: &str| phrase(text, "end to end");
+    assert_eq!(
+        find("Migrating from frontend to end to end tests"),
+        Some("Migrating from frontend to ".len())
+    );
+    assert_eq!(
+        find("Migrating from UI to end to end tests"),
+        Some("Migrating from UI to ".len())
+    );
+    assert_eq!(find("Migrating from frontend to end tests"), None);
+    assert_eq!(find("éEnd to END tests"), None);
+    assert_eq!(find("End to ENDé tests"), None);
+    assert_eq!(find("End to END tests"), Some(0));
 }
 
 #[test]
