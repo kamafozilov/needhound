@@ -784,6 +784,71 @@ def verify_match_conflict(args, output, width, idea):
         expect(page.locator(".idea")).to_have_count(0)
 
 
+def verify_discover_conflict(browser, output, width, height, fixture):
+    with TemporaryDirectory() as home:
+        args = browser, home, width, height
+        with app(*args, fixture=fixture, discover="complete") as (first, url):
+            first.goto(url)
+            first.locator("#topic").fill("webhook retries")
+            first.locator("form button").click()
+            first.locator("#approve").click()
+            expect(first.locator(".lead")).to_have_count(5)
+
+            @contextmanager
+            def review(page):
+                page.locator("#analyze").click()
+                page.locator('#options input[value="hn:5"]').check()
+                page.locator("#connect").click()
+                expect(page.locator("#command")).to_contain_text("--discover")
+                with recipient(page, "mcp", home, "--discover") as proc:
+                    rpc = mcp(proc)
+                    page.locator("#release").click()
+                    expect(page.locator("#allow-return")).to_be_visible()
+                    expect(page.locator("#terms")).to_contain_text("Insufficient evidence only")
+                    expect(page.locator("#terms")).not_to_contain_text("candidate")
+                    page.locator("#allow-return").click()
+                    expect(page.locator("#terms")).to_contain_text("review ID")
+
+                    def read():
+                        result = rpc(2, "tools/call", name="read_context", arguments={})["result"]
+                        return json.loads(result["content"][0]["text"])
+
+                    grant = read()
+
+                    def send(reason):
+                        result = dict(kind="insufficient_evidence", reason=reason)
+                        args = dict(review_id=grant["review_id"], result=result)
+                        return rpc(3, "tools/call", name="submit_result", arguments=args)["result"]
+
+                    yield send, read, grant
+
+            with app(*args, "--discover") as (second, other):
+                second.goto(other)
+                with review(first) as (record, _, _), review(second) as (send, read, grant):
+                    reason = "Only one account of a delayed webhook."
+                    assert not record(reason)["isError"]
+                    assert send(" ")["isError"]
+                    with second.expect_response("**/agent/share") as status:
+                        pass
+                    assert not status.value.json()["conflict"]
+                    assert send("The alternative has not been checked.")["isError"]
+                    expect(second.locator("#terms")).to_contain_text("Only an identical retry")
+                    with second.expect_response("**/agent/access") as access:
+                        second.reload()
+                    state = access.value.json()["offer"]
+                    assert state["conflict"] and "result" not in state and reason not in access.value.text()
+                    expect(second.locator("#permission-state")).to_have_text("Read access · Return rejected")
+                    expect(second.locator("#permission-detail")).to_contain_text("Only an identical retry")
+                    second.screenshot(path=output / f"discover-conflict-{width}.png")
+                    assert read() == grant
+                    assert not send(reason)["isError"]
+                    expect(second.locator("#permission-state")).to_contain_text("Return received")
+                    with sqlite3.connect(Path(home) / ".needhound" / "needhound.sqlite3") as db:
+                        assert db.execute("SELECT json_extract(reply, '$.reason') FROM discover_analyses").fetchall() == [(reason,)]
+            assert len((Path(home) / "requests").read_text().splitlines()) == 13
+        print(f"{width}x{height}: independent Discover launches, conflict status, reload and identical retry passed")
+
+
 def verify_discover(browser, output, width, height, fixture, fixtures):
     with TemporaryDirectory() as home:
         args = browser, home, width, height
@@ -1519,6 +1584,7 @@ if __name__ == "__main__":
                 verify_return(browser, output, width, height, fixtures)
                 verify_settings(browser, output, width, height, fixtures)
                 verify_github(browser, output, width, height, fixture, fixtures)
+                verify_discover_conflict(browser, output, width, height, fixture)
                 verify_discover(browser, output, width, height, fixture, fixtures)
                 verify_library(browser, output, width, height, fixtures)
                 verify_revisions(browser, output, width, height)

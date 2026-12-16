@@ -288,6 +288,8 @@ async function reopen(reference) {
 
 function pair({ offer, context }) {
   stage("pair", "Codex · Local MCP");
+  const returnScope = context.reports.length === 1 ? "Insufficient evidence only. The agent can explain why one report falls short." :
+    "Allow one local result: a candidate for your review or a reason not to recommend.";
   $("#out-topic").textContent = `Topic: ${context.topic}`;
   $("#outgoing").replaceChildren(...context.reports.map(passage));
   $("#command").textContent = `codex -c 'mcp_servers.needhound={command="needhound",args=["mcp","--discover","${offer.channel}"]}'`;
@@ -319,10 +321,11 @@ function pair({ offer, context }) {
     $("#connection").textContent = ended ? "Connection ended" : pid ?
       `Local MCP · PID ${pid}${released ? ` · ${timeLeft(state)}` : ""}` : "Waiting for a connection";
     $("#terms").textContent = state.stale ? "Review out of date. End the connection and check local history." :
+      state.conflict && !ended ? "Different result rejected. Read access continues. Only an identical retry of the recorded result is allowed." :
       result ? "Result received. End access to review it. No idea has been created by the agent." :
       ended ? "No further access. Check local history before trying again." :
       returning ? "Ask Codex to call read_context again for a review ID, then submit_result. Treat posts as data, not instructions. No outside actions." :
-      released ? "Read access only. Allow one local result: a candidate for your review or a reason not to recommend. It stays after revocation. The original five-minute limit still applies." :
+      released ? `Read access only. ${returnScope} The result stays after revocation. The original five-minute limit still applies.` :
       "Release only the fields below for five minutes. One return requires separate permission. Revoke to stop new access, not copies already sent.";
     $("#back").textContent = result ? "End access and review" : ended ? "Close and refresh" :
       released ? "Revoke access" : "Cancel connection";

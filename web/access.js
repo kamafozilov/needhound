@@ -37,8 +37,10 @@ function permissions(offer, context) {
   if (!released) return ["Pending approval", "No read or return allowed. The five-minute limit starts at release."];
   if (oneShot(recipient)) return ["One CLI read", "Print once. No return allowed."];
   if (!returning) return ["Read only", "No return allowed."];
+  if (offer.conflict && (recipient === "discover" || !result)) {
+    return ["Read access · Return rejected", "A result is already recorded. Only an identical retry is allowed."];
+  }
   if (result) return ["Read access · Return received", "No second result or note. Identical retries are allowed."];
-  if (offer.conflict) return ["Read access · Return rejected", "A different result can’t replace the one already recorded."];
   if (recipient === "evidence") return ["Read + one note", "A source and observation only. No decision changes."];
   return ["Read + one result", evidence_ids?.length === 0 || context.reports?.length === 1 ? "Insufficient evidence only." :
     `A ${recipient === "discover" ? "candidate" : "recommendation"} or a reason for insufficient evidence.`];

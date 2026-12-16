@@ -1,7 +1,7 @@
 use super::*;
 
 mod analysis;
-pub use analysis::{Analysis, Assessment, Reply, Reviewed, Selection};
+pub use analysis::{Analysis, Assessment, ConflictingReply, Reply, Reviewed, Selection};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Report {
