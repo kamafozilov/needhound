@@ -1,3 +1,4 @@
+use needhound::discover::{ASK_HOST, GITHUB_HOST};
 use std::time::Duration;
 
 #[derive(Debug, PartialEq)]
@@ -27,13 +28,13 @@ pub fn anonymous() -> impl Fn(Endpoint, &str) -> Result<Vec<u8>> {
         .new_agent();
     move |endpoint, path| {
         let (host, accept, limit) = match endpoint {
-            Endpoint::GitHub => ("api.github.com", "application/vnd.github+json", 512 * 1024),
+            Endpoint::GitHub => (GITHUB_HOST, "application/vnd.github+json", 512 * 1024),
             Endpoint::Blob => (
-                "api.github.com",
+                GITHUB_HOST,
                 "application/vnd.github.raw+json",
                 crate::local::LIMIT,
             ),
-            Endpoint::Ask => ("hacker-news.firebaseio.com", "application/json", 64 * 1024),
+            Endpoint::Ask => (ASK_HOST, "application/json", 64 * 1024),
         };
         if !path.starts_with('/') {
             return Err(Error::Invalid);

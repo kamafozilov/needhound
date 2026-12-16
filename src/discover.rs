@@ -1,5 +1,8 @@
 use jiff::Timestamp;
-use needhound::discover::{Page, Report};
+use needhound::{
+    discover::{ASK_LIMIT, ASK_PATH, ISSUE_LIMIT, ISSUES_PATH, PublicScope, item_path},
+    discover::{Page, Report},
+};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -9,11 +12,9 @@ use crate::public::{Endpoint, Error, Result};
 
 pub type Fetch = dyn Fn(Endpoint, &str) -> Result<Vec<u8>> + Send + Sync;
 
-pub fn query(topic: &str) -> String {
-    format!("\"{topic}\" is:issue is:open is:public in:title,body")
-}
+type Reader<'a> = dyn Fn(Endpoint, &str) -> Result<Vec<u8>> + 'a;
 
-pub fn collect(fetch: &Fetch, topic: &str, github: bool) -> Page {
+pub fn collect(fetch: &Reader<'_>, topic: &str, github: bool) -> Page {
     let result = if github {
         issues(fetch, topic)
     } else {
@@ -121,13 +122,14 @@ fn report(
     }))
 }
 
-fn issues(fetch: &Fetch, topic: &str) -> Result<Vec<Report>> {
-    let query = utf8_percent_encode(&query(topic), NON_ALPHANUMERIC).to_string();
-    let path = format!("/search/issues?q={query}&sort=created&order=desc&per_page=10");
+fn issues(fetch: &Reader<'_>, topic: &str) -> Result<Vec<Report>> {
+    let scope = PublicScope::new(topic).map_err(|_| Error::Invalid)?;
+    let query = utf8_percent_encode(&scope.query, NON_ALPHANUMERIC).to_string();
+    let path = format!("{ISSUES_PATH}?q={query}&sort=created&order=desc&per_page={ISSUE_LIMIT}");
     let page: Value =
         serde_json::from_slice(&fetch(Endpoint::GitHub, &path)?).map_err(|_| Error::Invalid)?;
     let items = page["items"].as_array().ok_or(Error::Invalid)?;
-    if page["incomplete_results"] != false || items.len() > 10 {
+    if page["incomplete_results"] != false || items.len() > ISSUE_LIMIT {
         return Err(Error::Invalid);
     }
     let mut reports = vec![];
@@ -193,18 +195,18 @@ fn plain_text(html: &str) -> String {
         .replace("&amp;", "&")
 }
 
-fn ask(fetch: &Fetch, topic: &str) -> Result<Vec<Report>> {
-    let ids: Vec<u64> = serde_json::from_slice(&fetch(Endpoint::Ask, "/v0/askstories.json")?)
-        .map_err(|_| Error::Invalid)?;
+fn ask(fetch: &Reader<'_>, topic: &str) -> Result<Vec<Report>> {
+    let ids: Vec<u64> =
+        serde_json::from_slice(&fetch(Endpoint::Ask, ASK_PATH)?).map_err(|_| Error::Invalid)?;
     let mut reports = vec![];
-    for (i, &id) in ids.iter().take(12).enumerate() {
+    for (i, &id) in ids.iter().take(ASK_LIMIT).enumerate() {
         if id == 0 {
             return Err(Error::Invalid);
         }
         if ids[..i].contains(&id) {
             continue;
         }
-        let bytes = fetch(Endpoint::Ask, &format!("/v0/item/{id}.json"))?;
+        let bytes = fetch(Endpoint::Ask, &item_path(id))?;
         let item: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)?;
         if item.is_null() || item["deleted"] == true || item["dead"] == true {
             continue;

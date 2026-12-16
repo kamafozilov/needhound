@@ -512,6 +512,31 @@ article #result #recorded { margin-top: 0; }
 #history-label { margin-left: auto; color: var(--muted); font-size: 13px; }
 #topics { margin-left: 8px; max-width: 190px; height: 32px; }
 .discover #status:empty { display: none; }
+#topic-schedule { margin-right: auto; flex: none; padding: 5px 8px; border-radius: 6px; background: var(--selected); }
+#schedule {
+  position: fixed; inset: 0; margin: auto;
+  width: 544px; height: fit-content; max-height: calc(100dvh - 40px);
+  border: 1px solid var(--line); border-radius: 12px;
+}
+#schedule::backdrop { background: rgb(0 0 0 / 60%); }
+#schedule header, #schedule footer { padding-inline: 24px; }
+#schedule header { height: 58px; color: var(--text); }
+#schedule footer { min-height: 66px; justify-content: end; gap: 10px; }
+#schedule article { padding: 20px 24px; }
+#schedule p { color: #c1c1cb; margin-top: 5px; font-size: 13px; line-height: 20px; }
+#schedule p.accent, #schedule #schedule-state, #schedule code { color: var(--accent); }
+#schedule code { display: block; font-size: 13px; margin-top: 5px; }
+#schedule h4 { font-size: 14px; }
+#schedule section, #schedule .privacy { margin-top: 16px; }
+#schedule .privacy { font-size: 13px; padding: 12px 14px; }
+#stop-schedule { margin-right: auto; }
+#interval, #schedule-list button { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
+#interval { margin-top: 18px; background: var(--selected); padding: 10px 14px; border-radius: 7px; }
+#hours { font: inherit; padding: 6px; background: #151518; border: 1px solid #424248; border-radius: 6px; }
+#schedule-list button { padding: 10px 0; width: 100%; text-align: left; }
+#schedule-list button span { flex: none; }
+#schedule #schedule-error:not(:empty) { color: #ffbbaf; margin-top: 15px; }
+#draft-reports section { border-top: 1px solid var(--line); padding-top: 12px; }
 #review { position: fixed; margin: auto; height: fit-content; width: 534px; border-radius: 12px; border: 1px solid var(--line); }
 #review::backdrop { background: rgb(0 0 0 / 60%); }
 #review article { padding: 24px 26px; }

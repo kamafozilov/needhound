@@ -18,7 +18,7 @@ use serde::Deserialize;
 use tokio::{net::TcpListener, runtime::Builder, task};
 
 #[cfg(target_os = "linux")]
-mod discover;
+pub(crate) mod discover;
 #[cfg(target_os = "linux")]
 mod project;
 #[cfg(target_os = "linux")]

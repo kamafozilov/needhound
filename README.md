@@ -71,6 +71,17 @@ cargo run --locked -- serve --discover
 3. Select a lead to see dates, excerpts and original links. Opening a link uses your browser session. [Grouping](docs/architecture.md#discover-collection) catches some copies, not every repeated incident. Matches are leads, not verified problems or recommendations.
 4. Restart with the same command to read **Local history** offline. A partial search keeps the last complete search for that topic. Review a retry to check only the missing sources, or enter the topic again to refresh both.
 
+### Schedule a public topic
+
+Every topic starts in **Manual**. A search, project link or agent approval never enables a schedule.
+
+1. After a complete Discover search, choose **Schedule** and the exact topic. Choose 6 hours, 24 hours or 7 days. **Review schedule** shows the first time, both services and the exact public GitHub query. **Enable schedule** approves repeating only those public reads. Don’t include private details.
+2. Start `target/debug/needhound run-schedules` in a separate terminal. Keep the computer awake and the command open. It checks all enabled topics in this library, including ones you enable while it runs. No daemon is installed. Closing a browser tab does not stop it. Missed slots are skipped, not replayed.
+3. Reopen **Schedule** to refresh. **Ready to review** holds one changed collection locally and stops further searches for that topic. **Inspect reports** to **Discard** it or **Keep in Discover** as the new complete search. Keeping invalidates sharing reviews of the previous search. No agent starts or receives anything. [Sharing](#review-a-possible-idea) still needs separate approval.
+4. **Switch to Manual** stops that topic across launches, keeping any pending reports. One request already approved may still go out. Late results are ignored. Ctrl+C stops only that runner, not saved schedules or other launches. Sharing controls don’t stop public collection.
+
+No matches, unchanged reports and discarded sets on the same evidence don’t prompt again. A failed source or changed scope stops the schedule for fresh approval. The last complete search and recorded results remain available. Check **Activity** offline or reopen **Schedule** for the latest status. [Runner limits](docs/architecture.md#review-first-schedules)
+
 ### Review a possible idea
 
 1. After a complete search, choose **Review for Codex**. Select up to three reports, one per lead. Look for two independent accounts of the same problem and a passage describing an existing solution. Only include material you can safely share and have permission to reuse.

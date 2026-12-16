@@ -65,7 +65,7 @@ function checked(page) {
 
 function lastActivity(item) {
   return Math.max(instant(item.analysis?.received), instant(item.analysis?.assessed), instant(item.read?.updated),
-    instant(item.updated), checked(item.partial), checked(item.complete));
+    instant(item.updated), checked(item.partial), checked(item.complete), (item.schedule?.updated || 0) * 1000);
 }
 
 function activityRow(item, dialog) {
@@ -88,6 +88,12 @@ function activityRow(item, dialog) {
     };
     line(read ? status[read.status] : "No read history", instant(read?.updated), read && read.status !== "complete");
   } else {
+    const s = item.schedule;
+    if (s.version) {
+      const mode = s.scope_changed ? "Paused · Scope changed" : s.hours ? `Review first · Every ${s.hours}h` : "Manual";
+      line([mode, s.status].filter(Boolean).join(" · "), s.updated * 1000, s.pending || s.scope_changed);
+      row.append(element("p", "Open Schedule in needhound serve --discover to inspect this topic. Only a separate runner collects."));
+    }
     if (partial) {
       const failed = partial.github?.error && partial.ask?.error;
       line(failed ? "Collection failed" : "Collection incomplete",
@@ -95,7 +101,7 @@ function activityRow(item, dialog) {
     }
     const page = partial || complete;
     const source = p => !p ? "no saved response" : p.error || `${p.count} found`;
-    row.append(element("p", `GitHub: ${source(page.github)} · Ask HN: ${source(page.ask)}`));
+    row.append(element("p", `${s.version ? "Discover history · " : ""}GitHub: ${source(page.github)} · Ask HN: ${source(page.ask)}`));
     if (complete) {
       const empty = !complete.ask.count && !complete.github.count;
       const label = partial ? "Last complete collection" : [

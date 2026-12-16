@@ -3,6 +3,50 @@ use super::*;
 mod analysis;
 pub use analysis::{Analysis, Assessment, ConflictingReply, Reply, Reviewed, Selection};
 
+pub const GITHUB_HOST: &str = "api.github.com";
+pub const ISSUES_PATH: &str = "/search/issues";
+pub const ISSUE_LIMIT: usize = 10;
+pub const ASK_HOST: &str = "hacker-news.firebaseio.com";
+pub const ASK_PATH: &str = "/v0/askstories.json";
+pub const ASK_LIMIT: usize = 12;
+
+pub fn item_path(id: impl std::fmt::Display) -> String {
+    format!("/v0/item/{id}.json")
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublicScope {
+    pub topic: String,
+    pub github: String,
+    pub query: String,
+    pub ask: String,
+}
+
+impl PublicScope {
+    pub fn new(topic: &str) -> Result<Self> {
+        ensure!(
+            topic.len() <= 64
+                && topic.bytes().any(|b| b.is_ascii_alphanumeric())
+                && topic
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b" -".contains(&b))
+                && topic.trim() == topic
+                && !topic.contains("  "),
+            "Invalid public topic"
+        );
+        Ok(Self {
+            topic: topic.into(),
+            github: format!("{GITHUB_HOST}{ISSUES_PATH} · newest {ISSUE_LIMIT} by creation date"),
+            query: format!("\"{topic}\" is:issue is:open is:public in:title,body"),
+            ask: format!(
+                "{ASK_HOST} · {ASK_PATH} and up to {ASK_LIMIT} {} posts",
+                item_path("{id}")
+            ),
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Report {
     pub id: String,
@@ -31,7 +75,7 @@ impl Collection {
         page.as_ref().is_none_or(|p| p.error.is_some())
     }
 
-    fn reports(&self) -> impl Iterator<Item = &Report> {
+    pub(super) fn reports(&self) -> impl Iterator<Item = &Report> {
         self.ask.iter().chain(&self.github).flat_map(|p| &p.reports)
     }
 
@@ -112,9 +156,22 @@ impl Library {
         revision: i64,
         collection: &Collection,
     ) -> Result<()> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = rusqlite::Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
+        ensure!(
+            !self.schedule(topic)?.pending,
+            "Review scheduled reports first"
+        );
+        Self::save_search(&tx, topic, revision, collection)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(super) fn save_search(
+        tx: &Connection,
+        topic: &str,
+        revision: i64,
+        collection: &Collection,
+    ) -> Result<()> {
         let previous: Option<(i64, Option<String>)> = tx
             .query_row(
                 "SELECT revision, complete FROM discover WHERE topic = ?1",
@@ -134,6 +191,12 @@ impl Library {
                     .map(serde_json::from_str::<Collection>)
                     .transpose()?;
                 let unchanged = prior.is_some_and(|old| old.reports().eq(collection.reports()));
+                if !unchanged {
+                    tx.execute(
+                        "UPDATE schedules SET dismissed='[]' WHERE kind='discover' AND target=?1",
+                        [topic],
+                    )?;
+                }
                 (None, Some(snapshot), unchanged)
             };
         tx.execute(
@@ -141,7 +204,6 @@ impl Library {
              VALUES (?1, ?2, json_set(?3,'$.updated',CURRENT_TIMESTAMP), ?4, ?5)",
             params![topic, revision + 1, partial, complete, unchanged],
         )?;
-        tx.commit()?;
         Ok(())
     }
 }

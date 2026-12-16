@@ -1,15 +1,21 @@
 use super::*;
 use crate::{
-    discover::{Fetch, collect, query as github_query},
+    discover::{Fetch, collect},
     public,
 };
+use needhound::discover::PublicScope;
 use needhound::discover::{Assessment, Collection, Page, Search};
+use needhound::schedule::Consent;
 use serde::Serialize;
 use serde_json::{Value, json};
+
+pub(super) mod schedule;
+pub(crate) use schedule::run_schedules;
 
 struct Discover {
     store: Store,
     review: Mutex<Option<Plan>>,
+    schedule: Mutex<Option<(schedule::Offer, std::time::Duration)>>,
     fetch: Box<Fetch>,
 }
 
@@ -42,6 +48,7 @@ pub(super) fn with_sources(host: &str, library: Library, fetch: Box<Fetch>) -> R
             get(topics).put(review).post(approve).delete(cancel),
         )
         .route("/discover/{topic}", get(open))
+        .merge(schedule::routes())
         .route("/discover/{reference}/decision", get(decision))
         .route(
             "/discover/agent/check",
@@ -50,6 +57,7 @@ pub(super) fn with_sources(host: &str, library: Library, fetch: Box<Fetch>) -> R
         .with_state(Arc::new(Discover {
             store: store.clone(),
             review: Mutex::default(),
+            schedule: Mutex::default(),
             fetch,
         }))
         .nest(
@@ -100,7 +108,9 @@ async fn open(
             return Err(StatusCode::NOT_FOUND);
         }
         let analyses = db.analyses(&topic, &search).map_err(|_| FAILURE)?;
+        let schedule = db.schedule(&topic).map_err(|_| FAILURE)?;
         Ok(json!({
+            "schedule":schedule,
             "topic": topic, "revision":search.revision, "unchanged": search.unchanged, "analyses":analyses,
             "partial": search.partial.map(view), "complete": search.complete.map(view)
         }))
@@ -143,17 +153,11 @@ async fn review(
     Json(request): Json<Request>,
 ) -> ApiResult<Json<Plan>> {
     let Request { topic, retry } = request;
-    if topic.len() > 64
-        || !topic.bytes().any(|b| b.is_ascii_alphanumeric())
-        || !topic
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b" -".contains(&b))
-        || topic.trim() != topic
-        || topic.contains("  ")
-    {
-        return Err(StatusCode::UNPROCESSABLE_ENTITY);
-    }
+    let scope = PublicScope::new(&topic).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     query(app.store.clone(), move |db| {
+        if db.schedule(&topic).map_err(|_| FAILURE)?.pending {
+            return Err(StatusCode::CONFLICT);
+        }
         let Search {
             revision, partial, ..
         } = db.search(&topic).map_err(|_| FAILURE)?;
@@ -164,7 +168,7 @@ async fn review(
         };
         let plan = Plan {
             ask: Collection::needs(&pages.ask),
-            query: Collection::needs(&pages.github).then(|| github_query(&topic)),
+            query: Collection::needs(&pages.github).then_some(scope.query),
             topic,
             revision,
             retry,
@@ -193,6 +197,10 @@ async fn approve(
             return Err(StatusCode::CONFLICT);
         }
         let store = || app.store.lock().map_err(|_| FAILURE);
+        let _lock = store()?
+            .collection_lock(&plan.topic)
+            .map_err(|_| FAILURE)?
+            .ok_or(StatusCode::CONFLICT)?;
         let search = store()?.search(&plan.topic).map_err(|_| FAILURE)?;
         if search.revision != plan.revision {
             return Err(StatusCode::CONFLICT);

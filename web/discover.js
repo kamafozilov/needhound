@@ -89,6 +89,7 @@ function show(complete) {
     $("#switch").onclick = () => show(!complete);
   }
   $("#heading").textContent = search.topic;
+  $("#topic-schedule").textContent = scheduleLabel(search.schedule);
   $("#freshness").textContent = !complete ? "Partial search" :
     unchanged ? "Both sources · Evidence unchanged" : "Last complete search";
   const checked = (name, p) => !p || p.error ? null :
@@ -120,13 +121,13 @@ async function load(name) {
 
 async function run(action, message = "") {
   status.textContent = message;
-  const controls = [topic, topics, $("form button"), $("#retry"), $("#analyze"), ...document.querySelectorAll("#analyses button")];
+  const controls = [topic, topics, $("form button"), $("#retry"), $("#analyze"), $("#topic-schedule"), $("#schedules"), ...document.querySelectorAll("#analyses button")];
   controls.forEach(c => c.disabled = true);
   try {
     await action();
     if (message) status.textContent = "";
   } catch {
-    status.textContent = "Could not confirm this search. Reload to check local history before trying again.";
+    status.textContent = "Could not confirm this search. Reload to check local history and any pending Schedule review.";
     if (search) topics.value = search.topic;
   } finally {
     controls.forEach(c => c.disabled = false);
@@ -227,6 +228,138 @@ function element(tag, text) {
   const node = document.createElement(tag);
   node.textContent = text;
   return node;
+}
+
+function scheduleLabel(s) {
+  if (s.pending) return "Ready to review";
+  if (s.scope_changed) return "Review scope";
+  return s.hours ? `Review first · ${s.hours}h` : "Manual";
+}
+
+function schedules() {
+  const dialog = $("#schedule"), next = $("#schedule-next"), back = $("#schedule-back");
+  const stop = $("#stop-schedule"), discard = $("#discard"), exit = $("#exit-schedule");
+  const api = (method, path, body) => request(method, body, `/schedule/${path}`);
+  const date = seconds => new Date(seconds * 1000).toLocaleString(undefined, {
+    dateStyle: "medium", timeStyle: "long",
+  });
+  let offer;
+
+  async function perform(fn) {
+    const controls = dialog.querySelectorAll("button, select");
+    controls.forEach(b => b.disabled = true);
+    try {
+      await fn();
+    } catch {
+      screen("list", "Schedule");
+      $("#schedule-list").replaceChildren();
+      $("#schedule-error").textContent = "Could not confirm this change. Close and reopen Schedule to check the saved state.";
+    } finally {
+      controls.forEach(b => b.disabled = false);
+    }
+  }
+
+  function screen(id, title, name, action, fn) {
+    $("#schedule-title").textContent = title;
+    $("#schedule-error").textContent = "";
+    for (const node of dialog.querySelectorAll("article > div")) node.hidden = node.id !== `schedule-${id}`;
+    for (const node of dialog.querySelectorAll(".schedule-topic")) node.textContent = name;
+    $("#runner").hidden = id === "draft";
+    next.hidden = !action;
+    next.textContent = action;
+    next.onclick = () => perform(fn);
+    stop.hidden = discard.hidden = true;
+    back.textContent = id === "list" ? "Close" : id === "review" ? "Cancel" : "Back";
+    back.onclick = id === "list" ? exit.onclick : () => perform(async () => {
+      await cancel();
+      await open(id === "manage" ? null : name);
+    });
+    if (!dialog.open) dialog.showModal();
+    $("#schedule article").scrollTop = 0;
+    exit.focus();
+  }
+
+  async function cancel() {
+    if (offer) await api("DELETE", "review", offer);
+    offer = null;
+  }
+
+  async function open(name) {
+    const entries = await api("GET", "list");
+    if (name) return manage(entries.find(e => e.topic === name));
+    screen("list", "Schedule");
+    $("#schedule-list").replaceChildren(element("p", entries.length ?
+      "Choose a public topic. Each starts in Manual." : "Complete a public search in Discover to schedule a topic."),
+    ...entries.map(entry => {
+      const row = element("button", entry.topic);
+      const label = element("span", `${scheduleLabel(entry.schedule)} →`);
+      label.className = "accent";
+      row.append(label);
+      row.onclick = () => manage(entry);
+      return row;
+    }));
+  }
+
+  function manage({ topic: name, schedule: s, partial }) {
+    const change = async action => {
+      await api("POST", "change", { topic: name, version: s.version, action });
+      await load(name);
+      if (action === "stop") await open(name);
+      else dialog.close();
+    };
+    screen("manage", "Discover schedule", name, s.pending ? "Inspect reports" : partial ? "" : "Review schedule", async () => {
+      if (s.pending) {
+        const draft = await api("GET", `draft/${encodeURIComponent(name)}/${s.version}`);
+        screen("draft", "Ready to review", name, "Keep in Discover", () => change("keep"));
+        $("#draft-count").textContent = `GitHub: ${draft.github.count} · Ask HN: ${draft.ask.count} · ${draft.leads.length} leads · ${date(s.updated)}`;
+        $("#draft-reports").replaceChildren(...draft.leads.flatMap(group => group.map(report => evidence(report, true))));
+        discard.hidden = false;
+        discard.onclick = () => perform(() => change("discard"));
+        return;
+      }
+      const hours = Number($("#hours").value);
+      offer = await api("PUT", "review", { topic: name, version: s.version, hours });
+      const { first, scope } = offer.consent;
+      screen("review", "Review first", scope.topic, s.hours ? "Replace schedule" : "Enable schedule", async () => {
+        await api("POST", "review", offer);
+        offer = null;
+        await load(name);
+        await open(name);
+      });
+      $("#first-run").textContent = `Every ${hours} hours · First slot: ${date(first)}`;
+      $("#schedule-github").textContent = scope.github;
+      $("#schedule-query").textContent = scope.query;
+      $("#schedule-ask").textContent = scope.ask;
+    });
+    $("#schedule-state").textContent = s.scope_changed ? "Paused · Public scope changed. Review again." :
+      !s.hours ? "Manual · No recurring collection" :
+      `Review first · Every ${s.hours} hours` + (s.pending ? " · Waiting for you" :
+        ` · ${s.due * 1000 < Date.now() ? "Last due" : "Next slot"}: ${date(s.due)}`);
+    $("#schedule-last").textContent = s.status ? `Last update: ${s.status} · ${date(s.updated)}` : "";
+    $("#schedule-help").textContent = s.pending ? "Inspect or discard these reports before collecting again. Switching to Manual keeps this review." :
+      partial ? "Finish the incomplete search in Local history before scheduling." :
+      "Review first collects public reports only. Changes require your approval. No automatic sharing.";
+    $("#interval").hidden = s.pending || partial;
+    $("#hours").value = s.hours || 24;
+    stop.hidden = !s.hours;
+    stop.onclick = () => perform(() => change("stop"));
+  }
+
+  exit.onclick = () => perform(async () => {
+    try {
+      await cancel();
+    } catch {
+      offer = null;
+      status.textContent = "Could not confirm cancellation. Close this launch to clear open approvals.";
+    }
+    dialog.close();
+  });
+  dialog.oncancel = event => {
+    event.preventDefault();
+    exit.click();
+  };
+  $("#schedules").onclick = () => run(() => open());
+  $("#topic-schedule").onclick = () => run(() => open(search.topic));
 }
 
 function passage(report) {
@@ -501,6 +634,7 @@ function checkResult(reference) {
 }
 
 settings("/api/discover/agent", "discover");
+schedules();
 await run(() => load());
 try {
   const prior = await share("GET");

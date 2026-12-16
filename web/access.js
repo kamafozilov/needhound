@@ -1,7 +1,7 @@
 const modes = {
   library: [
     "Personal library",
-    "Links, search excerpts, results, notes and decisions stay in ~/.needhound/needhound.sqlite3. A saved link doesn’t allow another read.",
+    "Links, search excerpts, schedules, results, notes and decisions stay in ~/.needhound/needhound.sqlite3. A saved link doesn’t allow another read. Manage recurring collection in Discover → Schedule, not here.",
     "This launch doesn’t contact sources. You can share one reviewed idea and its decision. Adding a note needs separate approval. The client can’t change your decision.",
   ],
   folder: [
@@ -21,7 +21,7 @@ const modes = {
   ],
   discover: [
     "Discover",
-    "Topics, excerpts, results and your findings stay in the local library. Opening history doesn’t start another search.",
+    "Topics, excerpts, results and your findings stay in the local library. Opening history doesn’t start another search. Sharing controls don’t stop the separate runner. Use Schedule → Switch to Manual.",
     "Approved searches send the topic to GitHub, not Ask HN. Sharing the topic and selected reports is separate. Saving one result needs another approval.",
   ],
 };
