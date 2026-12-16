@@ -8,7 +8,7 @@ use crate::store;
 #[cfg(test)]
 mod tests;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
 pub struct Record {
     pub id: String,
     pub text: String,
@@ -34,7 +34,7 @@ pub trait Model {
     fn suggest(&self, reports: &[Record], alternative: &Record) -> Result<Reply>;
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
 pub struct Summary {
     pub title: String,
     pub observation: String,
@@ -49,7 +49,7 @@ pub struct Reply {
     pub alternative_id: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
 pub struct Idea {
     pub summary: Summary,
     pub reports: Vec<Record>,
@@ -57,7 +57,7 @@ pub struct Idea {
 }
 
 impl Reply {
-    fn resolve(self, mut reports: Vec<Record>, alternative: Record) -> Result<Idea> {
+    pub(crate) fn resolve(self, mut reports: Vec<Record>, alternative: Record) -> Result<Idea> {
         ensure!(
             self.alternative_id == alternative.id,
             "Unknown alternative ID: {}",

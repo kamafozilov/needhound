@@ -1,11 +1,8 @@
-mod demo;
-mod scan;
-mod store;
-
 use std::fs;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
+use needhound::{Record, demo};
 use rusqlite::{Connection, OpenFlags};
 
 const DIRECTORY: &str = ".needhound-demo";
@@ -41,7 +38,7 @@ fn main() -> Result<()> {
             fs::create_dir(DIRECTORY).with_context(|| {
                 format!("Cannot create {DIRECTORY}. If it exists, run needhound scan or use a clean directory")
             })?;
-            store::initialize(&Connection::open(DATABASE)?)?;
+            demo::initialize(&Connection::open(DATABASE)?)?;
             fs::write(CONFIG, "mode = \"demo\"\n")?;
             println!("Created {CONFIG} and {DATABASE}. Run needhound scan.");
         }
@@ -55,7 +52,7 @@ fn main() -> Result<()> {
                 "Only mode = \"demo\" is supported in {CONFIG}"
             );
             let mut db = open_library(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-            let result = scan::run(&mut db, &demo::Issues, &demo::Catalog, &demo::Model)?;
+            let result = demo::scan(&mut db)?;
             println!(
                 "Demo GitHub issues: {} new, {} updated. Model calls: {}. Ideas: {}.",
                 result.new, result.updated, result.model_calls, result.outcome
@@ -63,7 +60,7 @@ fn main() -> Result<()> {
         }
         Command::Ideas => {
             let db = open_library(OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-            let ideas = store::ideas(&db)?;
+            let ideas = demo::ideas(&db)?;
             if ideas.is_empty() {
                 println!("No stored ideas. Run needhound scan.");
             }
@@ -90,6 +87,6 @@ fn open_library(flags: OpenFlags) -> Result<Connection> {
     })
 }
 
-fn print_record(record: &scan::Record) {
+fn print_record(record: &Record) {
     println!("  {}: {}\n  {}", record.id, record.text, record.url);
 }
