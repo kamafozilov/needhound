@@ -47,7 +47,7 @@ fn fixture(
                 json!({"incomplete_results":mode == "incomplete","items":[
                     copy, copy, second,
                     issue(41, "Webhook retries drop custom headers", "The manual replay drops our signature and the receiver rejects the request. The log includes <img src='https://elsewhere.invalid/'>"),
-                    issue(47, "Inspect webhook retries before delivery", "Replaying the last request triggers a real payment. Is there a dry run?"),
+                    issue(47, "Inspect webhook retries before delivery", "Replaying the last request triggers a real payment. Relay shows headers but its replay always sends the event. Is there a dry run?"),
                     {"pull_request":null,"title":"PR marker"},
                     {"state":"closed","title":"Closed marker"}
                 ]})

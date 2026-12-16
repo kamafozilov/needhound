@@ -82,6 +82,9 @@ def check_other_origin(browser, url, idea_id):
             fetch(url + 'api/ideas'),
             fetch(url + 'api/discover'),
             fetch(url + 'api/discover', { method: 'POST', body: '{}' }),
+            fetch(url + 'api/discover/agent/share'),
+            fetch(url + 'api/discover/agent/return', { method: 'PUT', body: '{}' }),
+            fetch(url + 'api/discover/agent/check', { method: 'PUT', body: '{}' }),
             fetch(url + 'api/project'),
             fetch(url + 'api/project', { method: 'PUT' }),
             fetch(url + 'api/project', { method: 'POST', body: '{"files":["README.md"]}' }),
@@ -548,6 +551,117 @@ def verify_github(browser, output, width, height, fixture):
         print(f"{width}x{height}: offline GitHub fixture, consent, exact retry, partial failure and provenance passed")
 
 
+def verify_analysis(page, home, db, output, width):
+    reports = [dict(id="hn:5", quote="send a second receipt to the customer"),
+               dict(id="github:147", quote="triggers a real payment")]
+    candidate = dict(kind="candidate", title="Preview webhook retries safely",
+                     need="Developers testing replays risk duplicate receipts or payments.",
+                     proposal="Show the outgoing event without delivering it.",
+                     reports=reports, alternative="Relay replay",
+                     comparison=dict(id="github:147", quote="Relay shows headers"),
+                     existing_capability="Shows request headers.", gap="Replay still sends a live event.")
+
+    def select(ids):
+        page.locator("#analyze").click()
+        for rid in ids:
+            page.locator(f'#options input[value="{rid}"]').check()
+        if "hn:5" in ids:
+            expect(page.locator('#options input[value="github:119"]')).to_be_disabled()
+        with page.expect_response("**/agent/share") as res:
+            page.locator("#connect").click()
+        return res.value.json()
+
+    def analyze(ids, result):
+        preview = select(ids)
+        expect(page.locator("#release")).to_be_disabled()
+        expect(page.locator("#command")).to_contain_text("--discover")
+        packet = preview["context"]
+        assert set(packet) == {"topic", "reports"} and packet["topic"] == "webhook retries"
+        assert sorted(ids) == [r["id"] for r in packet["reports"]]
+        assert all(set(r) == {"id", "published", "title", "excerpt"} for r in packet["reports"])
+        with recipient(page, "mcp", home, "--discover") as proc:
+            rpc = mcp(proc)
+
+            def call(tool, **kw):
+                return rpc(3, "tools/call", name=tool, arguments=kw)["result"]
+
+            assert call("read_context")["isError"]
+            page.locator("#release").click()
+            expect(page.locator("#allow-return")).to_be_visible()
+            assert json.loads(call("read_context")["content"][0]["text"]) == packet
+            assert call("submit_result", result=result, review_id="no")["isError"]
+            page.locator("#allow-return").click()
+            expect(page.locator("#terms")).to_contain_text("review ID")
+            grant = json.loads(call("read_context")["content"][0]["text"])
+            review_id = grant.pop("review_id")
+            assert grant == packet
+
+            def submit(reply):
+                return call("submit_result", result=reply, review_id=review_id)
+
+            assert call("submit_result", result=result, review_id="stale")["isError"]
+            for bad in [dict(candidate, reports=reports[:1]), dict(candidate, reports=reports[:1]*2),
+                        dict(candidate, comparison=reports[0]),
+                        dict(candidate, gap="\u2800"), dict(candidate, comparison=dict(id="hn:5", quote="made up")),
+                        dict(candidate, reports=[reports[0], dict(id="github:119", quote="send a second receipt")]),
+                        dict(candidate, project_id="not allowed"), dict(candidate, alternative=""),
+                        {k: v for k, v in candidate.items() if k != "comparison"}]:
+                assert submit(bad)["isError"]
+            if len(ids) == 1:
+                assert submit(candidate)["isError"]
+            assert not submit(result)["isError"]
+            assert not submit(result)["isError"]
+            assert submit(dict(kind="insufficient_evidence", reason="Conflict"))["isError"]
+            expect(page.locator("#back")).to_have_text("End access and review")
+            page.locator("#back").click()
+            expect(page.locator("#outcome")).to_be_visible()
+            assert call("read_context")["isError"] and submit(result)["isError"]
+
+    ids = ["hn:5", "github:147"]
+    analyze(ids, candidate)
+    expect(page.locator("#checks")).to_be_visible()
+    expect(page.locator("#citations mark")).to_have_count(3)
+    page.locator("#back").click()
+    page.reload()
+    page.locator("#analyses button").click()
+    expect(page.locator("#verdict")).to_have_text("Needs your review")
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("select idea_id, assessed from discover_analyses").fetchall() == [(None, None)]
+    page.locator("#finding").select_option("supported")
+    page.locator("#locator").fill("Relay 2 manual, Replay")
+    page.locator("#note").fill("Headers are visible but replay sends the event. There is no preview.")
+    page.locator("#independent").check()
+    page.locator("#same_need").check()
+    expect(page.locator("#check-result")).to_be_disabled()
+    page.locator("#gap_confirmed").check()
+    page.locator("#note").scroll_into_view_if_needed()
+    page.screenshot(path=output / f"human-review-{width}.png")
+    page.locator("#check-result").click()
+    expect(page.locator("#verdict")).to_have_text("Supported idea")
+    idea = page.locator("#idea-id").text_content().split()[-1]
+    assert re.fullmatch("[a-f0-9]{32}", idea)
+    page.locator("#back").click()
+    analyze(["hn:6"], dict(kind="insufficient_evidence", reason="Only one account of a lost trace."))
+    expect(page.locator("#checks")).to_be_hidden()
+    expect(page.locator("#verdict")).to_have_text("Insufficient evidence")
+    page.screenshot(path=output / f"discover-insufficient-{width}.png")
+    page.locator("#back").click()
+    analyze(["github:119", "github:147"], candidate | {"reports": [dict(reports[0], id="github:119"), reports[1]]})
+    page.locator("#finding").select_option("solved")
+    page.locator("#locator").fill("Relay 3 release notes")
+    page.locator("#note").fill("Version 3 now previews the event without sending it.")
+    page.locator("#check-result").click()
+    expect(page.locator("#verdict")).to_have_text("Already solved")
+    expect(page.locator("#idea-id")).to_be_empty()
+    page.locator("#back").click()
+    assert set(select(ids[::-1])) == {"reference"}
+    expect(page.locator("#idea-id")).to_contain_text(idea)
+    page.locator("#back").click()
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("select count(*), count(idea_id) from discover_analyses").fetchone() == (3, 1)
+    return idea
+
+
 def verify_discover(browser, output, width, height, fixture):
     with TemporaryDirectory() as home:
         args = browser, home, width, height
@@ -606,6 +720,8 @@ def verify_discover(browser, output, width, height, fixture):
             approve()
             expect(page.locator("#freshness")).to_contain_text("unchanged")
             assert len(log.read_text().splitlines()) == 39
+            idea = verify_analysis(page, home, db, output, width)
+            assert len(log.read_text().splitlines()) == 39
             with sqlite3.connect(db) as conn:
                 for table in ["projects", "ideas", "local_results", "decisions"]:
                     assert conn.execute(f"select count(*) from {table}").fetchone() == (0,)
@@ -620,6 +736,8 @@ def verify_discover(browser, output, width, height, fixture):
                 approve()
                 expect(page.locator(".lead")).to_have_count(count)
                 expect(page.locator("#failure")).to_contain_text(missing)
+                expect(page.locator("#analyze")).to_be_hidden()
+                expect(page.locator("#analyses button").last).to_contain_text("Earlier evidence")
                 page.screenshot(path=output / f"discover-{failure}-{width}.png")
             calls = log.read_text().splitlines()
             with app(*args, fixture=fixture, discover="complete") as (page, url):
@@ -643,8 +761,13 @@ def verify_discover(browser, output, width, height, fixture):
             expect(page.locator(".lead")).to_have_count(5)
             page.locator("#topics").select_option("unrelated")
             expect(page.locator("#empty")).to_contain_text("No matching reports")
+            expect(page.locator("#analyses button")).to_have_count(0)
             page.locator("#topics").select_option(topic)
             expect(page.locator(".lead")).to_have_count(5)
+            page.locator("#analyses button").last.click()
+            expect(page.locator("#idea-id")).to_contain_text(idea)
+            expect(page.locator("#citations a")).to_have_count(2)
+            page.screenshot(path=output / f"discover-analysis-{width}.png")
         print(f"{width}x{height}: project-free Discover, consent, grouping, recovery and offline history passed")
 
 

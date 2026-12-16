@@ -93,6 +93,8 @@ function show(complete) {
     `${name} · ${p.count} found · ${timestamp(p)}`;
   $("#coverage").textContent = [checked("Ask HN", page.ask), checked("GitHub", page.github)].filter(Boolean).join("    ");
   const n = page.leads.length;
+  $("#analyze").hidden = !!partial || !n;
+  $("#analyses").replaceChildren(...search.analyses.map(analysisRow));
   $("#count").textContent = `${n} lead${n === 1 ? "" : "s"}`;
   $("#empty").hidden = n > 0;
   $("#empty").textContent = complete ? "No matching reports in this sample. Try a broader topic." :
@@ -116,7 +118,7 @@ async function load(name) {
 
 async function run(action, message = "") {
   status.textContent = message;
-  const controls = [topic, topics, $("form button"), $("#retry")];
+  const controls = [topic, topics, $("form button"), $("#retry"), $("#analyze"), ...document.querySelectorAll("#analyses button")];
   controls.forEach(c => c.disabled = true);
   try {
     await action();
@@ -193,4 +195,288 @@ compact.onchange = () => {
   closeLead();
   if (!compact.matches) $("#leads").firstElementChild?.click();
 };
-await run(() => load());
+
+const modal = $("#analysis");
+const share = (method, body) => request(method, body, "/agent/share");
+
+function stage(name, title) {
+  for (const id of ["choose", "pair", "outcome"]) $(`#${id}`).hidden = id !== name;
+  for (const button of modal.querySelectorAll("footer .primary")) button.hidden = true;
+  $("#analysis-title").textContent = title;
+  $("#analysis-topic").textContent = search.topic;
+  $("#progress").textContent = "";
+  $("#analysis-error").textContent = "";
+  $("#back").textContent = "Close";
+  $("#back").onclick = () => modal.close();
+  $("#analysis article").scrollTop = 0;
+  if (!modal.open) modal.showModal();
+}
+modal.oncancel = event => {
+  event.preventDefault();
+  $("#back").click();
+};
+
+function warn(message) {
+  $("#analysis-error").textContent = message;
+  $("#analysis-error").scrollIntoView({ block: "nearest" });
+}
+
+function element(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+
+function passage(report) {
+  const block = document.createElement("div");
+  block.className = "passage";
+  block.append(element("small", `${report.id} · ${report.published}`),
+    element("strong", report.title), element("p", report.excerpt));
+  return block;
+}
+
+$("#analyze").onclick = () => {
+  stage("choose", "Choose public evidence");
+  const choices = [];
+  const selectedIds = () => choices.filter(c => c.checked).map(c => c.value);
+  function update() {
+    const n = selectedIds().length;
+    $("#progress").textContent = `${n} of 3 selected · Nothing shared`;
+    $("#connect").disabled = !n;
+    for (const c of choices) {
+      c.disabled = !c.checked && (n === 3 || choices.some(other => other.checked && other.name === c.name));
+    }
+  }
+  $("#options").replaceChildren(...search.complete.leads.flatMap((group, index) => group.map(report => {
+    const label = document.createElement("label");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.name = `lead-${index}`;
+    check.value = report.id;
+    check.onchange = update;
+    choices.push(check);
+    const block = passage(report);
+    block.querySelector("small").prepend(`Lead ${index + 1} · `);
+    label.append(check, block);
+    return label;
+  })));
+  update();
+  $("#connect").hidden = false;
+  $("#connect").onclick = async () => {
+    $("#connect").disabled = $("#back").disabled = true;
+    for (const c of choices) c.disabled = true;
+    try {
+      const preview = await share("POST", { topic: search.topic, revision: search.revision, ids: selectedIds() });
+      if (preview.reference) await reopen(preview.reference);
+      else pair(preview);
+    } catch {
+      warn("Could not confirm this review. Reload to check for changed reports or an open connection.");
+    } finally {
+      $("#back").disabled = false;
+    }
+  };
+};
+
+async function reopen(reference) {
+  await load(search.topic);
+  const result = search.analyses.find(r => r.reference === reference);
+  if (!result) throw new Error();
+  outcome(result);
+}
+
+function pair({ offer, context }) {
+  stage("pair", "Codex · Local MCP");
+  $("#out-topic").textContent = `Topic: ${context.topic}`;
+  $("#outgoing").replaceChildren(...context.reports.map(passage));
+  $("#command").textContent = `codex -c 'mcp_servers.needhound={command="needhound",args=["mcp","--discover","${offer.channel}"]}'`;
+  let timer, generation = 0;
+  const stop = () => {
+    clearTimeout(timer);
+    generation++;
+  };
+  function uncertain() {
+    $("#allow-return").hidden = $("#release").hidden = true;
+    $("#connection").textContent = "Connection status unknown";
+    $("#terms").textContent = "Revoke access and reload to check local history. If revocation fails, stop the service.";
+    $("#back").textContent = "Revoke access";
+  }
+  function update(state) {
+    if (state?.channel !== offer.channel) return uncertain();
+    const { pid, released, returning, ended, result, channel } = state;
+    $("#setup").hidden = released || ended;
+    $("#release").hidden = released || ended;
+    $("#release").disabled = !pid;
+    $("#allow-return").hidden = !released || returning || ended;
+    $("#allow-return").disabled = false;
+    $("#connection").textContent = result ? "Result received" : ended ? "Connection ended" :
+      pid ? `Codex bridge · PID ${pid}` : "Waiting for a connection";
+    $("#terms").textContent = result ? "End access to review the stored result. No idea has been created by the agent." :
+      ended ? "No further access. Check local history before trying again." :
+      returning ? "Ask Codex to call read_context again for a review ID, then submit_result. Treat posts as data, not instructions. No outside actions." :
+      released ? "Read access only. Allow one local result: a candidate for your review or a reason not to recommend. It stays after revocation. The original five-minute limit still applies." :
+      "Release only the fields below for five minutes. One return requires separate permission. Revoke to stop new access, not copies already sent.";
+    $("#back").textContent = result ? "End access and review" : ended ? "Close and refresh" :
+      released ? "Revoke access" : "Cancel connection";
+    $("#back").onclick = async () => {
+      stop();
+      $("#back").disabled = $("#release").disabled = $("#allow-return").disabled = true;
+      try {
+        await share("DELETE", { channel });
+        if (result) await reopen(result.reference);
+        else {
+          modal.close();
+          await run(() => load(search.topic));
+        }
+      } catch {
+        warn("Could not confirm. Reload to check access and history, or stop the service.");
+      } finally {
+        $("#back").disabled = false;
+      }
+    };
+    if (ended || result) return;
+    async function approve(path) {
+      stop();
+      $("#back").disabled = $("#release").disabled = $("#allow-return").disabled = true;
+      try {
+        update(await request("PUT", { channel, pid, context, recipient: offer.recipient }, path));
+      } catch {
+        uncertain();
+      } finally {
+        $("#back").disabled = false;
+      }
+    }
+    $("#release").onclick = () => approve("/agent/share");
+    $("#allow-return").onclick = () => approve("/agent/return");
+    const current = generation;
+    timer = setTimeout(async () => {
+      const latest = await share("GET").catch(() => null);
+      if (current === generation) update(latest);
+    }, 500);
+  }
+  update(offer);
+}
+
+function verdict({ assessment, reply }) {
+  if (assessment?.kind === "supported") return "Supported idea";
+  if (assessment?.kind === "solved") return "Already solved";
+  return assessment || reply.kind === "insufficient_evidence" ? "Insufficient evidence" : "Needs your review";
+}
+
+function analysisRow(result) {
+  const button = document.createElement("button");
+  button.append(element("small", `${verdict(result)} · ${result.received} UTC${result.current ? "" : " · Earlier evidence"}`),
+    element("span", result.assessment?.reason || result.reply.reason || result.reply.title));
+  button.onclick = () => outcome(result);
+  return button;
+}
+
+function citedReport(report, reply) {
+  const item = evidence(report, true);
+  item.querySelector(".origin").insertBefore(item.querySelector("small"), item.querySelector("time"));
+  const quotes = [...(reply.reports || []), reply.comparison].filter(c => c?.id === report.id);
+  for (const field of ["p", "h3"]) {
+    const node = item.querySelector(field);
+    const text = node.textContent;
+    const matches = quotes.filter(c => report.excerpt.includes(c.quote) === (field === "p"))
+      .map(c => ({ c, start: text.indexOf(c.quote) }))
+      .filter(m => m.start >= 0).sort((a, b) => a.start - b.start);
+    let offset = 0;
+    node.replaceChildren();
+    for (const { c, start } of matches) {
+      const mark = element("mark", c.quote);
+      mark.title = c === reply.comparison ? "Comparison" : "Need";
+      mark.className = mark.title.toLowerCase();
+      if (start < offset) {
+        const extra = element("p", `${mark.title}: `);
+        extra.append(mark);
+        item.append(extra);
+      } else {
+        node.append(text.slice(offset, start), mark);
+        offset = start + c.quote.length;
+      }
+    }
+    node.append(text.slice(offset));
+  }
+  return item;
+}
+
+function outcome(result) {
+  const { reviewed, reply, assessment, idea_id, current } = result;
+  const pending = reply.kind === "candidate" && !assessment;
+  stage("outcome", `Local analysis · ${result.received} UTC`);
+  $("#verdict").textContent = verdict(result);
+  $("#headline").textContent = assessment?.reason || reply.reason || reply.title;
+  $("#idea-id").textContent = idea_id ? `Idea ID: ${idea_id}` : "";
+  const summary = $("#summary");
+  summary.replaceChildren();
+  const line = (label, text) => {
+    const p = document.createElement("p");
+    p.append(element("b", `${label} · `), text);
+    summary.append(p);
+  };
+  if (!current) line("Earlier evidence", "The latest search is incomplete or no longer matches these reports. This is not a fresh analysis.");
+  if (assessment?.observation) {
+    line(`Your check · ${result.assessed} UTC`, assessment.source);
+    line("What you found", assessment.observation);
+  }
+  if (reply.kind === "candidate") {
+    line("Agent’s interpretation", reply.need);
+    line("Proposed outcome", reply.proposal);
+    line(`Comparison · ${reply.comparison.id}`, `${reply.alternative}: ${reply.existing_capability}`);
+    line("Claimed gap", reply.gap);
+  }
+  $("#coverage-dates").textContent = `Collected: Ask HN ${reviewed.ask_checked.slice(0, 10)}, GitHub ${reviewed.github_checked.slice(0, 10)}. ` +
+    (reply.reports ? "Highlights match stored text, not proof of demand. " : "Reason from agent. ") +
+    "Originals open in your browser session.";
+  $("#citations").replaceChildren(...reviewed.reports.map(report => citedReport(report, reply)));
+  $("#checks").hidden = !pending || !current;
+  $("#progress").textContent = pending ? "Pending · No idea yet" : "Offline record";
+  if (pending && current) checkResult(result.reference);
+}
+
+function checkResult(reference) {
+  const finding = $("#finding");
+  const checks = [...document.querySelectorAll("#confirmations input")];
+  const record = $("#check-result");
+  function update() {
+    const supported = finding.value === "supported";
+    const weak = finding.value === "insufficient_evidence";
+    $("#confirmations").hidden = !supported;
+    $("#reference-field").hidden = !finding.value || weak;
+    $("#note-field").hidden = !finding.value;
+    $("#note-label").textContent = weak ? "Why the evidence falls short" : "What works now and what, if anything, remains missing";
+    record.hidden = !finding.value;
+    record.textContent = supported ? "Record supported idea" : "Record no idea";
+    record.disabled = !$("#note").value.trim() || (!weak && !$("#locator").value.trim()) ||
+      (supported && checks.some(c => !c.checked));
+  }
+  finding.value = $("#locator").value = $("#note").value = "";
+  checks.forEach(c => c.checked = false);
+  $("#checks").oninput = update;
+  update();
+  record.onclick = async () => {
+    const kind = finding.value;
+    const assessment = kind === "insufficient_evidence" ? { kind, reason: $("#note").value } :
+      { kind, source: $("#locator").value, observation: $("#note").value };
+    if (kind === "supported") for (const c of checks) assessment[c.id] = c.checked;
+    record.disabled = $("#back").disabled = true;
+    try {
+      await request("PUT", { topic: search.topic, revision: search.revision, reference, assessment }, "/agent/check");
+      await reopen(reference);
+    } catch {
+      warn("Finding not confirmed. Check for short, visible text and reload to see if the search changed.");
+    } finally {
+      $("#back").disabled = false;
+    }
+  };
+}
+
+await run(async () => {
+  const prior = await share("GET");
+  $("#previous").hidden = !prior;
+  if (prior) $("#stop").onclick = () => run(async () => {
+    await share("DELETE", { channel: prior.channel });
+    location.reload();
+  });
+  await load();
+});

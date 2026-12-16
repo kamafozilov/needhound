@@ -5,7 +5,6 @@ use std::{
 };
 
 use anyhow::{Result, ensure};
-use needhound::LocalResult;
 use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -16,6 +15,8 @@ use tokio::{
 };
 use unicode_general_category::{GeneralCategory, get_general_category};
 
+mod analysis;
+pub use analysis::AnalysisOffer;
 mod mcp;
 mod report;
 pub use report::{Link, ReturnApproval};
@@ -34,6 +35,7 @@ pub enum Recipient {
     Codex,
     Cli,
     Report,
+    Discover,
     Result,
 }
 
@@ -43,6 +45,7 @@ impl Recipient {
             Self::Codex => b'M',
             Self::Cli => b'C',
             Self::Report => b'A',
+            Self::Discover => b'D',
             Self::Result => b'J',
         }
     }
@@ -103,11 +106,16 @@ pub struct Approval<T = Context> {
     context: T,
 }
 
+trait Permit: Send + Sync {
+    fn payload(&self) -> &[u8];
+    fn submit(&self, gate: &Mutex<Gate>, bytes: &[u8]) -> Result<()>;
+}
+
 struct Gate {
     pid: Option<i32>,
     expires: Option<Duration>,
-    permit: Option<Arc<report::Permit>>,
-    result: Option<LocalResult>,
+    permit: Option<Arc<dyn Permit>>,
+    result: Option<serde_json::Value>,
     conflict: bool,
 }
 
@@ -128,6 +136,10 @@ impl<T> Drop for Offer<T> {
 
 impl<T: Serialize + PartialEq> Offer<T> {
     pub fn prepare(recipient: Recipient, context: T) -> Result<Self> {
+        Self::start(recipient, context, None)
+    }
+
+    fn start(recipient: Recipient, context: T, source: Option<analysis::Source>) -> Result<Self> {
         let channel = getrandom::u64()?;
         let listener = UnixListener::bind(address(channel))?;
         let gate = Arc::new(Mutex::new(Gate {
@@ -140,7 +152,7 @@ impl<T: Serialize + PartialEq> Offer<T> {
         let state = gate.clone();
         let payload = serde_json::to_vec(&context)?;
         let task = tokio::spawn(async move {
-            let _ = serve(listener, recipient, state, payload).await;
+            let _ = serve(listener, recipient, state, payload, source).await;
         });
         Ok(Self {
             channel: channel.to_string(),
@@ -161,7 +173,7 @@ impl<T: Serialize + PartialEq> Offer<T> {
             ended: self.task.is_finished() || gate.expires.is_some_and(|end| now() >= end),
             returning: gate.permit.is_some(),
             conflict: gate.conflict,
-            result: gate.result.as_ref().map(LocalResult::view),
+            result: gate.result.clone(),
         }
     }
 
@@ -188,6 +200,7 @@ async fn serve(
     recipient: Recipient,
     gate: Arc<Mutex<Gate>>,
     payload: Vec<u8>,
+    source: Option<analysis::Source>,
 ) -> io::Result<()> {
     let (mut socket, pid) = loop {
         let (mut socket, _) = listener.accept().await?;
@@ -201,6 +214,14 @@ async fn serve(
     gate.lock().unwrap().pid = Some(pid);
     loop {
         let op = socket.read_u8().await?;
+        if op == b'R'
+            && let Some(source) = source.clone()
+            && !tokio::task::spawn_blocking(move || source.active())
+                .await
+                .unwrap_or(false)
+        {
+            break;
+        }
         let (expires, permit) = {
             let gate = gate.lock().unwrap();
             (gate.expires, gate.permit.clone())
@@ -210,9 +231,7 @@ async fn serve(
         }
         match op {
             b'R' if expires.is_some() => {
-                let bytes = permit
-                    .as_ref()
-                    .map_or(payload.as_slice(), |p| p.payload.as_slice());
+                let bytes = permit.as_ref().map_or(payload.as_slice(), |p| p.payload());
                 socket.write_u32(bytes.len() as u32).await?;
                 socket.write_all(bytes).await?;
                 if matches!(recipient, Recipient::Cli | Recipient::Result) {
@@ -220,7 +239,7 @@ async fn serve(
                 }
             }
             b'R' => socket.write_u32(0).await?,
-            b'W' if recipient == Recipient::Report => {
+            b'W' if matches!(recipient, Recipient::Report | Recipient::Discover) => {
                 let bytes = frame(&mut socket).await?;
                 let accepted = if let Some(permit) = permit {
                     let gate = gate.clone();
@@ -275,8 +294,8 @@ pub fn run(channel: u64, recipient: Recipient) -> Result<()> {
             local_peer(&socket)?;
             socket.write_u8(recipient.marker()).await?;
             match recipient {
-                Recipient::Codex | Recipient::Report => {
-                    mcp::run(socket, recipient == Recipient::Report).await
+                Recipient::Codex | Recipient::Report | Recipient::Discover => {
+                    mcp::run(socket, recipient).await
                 }
                 Recipient::Cli | Recipient::Result => {
                     eprintln!(

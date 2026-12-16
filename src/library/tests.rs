@@ -1,14 +1,183 @@
 use super::*;
 
 #[test]
+fn discover_review_survives_upgrade_refresh_and_conflicting_retries() -> Result<()> {
+    use discover::{Collection, Page, Report, Selection};
+    use serde_json::json;
+    let dir = tempfile::tempdir()?;
+    let mut db = Library::open(dir.path())?;
+    db.db
+        .execute_batch("DROP TABLE discover_analyses; PRAGMA user_version = 5")?;
+    let page = |reports| {
+        Some(Page {
+            checked: "first".into(),
+            error: None,
+            reports,
+        })
+    };
+    let report = |id: &str, text: &str| Report {
+        id: id.into(),
+        url: format!("https://example.invalid/{id}"),
+        published: "2026-12-15".into(),
+        title: "Webhook replay".into(),
+        excerpt: text.into(),
+        digest: text.into(),
+    };
+    let mut collection = Collection {
+        ask: page(vec![report("hn:1", "Replaying bills customers again.")]),
+        github: page(vec![
+            report(
+                "github:2",
+                "Relay shows headers but sends a duplicate receipt.",
+            ),
+            report("github:3", "Replaying bills customers again."),
+        ]),
+    };
+    let mut clipped = report("github:4", "Replaying bills customers again.");
+    clipped.digest = "different truncated tail".into();
+    collection.github.as_mut().unwrap().reports.push(clipped);
+    db.checkpoint("replay", 0, &collection)?;
+    drop(db);
+    let mut db = Library::open(dir.path())?;
+    let select = |revision, ids: &[&str]| Selection {
+        topic: "replay".into(),
+        revision,
+        ids: ids.iter().map(|s| s.to_string()).collect(),
+    };
+    let ids = ["hn:1", "github:2"];
+    for bad in [
+        &["hn:1", "github:3"],
+        &["hn:1", "github:4"],
+        &["hn:1", "hn:1"],
+        &["hn:1", "missing"],
+    ] {
+        assert!(db.review_reports(select(1, bad)).is_err());
+    }
+    let original = db.review_reports(select(1, &ids))?;
+    let candidate = || {
+        serde_json::from_value(json!({
+        "kind":"candidate", "title":"Preview replay", "need":"Avoid real side effects",
+        "proposal":"Let testers preview deliveries", "alternative":"Relay",
+        "existing_capability":"Shows headers", "gap":"Still sends receipts",
+        "reports":[{"id":"hn:1","quote":"bills customers again"},{"id":"github:2","quote":"sends a duplicate receipt"}],
+        "comparison":{"id":"github:2","quote":"Relay shows headers"}
+    })).unwrap()
+    };
+    let support = || {
+        json!({"kind":"supported","source":"Relay 2 manual, Replay","observation":"Replay still sends.",
+        "independent":true,"same_need":true,"gap_confirmed":true})
+    };
+    assert!(
+        db.receive_analysis(&original, candidate(), || -> Result<()> {
+            anyhow::bail!("revoked")
+        })
+        .is_err()
+    );
+    assert!(db.previous_analysis(&original)?.is_none());
+    let a = db.receive_analysis(&original, candidate(), || Ok(()))?;
+    assert_eq!(db.receive_analysis(&original, candidate(), || Ok(()))?, a);
+    let weak = || discover::Reply::InsufficientEvidence {
+        reason: "Only a lead".into(),
+    };
+    assert!(db.receive_analysis(&original, weak(), || Ok(())).is_err());
+    for (field, value) in [
+        ("independent", json!(false)),
+        ("same_need", json!(false)),
+        ("gap_confirmed", json!(false)),
+        ("source", json!(" ")),
+        ("observation", json!("\u{2800}")),
+    ] {
+        let mut check = support();
+        check[field] = value;
+        assert!(
+            db.assess("replay", 1, &a, serde_json::from_value(check)?)
+                .is_err()
+        );
+    }
+    assert!(
+        db.analyses("replay", &db.search("replay")?)?[0]
+            .idea_id
+            .is_none()
+    );
+    db.checkpoint("other", 0, &collection)?;
+    let mut other = select(1, &ids);
+    other.topic = "other".into();
+    let second_topic = db.review_reports(other)?;
+    assert!(db.previous_analysis(&second_topic)?.is_none());
+    assert!(
+        db.assess("other", 1, &a, serde_json::from_value(support())?)
+            .is_err()
+    );
+    db.checkpoint("replay", 1, &collection)?;
+    assert!(
+        db.assess("replay", 1, &a, serde_json::from_value(support())?)
+            .is_err()
+    );
+    db.assess("replay", 2, &a, serde_json::from_value(support())?)?;
+    let saved = db
+        .analyses("replay", &db.search("replay")?)?
+        .remove(0)
+        .idea_id
+        .unwrap();
+    assert!(
+        db.assess("replay", 2, &a, serde_json::from_value(support())?)
+            .is_err()
+    );
+    let mut ask = collection.ask.take().unwrap();
+    db.checkpoint("replay", 2, &collection)?;
+    assert!(db.review_reports(select(3, &ids)).is_err());
+    assert!(!original.active(&db));
+    let old_report = ask.reports.pop().unwrap();
+    ask.reports.push(report("hn:1", "New body"));
+    collection.ask = Some(ask);
+    db.checkpoint("replay", 3, &collection)?;
+    assert!(db.review_reports(select(1, &ids)).is_err());
+    assert!(
+        db.receive_analysis(&original, candidate(), || Ok(()))
+            .is_err()
+    );
+    let changed = db.review_reports(select(4, &ids))?;
+    assert!(db.previous_analysis(&changed)?.is_none());
+    assert!(
+        db.receive_analysis(&changed, candidate(), || Ok(()))
+            .is_err()
+    );
+    let b = db.receive_analysis(&changed, weak(), || Ok(()))?;
+    assert_ne!(a, b);
+    assert!(
+        db.assess("replay", 4, &b, serde_json::from_value(support())?)
+            .is_err()
+    );
+    collection.ask = page(vec![]);
+    db.checkpoint("replay", 4, &collection)?;
+    assert!(db.review_reports(select(5, &ids)).is_err());
+    collection.ask = page(vec![old_report]);
+    collection.ask.as_mut().unwrap().checked = "later".into();
+    db.checkpoint("replay", 5, &collection)?;
+    drop(db);
+    let db = Library::open(dir.path())?;
+    let reviewed = db.review_reports(select(6, &["github:2", "hn:1"]))?;
+    assert_eq!(db.previous_analysis(&reviewed)?, Some(a));
+    let history = db.analyses("replay", &db.search("replay")?)?;
+    assert_eq!(history.len(), 2);
+    assert!(!history[0].current && history[1].current);
+    assert_eq!(history[1].idea_id.as_ref(), Some(&saved));
+    assert_eq!(
+        serde_json::to_value(&history[1])?["reviewed"]["ask_checked"],
+        "first"
+    );
+    Ok(())
+}
+
+#[test]
 fn v4_upgrade_keeps_the_library_and_rejects_stale_checkpoints() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut library = Library::open(dir.path())?;
     library.seed_sample()?;
     let sample = library.ideas(Scope::Sample)?;
-    library
-        .db
-        .execute_batch("DROP TABLE discover; PRAGMA user_version = 4")?;
+    library.db.execute_batch(
+        "DROP TABLE discover_analyses; DROP TABLE discover; PRAGMA user_version = 4",
+    )?;
     drop(library);
     let mut library = Library::open(dir.path())?;
     assert!(library.topics()?.is_empty());
@@ -45,7 +214,7 @@ fn v3_upgrade_preserves_old_results_and_separates_repository_identity() -> Resul
     let folder = library.link_folder("42", &dir.path().join("tide"), &["README.md"])?;
     library
         .db
-        .execute_batch("DROP TABLE discover; DROP TABLE local_results; DROP TABLE github_links")?;
+        .execute_batch("DROP TABLE discover_analyses; DROP TABLE discover; DROP TABLE local_results; DROP TABLE github_links")?;
     library.db.execute_batch(RESULTS_V3)?;
     library.db.execute(
         "INSERT INTO local_results(project_id, fingerprint, reason) VALUES (?1, ?2, 'No tests')",
@@ -118,7 +287,7 @@ fn upgrading_v2_preserves_links_and_records_only_committed_results() -> Result<(
     library.seed_sample()?;
     let sample = library.ideas(Scope::Sample)?.pop().unwrap();
     library.db.execute_batch(
-        "DROP TABLE discover; DROP TABLE github_links; DROP TABLE local_results; PRAGMA user_version = 2",
+        "DROP TABLE discover_analyses; DROP TABLE discover; DROP TABLE github_links; DROP TABLE local_results; PRAGMA user_version = 2",
     )?;
     drop(library);
     let mut library = Library::open(dir.path())?;
@@ -183,7 +352,7 @@ fn folder_links_upgrade_an_existing_library_and_preserve_decisions() -> Result<(
     library.set_saved(Scope::Sample, &sample.id, 1, true)?;
     sample.saved = true;
     library.db.execute_batch(
-        "DROP TABLE discover; DROP TABLE github_links; DROP TABLE local_results; DROP TABLE local_links; PRAGMA user_version = 1",
+        "DROP TABLE discover_analyses; DROP TABLE discover; DROP TABLE github_links; DROP TABLE local_results; DROP TABLE local_links; PRAGMA user_version = 1",
     )?;
     drop(library);
     let mut library = Library::open(dir.path())?;
@@ -335,7 +504,8 @@ fn failed_writes_do_not_leave_partial_samples_or_change_a_decision() -> Result<(
 #[test]
 fn unsupported_or_damaged_libraries_are_not_reinitialized() -> Result<()> {
     for change in [
-        "PRAGMA user_version = 6",
+        "PRAGMA user_version = 7",
+        "DROP TABLE discover_analyses",
         "DROP TABLE discover",
         "DROP TABLE github_links",
         "DROP TABLE local_results",

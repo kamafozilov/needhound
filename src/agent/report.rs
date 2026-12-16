@@ -5,7 +5,6 @@ use needhound::{GitHubRevision, Library, Outcome, Recommendation, Record, Summar
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use unicode_general_category::{GeneralCategory, get_general_category};
 
 use super::{Approval, Context, Gate, Offer, Recipient, now};
 
@@ -129,44 +128,8 @@ enum Reply {
     },
 }
 
-fn visible_content(c: char) -> bool {
-    use GeneralCategory::*;
-    let filler = matches!(
-        c,
-        '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
-    );
-    !filler
-        && matches!(
-            get_general_category(c),
-            UppercaseLetter
-                | LowercaseLetter
-                | TitlecaseLetter
-                | ModifierLetter
-                | OtherLetter
-                | DecimalNumber
-                | LetterNumber
-                | OtherNumber
-                | OtherSymbol
-                | MathSymbol
-        )
-}
-
 fn text(value: String, limit: usize) -> Result<String> {
-    ensure!(
-        value.len() <= limit
-            && value.chars().any(visible_content)
-            && !value
-                .chars()
-                .any(|c| matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}'))
-            && !value.chars().any(|c| matches!(
-                get_general_category(c),
-                GeneralCategory::Control
-                    | GeneralCategory::Format
-                    | GeneralCategory::LineSeparator
-                    | GeneralCategory::ParagraphSeparator
-            )),
-        "Expected bounded plain text"
-    );
+    needhound::validate_text(&value, limit)?;
     Ok(value)
 }
 
@@ -220,8 +183,12 @@ impl Reply {
     }
 }
 
-impl Permit {
-    pub fn submit(&self, gate: &Mutex<Gate>, bytes: &[u8]) -> Result<()> {
+impl super::Permit for Permit {
+    fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+
+    fn submit(&self, gate: &Mutex<Gate>, bytes: &[u8]) -> Result<()> {
         let submission: Submission = serde_json::from_slice(bytes)?;
         ensure!(submission.review_id == self.review_id, "Wrong review");
         let outcome = submission.result.resolve(&self.evidence)?;
@@ -244,7 +211,7 @@ impl Permit {
         let mut guard = gate.lock().unwrap();
         guard.conflict = result.is_none();
         if let Some(result) = result {
-            guard.result = Some(result);
+            guard.result = Some(result.view());
         } else {
             anyhow::bail!("Conflicting result");
         }

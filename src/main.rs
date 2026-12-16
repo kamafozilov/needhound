@@ -56,6 +56,9 @@ enum Command {
         /// Offer a return tool. Saving a result still requires separate browser approval.
         #[arg(long)]
         report: bool,
+        /// Use the separate Discover review, never a project connection.
+        #[arg(long, conflicts_with = "report")]
+        discover: bool,
     },
     /// Wait for browser approval and print the reviewed JSON once
     #[cfg(target_os = "linux")]
@@ -97,9 +100,15 @@ fn main() -> Result<()> {
             discover,
         )?,
         #[cfg(target_os = "linux")]
-        Command::Mcp { channel, report } => agent::run(
+        Command::Mcp {
             channel,
-            if report {
+            report,
+            discover,
+        } => agent::run(
+            channel,
+            if discover {
+                agent::Recipient::Discover
+            } else if report {
                 agent::Recipient::Report
             } else {
                 agent::Recipient::Codex

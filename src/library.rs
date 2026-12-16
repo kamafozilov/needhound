@@ -8,7 +8,9 @@ use crate::{Recommendation, demo};
 
 pub mod discover;
 mod results;
+mod text;
 pub use results::{LocalResult, Outcome};
+pub use text::validate_text;
 
 #[cfg(test)]
 mod tests;
@@ -57,7 +59,21 @@ pub struct GitHubRevision {
 }
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"NHND");
-const VERSION: i32 = 5;
+const VERSION: i32 = 6;
+const ANALYSES: &str = "CREATE TABLE discover_analyses (
+        reference TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
+        topic TEXT NOT NULL,
+        fingerprint BLOB NOT NULL,
+        reviewed TEXT NOT NULL CHECK (json_valid(reviewed)),
+        reply TEXT NOT NULL CHECK (json_valid(reply)),
+        received TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        assessment TEXT CHECK (assessment IS NULL OR json_valid(assessment)),
+        assessed TEXT,
+        idea_id TEXT UNIQUE,
+        UNIQUE (topic, fingerprint),
+        CHECK ((assessment IS NULL) = (assessed IS NULL)),
+        CHECK ((idea_id IS NOT NULL) = (coalesce(json_extract(assessment, '$.kind'), '') = 'supported'))
+    ) STRICT";
 const DISCOVER: &str = "CREATE TABLE discover (
         topic TEXT PRIMARY KEY,
         revision INTEGER NOT NULL,
@@ -149,6 +165,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
         if version >= 5 {
             schema.push(DISCOVER);
         }
+        if version >= 6 {
+            schema.push(ANALYSES);
+        }
         let definitions = tx
             .prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")?
             .query_map([], |r| r.get::<_, String>(0))?
@@ -179,6 +198,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if version < 5 {
         tx.execute_batch(DISCOVER)?;
+    }
+    if version < 6 {
+        tx.execute_batch(ANALYSES)?;
         tx.pragma_update(None, "user_version", VERSION)?;
     }
     tx.commit()?;

@@ -1,6 +1,9 @@
 use super::*;
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+mod analysis;
+pub use analysis::{Analysis, Assessment, Reply, Reviewed, Selection};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Report {
     pub id: String,
     pub url: String,
@@ -48,6 +51,8 @@ impl Collection {
                 if groups[i].iter().any(|other| {
                     other.url.eq_ignore_ascii_case(&report.url)
                         || other.digest == report.digest
+                        || (!report.excerpt.is_empty()
+                            && other.excerpt.eq_ignore_ascii_case(&report.excerpt))
                         || linked(report, other)
                         || linked(other, report)
                 }) {
