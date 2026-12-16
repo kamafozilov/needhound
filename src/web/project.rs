@@ -36,7 +36,7 @@ struct Project {
 
 type Slot<T> = Arc<Mutex<Option<Offer<T>>>>;
 
-fn private_library(directory: &Path) -> Result<Library> {
+pub(super) fn private_library(directory: &Path) -> Result<Library> {
     let owner = rustix::process::geteuid().as_raw();
     for path in [directory.to_owned(), directory.join("needhound.sqlite3")] {
         let metadata = match fs::symlink_metadata(&path) {

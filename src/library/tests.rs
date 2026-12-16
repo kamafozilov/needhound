@@ -1,13 +1,51 @@
 use super::*;
 
 #[test]
+fn v4_upgrade_keeps_the_library_and_rejects_stale_checkpoints() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut library = Library::open(dir.path())?;
+    library.seed_sample()?;
+    let sample = library.ideas(Scope::Sample)?;
+    library
+        .db
+        .execute_batch("DROP TABLE discover; PRAGMA user_version = 4")?;
+    drop(library);
+    let mut library = Library::open(dir.path())?;
+    assert!(library.topics()?.is_empty());
+    let mut collection = discover::Collection {
+        github: Some(discover::Page {
+            checked: "2026-12-12T12:00:00Z".into(),
+            error: None,
+            reports: vec![],
+        }),
+        ask: None,
+    };
+    library.checkpoint("tools", 0, &collection)?;
+    drop(library);
+    let mut library = Library::open(dir.path())?;
+    let search = library.search("tools")?;
+    assert!(search.complete.is_none() && search.partial.unwrap().github.is_some());
+    collection.ask = Some(discover::Page {
+        checked: "2026-12-12T12:02:00Z".into(),
+        error: None,
+        reports: vec![],
+    });
+    assert!(library.checkpoint("tools", 0, &collection).is_err());
+    assert!(library.search("tools")?.complete.is_none());
+    library.checkpoint("tools", search.revision, &collection)?;
+    assert!(library.search("tools")?.complete.is_some());
+    assert_eq!(library.ideas(Scope::Sample)?, sample);
+    Ok(())
+}
+
+#[test]
 fn v3_upgrade_preserves_old_results_and_separates_repository_identity() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut library = Library::open(dir.path())?;
     let folder = library.link_folder("42", &dir.path().join("tide"), &["README.md"])?;
     library
         .db
-        .execute_batch("DROP TABLE local_results; DROP TABLE github_links")?;
+        .execute_batch("DROP TABLE discover; DROP TABLE local_results; DROP TABLE github_links")?;
     library.db.execute_batch(RESULTS_V3)?;
     library.db.execute(
         "INSERT INTO local_results(project_id, fingerprint, reason) VALUES (?1, ?2, 'No tests')",
@@ -80,7 +118,7 @@ fn upgrading_v2_preserves_links_and_records_only_committed_results() -> Result<(
     library.seed_sample()?;
     let sample = library.ideas(Scope::Sample)?.pop().unwrap();
     library.db.execute_batch(
-        "DROP TABLE github_links; DROP TABLE local_results; PRAGMA user_version = 2",
+        "DROP TABLE discover; DROP TABLE github_links; DROP TABLE local_results; PRAGMA user_version = 2",
     )?;
     drop(library);
     let mut library = Library::open(dir.path())?;
@@ -145,7 +183,7 @@ fn folder_links_upgrade_an_existing_library_and_preserve_decisions() -> Result<(
     library.set_saved(Scope::Sample, &sample.id, 1, true)?;
     sample.saved = true;
     library.db.execute_batch(
-        "DROP TABLE github_links; DROP TABLE local_results; DROP TABLE local_links; PRAGMA user_version = 1",
+        "DROP TABLE discover; DROP TABLE github_links; DROP TABLE local_results; DROP TABLE local_links; PRAGMA user_version = 1",
     )?;
     drop(library);
     let mut library = Library::open(dir.path())?;
@@ -297,7 +335,8 @@ fn failed_writes_do_not_leave_partial_samples_or_change_a_decision() -> Result<(
 #[test]
 fn unsupported_or_damaged_libraries_are_not_reinitialized() -> Result<()> {
     for change in [
-        "PRAGMA user_version = 5",
+        "PRAGMA user_version = 6",
+        "DROP TABLE discover",
         "DROP TABLE github_links",
         "DROP TABLE local_results",
         "PRAGMA user_version = 1",

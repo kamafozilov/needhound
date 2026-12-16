@@ -18,6 +18,8 @@ use serde::Deserialize;
 use tokio::{net::TcpListener, runtime::Builder, task};
 
 #[cfg(target_os = "linux")]
+mod discover;
+#[cfg(target_os = "linux")]
 mod project;
 #[cfg(test)]
 mod tests;
@@ -26,6 +28,7 @@ pub fn serve(
     path: Option<&std::path::Path>,
     github: Option<&str>,
     results: Option<&str>,
+    discover: bool,
 ) -> Result<()> {
     let home = env::home_dir().context("Cannot find your home directory")?;
     let directory = home.join(".needhound");
@@ -33,6 +36,12 @@ pub fn serve(
     socket.set_nonblocking(true)?;
     let host = socket.local_addr()?.to_string();
     let app = match (path, github, results) {
+        #[cfg(target_os = "linux")]
+        (None, None, None) if discover => {
+            discover::router(&host, project::private_library(&directory)?)?
+        }
+        #[cfg(not(target_os = "linux"))]
+        (None, None, None) if discover => anyhow::bail!("Discover requires Linux"),
         #[cfg(target_os = "linux")]
         (Some(path), _, _) => project::router(&host, path, directory)?,
         #[cfg(target_os = "linux")]

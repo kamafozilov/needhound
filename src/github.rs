@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use needhound::GitHubRevision;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha1::{Digest, Sha1};
@@ -9,15 +7,9 @@ use crate::local::{LIMIT, SOURCES, Snapshot, summary};
 #[cfg(test)]
 pub mod tests;
 
-#[derive(Debug, PartialEq)]
-pub enum Error {
-    NotPublic,
-    Limited,
-    Unavailable,
-    Invalid,
-}
+pub use crate::public::Error;
+use crate::public::{Endpoint, Result, anonymous};
 
-type Result<T> = std::result::Result<T, Error>;
 type Fetch = dyn Fn(&str, bool) -> Result<Vec<u8>> + Send + Sync;
 
 #[derive(Serialize)]
@@ -38,53 +30,37 @@ fn object_id(value: &str) -> bool {
     value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+pub fn repository(name: &str) -> bool {
+    name.split_once('/').is_some_and(|(owner, repo)| {
+        !owner.is_empty()
+            && owner.len() <= 39
+            && !owner.starts_with('-')
+            && !owner.ends_with('-')
+            && owner
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && repo.len() <= 100
+            && segment(repo)
+    })
+}
+
 impl Target {
     pub fn new(input: &str) -> anyhow::Result<Self> {
         let name = input.strip_prefix("https://github.com/").unwrap_or(input);
         anyhow::ensure!(
-            name.split_once('/').is_some_and(|(owner, repo)| {
-                !owner.is_empty()
-                    && owner.len() <= 39
-                    && !owner.starts_with('-')
-                    && !owner.ends_with('-')
-                    && owner
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-                    && repo.len() <= 100
-                    && segment(repo)
-            }),
+            repository(name),
             "Use owner/repo or https://github.com/owner/repo without credentials or extra paths"
         );
-        let agent = ureq::Agent::config_builder()
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(10)))
-            .user_agent("NeedHound")
-            .build()
-            .new_agent();
+        let read = anonymous();
         let fetch = move |path: &str, raw: bool| {
-            let accept = if raw {
-                "application/vnd.github.raw+json"
-            } else {
-                "application/vnd.github+json"
-            };
-            let mut response = agent
-                .get(format!("https://api.github.com{path}"))
-                .header("Accept", accept)
-                .call()
-                .map_err(|_| Error::Unavailable)?;
-            match response.status().as_u16() {
-                200 => response
-                    .body_mut()
-                    .with_config()
-                    .limit(if raw { LIMIT } else { 512 * 1024 })
-                    .read_to_vec()
-                    .map_err(|_| Error::Unavailable),
-                401 | 404 => Err(Error::NotPublic),
-                403 | 429 => Err(Error::Limited),
-                _ => Err(Error::Unavailable),
-            }
+            read(
+                if raw {
+                    Endpoint::Blob
+                } else {
+                    Endpoint::GitHub
+                },
+                path,
+            )
         };
         Ok(Self {
             repository: name.into(),

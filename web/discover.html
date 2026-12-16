@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="needhound-session" content="{{session}}">
+  <meta http-equiv="x-dns-prefetch-control" content="off">
+  <title>Discover | NeedHound</title>
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body class="discover">
+  <nav aria-label="Discover">
+    <header>
+      <span class="brand">NeedHound</span>
+      <button id="toggle" aria-label="Toggle sidebar">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+      </button>
+    </header>
+    <button aria-pressed="true" id="discover" title="Discover" aria-label="Discover">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5Z"/></svg>
+      <span>Discover</span>
+    </button>
+  </nav>
+  <main>
+    <header>
+      <span class="brand">NeedHound</span>
+      <h1>Discover</h1>
+      <label hidden id="history-label">Local history <select id="topics" aria-label="Saved topics"></select></label>
+    </header>
+    <form autocomplete="off">
+      <div class="search">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input id="topic" aria-label="Public topic" placeholder="Public topic, e.g. webhook retries" maxlength="64" required spellcheck="false">
+        <button class="primary">Review search</button>
+      </div>
+      <div class="origin"><span class="accent">Ask HN</span><span class="accent">Public GitHub issues</span>No sign-in or project data</div>
+      <p>Filter recent Ask HN posts locally. Review the public GitHub query before sending.</p>
+    </form>
+    <p id="status" role="status"></p>
+    <div id="results" hidden>
+      <div id="partial" hidden>
+        <h3>Limited coverage</h3>
+        <p id="failure"></p>
+        <button id="retry"></button>
+        <button id="switch"></button>
+      </div>
+      <div class="context"><h3 id="heading"></h3><span id="freshness"></span></div>
+      <div id="coverage"></div>
+      <div class="context"><h3 id="count"></h3><span>Leads only · Not recommendations</span></div>
+      <p id="empty" hidden></p>
+      <div id="leads"></div>
+    </div>
+    <template id="row">
+      <button class="lead" aria-controls="details" aria-expanded="false">
+        <span class="origin"><span class="accent"></span><span class="copies"></span><time></time></span>
+        <strong></strong>
+        <span class="observation"></span>
+      </button>
+    </template>
+  </main>
+  <dialog id="review" aria-labelledby="review-title">
+    <article>
+      <h2 id="review-title">Review public search</h2>
+      <p id="scope"></p>
+      <section id="ask">
+        <h3>Ask HN · hacker-news.firebaseio.com</h3>
+        <p>Read the Ask HN list and up to 12 posts. Filter on this computer without sending the topic to Hacker News.</p>
+      </section>
+      <section id="github">
+        <h3>GitHub · api.github.com/search/issues</h3>
+        <p>Send this query for the 10 newest matches:</p>
+        <code id="query"></code>
+      </section>
+      <div class="privacy">Each service you contact sees your IP address. No login, project data or AI. NeedHound saves topics and excerpts locally. Don’t enter private details.</div>
+    </article>
+    <footer><button id="cancel">Cancel</button><button id="approve">Collect once</button></footer>
+  </dialog>
+  <dialog id="details" aria-labelledby="title">
+    <header>
+      <span>Public lead<span class="hint"> · Esc to close</span></span>
+      <button id="close" aria-label="Close details">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+    <article>
+      <div class="accent" id="source"></div>
+      <h2 id="title"></h2>
+      <div id="evidence"></div>
+      <div class="privacy">
+        <div>
+          <h4>Why this is a lead</h4>
+          <p id="grouping"></p>
+          <p>Matching words don’t prove independent demand. This search hasn’t checked alternatives or confirmed a gap.</p>
+        </div>
+      </div>
+    </article>
+    <footer><span>Originals open in your browser session.</span><button id="next">Next lead →</button></footer>
+    <template id="record">
+      <section>
+        <h3></h3>
+        <div class="origin"><a target="_blank" rel="noopener noreferrer"></a><time></time></div>
+        <p></p>
+        <small></small>
+      </section>
+    </template>
+  </dialog>
+</body>
+</html>

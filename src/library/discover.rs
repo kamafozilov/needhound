@@ -1,0 +1,142 @@
+use super::*;
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Report {
+    pub id: String,
+    pub url: String,
+    pub published: String,
+    pub title: String,
+    pub excerpt: String,
+    pub digest: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Page {
+    pub checked: String,
+    pub error: Option<String>,
+    pub reports: Vec<Report>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct Collection {
+    pub ask: Option<Page>,
+    pub github: Option<Page>,
+}
+
+impl Collection {
+    pub fn needs(page: &Option<Page>) -> bool {
+        page.as_ref().is_none_or(|p| p.error.is_some())
+    }
+
+    fn reports(&self) -> impl Iterator<Item = &Report> {
+        self.ask.iter().chain(&self.github).flat_map(|p| &p.reports)
+    }
+
+    pub fn leads(&self) -> Vec<Vec<&Report>> {
+        let mut groups: Vec<Vec<&Report>> = vec![];
+        for report in self.reports() {
+            let mut group = vec![report];
+            let linked = |a: &Report, b: &Report| {
+                a.excerpt
+                    .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | '#'))
+                    .any(|word| {
+                        word.trim_end_matches([',', '.'])
+                            .eq_ignore_ascii_case(&b.url)
+                    })
+            };
+            for i in (0..groups.len()).rev() {
+                if groups[i].iter().any(|other| {
+                    other.url.eq_ignore_ascii_case(&report.url)
+                        || other.digest == report.digest
+                        || linked(report, other)
+                        || linked(other, report)
+                }) {
+                    group.extend(groups.remove(i));
+                }
+            }
+            group.sort_by_key(|r| (&r.published, &r.id));
+            groups.push(group);
+        }
+        groups.sort_by_key(|g| std::cmp::Reverse(&g[0].published));
+        groups
+    }
+}
+
+#[derive(Default)]
+pub struct Search {
+    pub revision: i64,
+    pub partial: Option<Collection>,
+    pub complete: Option<Collection>,
+    pub unchanged: bool,
+}
+
+impl Library {
+    pub fn topics(&self) -> Result<Vec<String>> {
+        Ok(self
+            .db
+            .prepare("SELECT topic FROM discover ORDER BY rowid DESC")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn search(&self, topic: &str) -> Result<Search> {
+        let mut query = self.db.prepare(
+            "SELECT revision, partial, complete, unchanged FROM discover WHERE topic = ?1",
+        )?;
+        let mut rows = query.query([topic])?;
+        let Some(row) = rows.next()? else {
+            return Ok(Search::default());
+        };
+        let read = |i: usize| -> Result<Option<Collection>> {
+            Ok(row
+                .get::<_, Option<String>>(i)?
+                .map(|s| serde_json::from_str(&s))
+                .transpose()?)
+        };
+        Ok(Search {
+            revision: row.get(0)?,
+            partial: read(1)?,
+            complete: read(2)?,
+            unchanged: row.get(3)?,
+        })
+    }
+
+    pub fn checkpoint(
+        &mut self,
+        topic: &str,
+        revision: i64,
+        collection: &Collection,
+    ) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let previous: Option<(i64, Option<String>)> = tx
+            .query_row(
+                "SELECT revision, complete FROM discover WHERE topic = ?1",
+                [topic],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (current, complete) = previous.unwrap_or_default();
+        ensure!(revision == current, "Search changed");
+        let snapshot = serde_json::to_string(collection)?;
+        let (partial, complete, unchanged) =
+            if Collection::needs(&collection.ask) || Collection::needs(&collection.github) {
+                (Some(snapshot), complete, false)
+            } else {
+                let prior = complete
+                    .as_deref()
+                    .map(serde_json::from_str::<Collection>)
+                    .transpose()?;
+                let unchanged = prior.is_some_and(|old| old.reports().eq(collection.reports()));
+                (None, Some(snapshot), unchanged)
+            };
+        tx.execute(
+            "INSERT OR REPLACE INTO discover (topic, revision, partial, complete, unchanged)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![topic, revision + 1, partial, complete, unchanged],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+}
