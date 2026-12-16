@@ -1,6 +1,6 @@
 # NeedHound architecture
 
-The [sample library](../README.md#open-the-sample-library) and [Linux project preview](../README.md#preview-one-local-project) run in a desktop browser. The [offline demo](../README.md#try-the-offline-demo) is a separate CLI workflow. The rest of the [product spec](spec.md) is a plan. The library must remain usable when every source and agent is offline.
+The [sample library](../README.md#open-the-sample-library) and Linux previews for [folders](../README.md#preview-one-local-project) and [public GitHub repositories](../README.md#preview-a-public-github-repository) run in a desktop browser. The [offline demo](../README.md#try-the-offline-demo) is a separate CLI workflow. The rest of the [product spec](spec.md) is a plan. The library must remain usable when every source and agent is offline.
 
 ## One local service
 
@@ -35,6 +35,16 @@ The trusted selector is `serve --project` in the user's terminal, not a browser 
 - **Read limits:** Only `README.md`, `Cargo.toml`, `package.json` and `pyproject.toml` can supply facts. Resolve beneath a pinned directory without crossing mounts or following links. Check the actual file handle, single link, regular type, size (64 KiB per input), timestamps and identity. Recheck metadata around the read and reject changes. No recursion, script execution or source rendering. These checks are not a filesystem-wide atomic snapshot. Use a trusted local filesystem, not an adversarial or network mount.
 - **Preview:** [Extract counts and fixed terms](../src/local/summary.rs), not raw text, paths, project names, dependency names or script bodies. An approved file can contain sensitive bytes, so do not approve files that must not be read. Discard raw input after processing. If no files yield observations, save no link and produce no draft. Otherwise save the link in a private library directory. Edits stay in the page until the user chooses a sharing review.
 
+## Public GitHub preview
+
+The terminal selects one `--github OWNER/REPO` or clean HTTPS GitHub link. The [reader](../src/github.rs) accepts no other host, credentials, port, query or extra path. The browser cannot supply a URL. Startup and `GET /api/project` make no external requests. Like folder reviews, each launch permits one check and read, not a standing grant.
+
+1. An authenticated same-origin `PUT /api/project` starts three anonymous HTTPS requests to `api.github.com`: repository metadata, the default branch and its nonrecursive Git tree. Require a matching public name, a numeric repository ID, a complete tree and full Git object IDs. Only simple default branch names up to 128 ASCII letters, digits, dots, hyphens or underscores are supported. Use the numeric repository ID after lookup. Ignore URLs from responses.
+2. Show the pinned commit and eligible files from the same four root names as the local preview. Only regular blobs of 1 to 65,536 bytes qualify. Local ignore settings do not apply to published files. `DELETE` before either step ends the review. `POST` requires the commit and a nonempty selection. Fetch up to four raw blobs by ID from that tree. Check size and Git object hash, then extract the same fixed observations as for a folder. No raw content in the browser, agent payload or database.
+3. No Git commands, credentials, cookies, proxy settings or redirects. Each request has a ten-second timeout and each metadata response a 512 KiB limit. A missing object, rate limit, invalid selected file or interrupted read discards that attempt. Start over explicitly. No partial link, automatic retry or replacement of a previous result.
+
+Version 4 adds `github_links` and migrates results in a transaction. Repository ID, not name or commit, determines project identity. A rename keeps the ID when reviewed under its new name. A replacement gets its own project. Store the latest link separately from each result's original repository ID, name and commit. The agent still sees only the approved fields below. CLI export of an offline result includes the displayed provenance.
+
 ## Local read-only release
 
 Only a successful project review can prepare a release. The [browser API](../src/web/project.rs) holds one immutable `{project_id, draft}` in memory for the selected recipient. No other evidence, paths or raw files accompany the text. Blank drafts, slashes, control characters other than newlines and drafts over 4 KiB are refused. This is not a secret detector. Check edits before release.
@@ -50,6 +60,8 @@ The [stdio MCP tool](../src/agent/mcp.rs) takes no arguments. Each read checks t
 Submit that review ID and one structured result. A recommendation requires distinct, known citations, a title, trigger, proposal, closest alternative, existing capability and gap. Otherwise return `insufficient_evidence` with a reason. The service supplies the observations, not the agent. Treat the rest as unverified text. The agent gets an acknowledgment, not a library record.
 
 Version 3 adds [local results](../src/library/results.rs). An exclusive transaction checks authorization again before commit, under the same lock as revocation. The project and a fingerprint of the exact draft and retained evidence identify one outcome. A retry cannot add or overwrite it. This is not semantic deduplication across changed drafts. Only recommendations create ideas. The trusted terminal selector `serve --results PROJECT_ID` opens an offline snapshot. A separate one-shot CLI connection needs approval for one exact record.
+
+For GitHub, changes outside the approved draft and observations do not create a new analysis. If the original draft already has a result, the preview offers `serve --results PROJECT_ID:REFERENCE` with an opaque local identifier. It selects only that result, even if newer results exist. Edits are not checked until submission. An identical retry returns the original record with its original commit, not a claim of fresh analysis.
 
 ## Read and share boundaries
 
@@ -72,7 +84,7 @@ Use isolated fixtures in automated checks. No personal accounts, paid services o
 2. **First browser workflow.** The [HTTP tests](../src/web/tests.rs) check request boundaries, rejected writes and session renewal. The [browser check](../tests/browser.py) opens the sample at 1440 × 900 (inline details) and 1024 × 768 (overlay). It checks evidence, a second website on a different port, and the same ID and decision after restarting with a fresh browser profile.
 3. **Link one folder.** [File tests](../src/local/tests.rs) check access events, links, special files, ignore rules, changed inputs and fixed-vocabulary summaries. HTTP tests check cancellation, origin and scope enforcement. Chromium checks the editable text against the local draft, then verifies stable identity after restart.
 4. **First recommendation path.** Codex CLI 0.178.0 read a synthetic draft and returned a scripted result via the [app-server](https://learn.chatgpt.com/docs/app-server) `mcpServer/tool/call` interface in a disposable, signed-out profile. This checks client transport, not the interactive UI, live inference or quality.
-5. **Extend coverage.** Add read-only GitHub linking and independent Discover. Then complete shared decisions, agent evidence updates and [quality checks](spec.md#measuring-quality-and-speed). Before public preview, add activity, settings, recovery, Manual and Review first schedules. Test installation, upgrade and removal on supported desktops. Publish tested client versions and limits.
+5. **Extend coverage.** [GitHub tests](../src/github/tests.rs) check fixed endpoints, public visibility, tree modes and content integrity. [HTTP tests](../src/web/tests/github.rs) cover cancellation and partial failure. Next add independent Discover, then complete shared decisions, agent evidence updates and [quality checks](spec.md#measuring-quality-and-speed). Before public preview, add activity, settings, recovery, Manual and Review first schedules. Test installation, upgrade and removal on supported desktops. Publish tested client versions and limits.
 
 To repeat the optional browser check on Linux, install `uv` and Chromium (`chromium` on `PATH`). From the repository root:
 
@@ -81,7 +93,7 @@ cargo build --locked
 uv run --with playwright==1.66.0 tests/browser.py target/screenshots
 ```
 
-Only the test needs Playwright. It uses temporary homes and projects, blocks external page requests and writes PNGs. Its scripted MCP client and CLI check read-only sharing, return approval, citation failures, retries across restarts, insufficient evidence and offline ID parity after deleting the fixture folder. It does not run Codex.
+Only the test needs Playwright. It uses temporary homes and projects, blocks external page requests and writes PNGs. It builds a test-only GitHub fixture with `cargo +stable` and runs it on loopback without contacting GitHub. Its scripted MCP client and CLI check read-only sharing, return approval, citation failures, retries across restarts, insufficient evidence, offline ID parity and provenance after a failed refresh. It does not run Codex.
 
 ## Integration limits and later work
 

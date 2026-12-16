@@ -16,10 +16,15 @@ from playwright.sync_api import expect, sync_playwright
 
 
 @contextmanager
-def app(browser, home, width, height, *args):
+def app(browser, home, width, height, *args, fixture=None, fail=False):
+    command = [Path("target/debug/needhound").resolve(), "serve", *args]
+    environment = {**os.environ, "HOME": home}
+    if fixture:
+        command = [fixture, "--ignored", "--exact", "web::tests::github::serve_fixture", "--nocapture"]
+        environment = {"HOME": home, "NEEDHOUND_BROWSER_FIXTURE": "limited" if fail else "complete"}
     server = subprocess.Popen(
-        [Path("target/debug/needhound").resolve(), "serve", *args],
-        env={**os.environ, "HOME": home},
+        command,
+        env=environment,
         cwd=home,
         stdout=subprocess.PIPE,
         text=True,
@@ -75,6 +80,7 @@ def check_other_origin(browser, url, idea_id):
             fetch(url),
             fetch(url + 'api/ideas'),
             fetch(url + 'api/project'),
+            fetch(url + 'api/project', { method: 'PUT' }),
             fetch(url + 'api/project', { method: 'POST', body: '{"files":["README.md"]}' }),
             fetch(url + 'api/project', { method: 'DELETE' }),
             fetch(url + 'api/share'),
@@ -437,9 +443,116 @@ def verify_return(browser, output, width, height):
         print(f"{width}x{height}: return scope, evidence, retries across launches, missing evidence and offline CLI passed")
 
 
+def verify_github(browser, output, width, height, fixture):
+    with TemporaryDirectory() as home:
+        args = browser, home, width, height
+        db = Path(home) / ".needhound" / "needhound.sqlite3"
+        for checked in [False, True]:
+            with app(*args, fixture=fixture) as (page, url):
+                page.goto(url)
+                expect(page.locator("#root")).to_have_text("example/tide")
+                check_other_origin(browser, url, "unknown")
+                if checked:
+                    page.get_by_text("Check repository", exact=True).click()
+                    expect(page.locator("#revision")).to_contain_text("1" * 40)
+                page.locator("#cancel").click()
+                expect(page.get_by_role("status")).to_contain_text("Canceled")
+                assert not db.exists()
+
+        idea = dict(kind="recommendation", title="Compare cache inputs",
+                    trigger="The README mentions CI and cache.", proposal="Compare cache keys.",
+                    alternative="Build logs", existing_capability="Show misses.",
+                    gap="No key comparison.", evidence_ids=["README.md"])
+        for launch in range(4):
+            with app(*args, fixture=fixture, fail=launch == 3) as (page, url):
+                page.goto(url)
+                page.get_by_text("Check repository", exact=True).click()
+                expect(page.get_by_label("README.md")).to_be_checked()
+                expect(page.get_by_label("package.json")).to_be_disabled()
+                expect(page.get_by_label("pyproject.toml")).to_be_disabled()
+                page.get_by_label("Cargo.toml").check()
+                with page.expect_response(lambda r: r.url == url + "api/project" and r.request.method == "POST") as res:
+                    page.locator("#approve").click()
+                if launch == 3:
+                    assert res.value.status == 429
+                    expect(page.get_by_role("status")).to_contain_text("rate-limited")
+                    expect(page.locator("#draft")).to_be_hidden()
+                    continue
+                preview = res.value.json()
+                assert "private-marker" not in str(preview)
+                draft = preview["snapshot"]["draft"]
+                assert "CI, cache" in draft and "Rust package" in draft
+                if not launch:
+                    project = preview["project_id"]
+                    assert "recorded" not in preview
+                else:
+                    assert preview["project_id"] == project
+                    expect(page.locator("#unchanged")).to_be_visible()
+                    matched = page.locator("#previous").text_content().split()[-1]
+                    assert matched == f"{project}:{preview['recorded']}"
+                    if launch == 2:
+                        continue
+                    draft = "Need measurements."
+                    page.locator("#draft").fill(draft)
+                page.locator("#report").click()
+                expect(page.locator("#command")).to_contain_text("--report")
+                with recipient(page, "mcp", home, "--report") as proc:
+                    rpc = mcp(proc)
+                    page.locator("#release").click()
+                    expect(page.locator("#allow-return")).to_be_visible()
+                    def read():
+                        result = rpc(2, "tools/call", name="read_context", arguments={})["result"]
+                        return json.loads(result["content"][0]["text"])
+                    assert read() == dict(project_id=project, draft=draft)
+                    page.locator("#allow-return").click()
+                    expect(page.locator("#return-title")).to_have_text("Waiting for one result")
+                    grant = read()
+                    assert grant == dict(project_id=project, draft=draft, review_id=grant["review_id"],
+                                         evidence_ids=[] if launch else ["README.md", "Cargo.toml"])
+                    def submit(reply):
+                        return rpc(3, "tools/call", name="submit_result",
+                                   arguments=dict(review_id=grant["review_id"], result=reply))["result"]
+                    assert submit(dict(idea, evidence_ids=["package.json"]))["isError"]
+                    if launch:
+                        assert submit(idea)["isError"]
+                        assert not submit(dict(kind="insufficient_evidence", reason="No measurements."))["isError"]
+                        expect(page.locator("#trigger")).to_have_text("No measurements.")
+                    else:
+                        assert not submit(idea)["isError"]
+                        assert not submit(idea)["isError"]
+                        expect(page.locator("#title")).to_have_text(idea["title"])
+                        saved = page.locator("#idea-id").text_content().split()[-1]
+                    expect(page.locator("#provenance")).to_contain_text("Example/tide")
+        assert b"private-marker" not in db.read_bytes()
+        with app(*args, "--results", project) as (page, url):
+            page.goto(url)
+            expect(page.locator("#history button")).to_have_count(2)
+            expect(page.locator("#title")).to_have_text("Insufficient evidence")
+        with app(*args, "--results", matched) as (page, url):
+            page.goto(url)
+            expect(page.locator("#history button")).to_have_count(1)
+            expect(page.locator("#idea-id")).to_contain_text(saved)
+            expect(page.locator("#provenance")).to_contain_text("1" * 40)
+            page.screenshot(path=output / f"github-result-{width}.png")
+            page.locator("#export").click()
+            expect(page.locator("#command")).to_be_visible()
+            with recipient(page, "result", home) as cli:
+                page.locator("#release").click()
+                assert cli.wait(timeout=5) == 0
+                result = json.load(cli.stdout)
+                assert result["idea_id"] == saved
+                assert result["github"] == dict(repository_id=42, repository="Example/tide", commit="1" * 40)
+        print(f"{width}x{height}: offline GitHub fixture, consent, exact retry, partial failure and provenance passed")
+
+
 if __name__ == "__main__":
     output = Path(sys.argv[1])
     output.mkdir(parents=True, exist_ok=True)
+    artifacts = subprocess.check_output(
+        ["cargo", "+stable", "test", "--locked", "--bin", "needhound", "--no-run", "--message-format=json"],
+        text=True,
+    )
+    [fixture] = [a["executable"] for a in map(json.loads, artifacts.splitlines()) if a.get("executable")]
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
         verify(browser, output, 1440, 900)
@@ -448,4 +561,6 @@ if __name__ == "__main__":
         verify_project(browser, output, 1024, 768)
         verify_return(browser, output, 1440, 900)
         verify_return(browser, output, 1024, 768)
+        verify_github(browser, output, 1440, 900, fixture)
+        verify_github(browser, output, 1024, 768, fixture)
         browser.close()

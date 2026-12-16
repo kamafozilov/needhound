@@ -22,25 +22,38 @@ mod project;
 #[cfg(test)]
 mod tests;
 
-pub fn serve(path: Option<&std::path::Path>, results: Option<&str>) -> Result<()> {
+pub fn serve(
+    path: Option<&std::path::Path>,
+    github: Option<&str>,
+    results: Option<&str>,
+) -> Result<()> {
     let home = env::home_dir().context("Cannot find your home directory")?;
     let directory = home.join(".needhound");
     let socket = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     socket.set_nonblocking(true)?;
     let host = socket.local_addr()?.to_string();
-    let app = match (path, results) {
+    let app = match (path, github, results) {
         #[cfg(target_os = "linux")]
-        (Some(path), _) => project::router(&host, path, directory)?,
+        (Some(path), _, _) => project::router(&host, path, directory)?,
         #[cfg(target_os = "linux")]
-        (_, Some(id)) => project::results(&host, id, directory)?,
+        (_, Some(name), _) => project::github(&host, crate::github::Target::new(name)?, directory)?,
+        #[cfg(target_os = "linux")]
+        (_, _, Some(id)) => project::results(&host, id, directory)?,
         #[cfg(not(target_os = "linux"))]
-        (Some(_), _) | (_, Some(_)) => anyhow::bail!("Local projects require Linux"),
-        (None, None) => {
+        (Some(_), _, _) | (_, Some(_), _) | (_, _, Some(_)) => {
+            anyhow::bail!("Project reviews require Linux")
+        }
+        (None, None, None) => {
             let mut library = Library::open(&directory)?;
             library.seed_sample()?;
             router(&host, library)?
         }
     };
+    listen(socket, app)
+}
+
+fn listen(socket: std::net::TcpListener, app: Router) -> Result<()> {
+    let host = socket.local_addr()?;
     Builder::new_current_thread()
         .enable_all()
         .build()?

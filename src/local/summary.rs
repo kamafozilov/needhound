@@ -1,4 +1,4 @@
-pub(super) fn extract(name: &str, bytes: &[u8]) -> Option<String> {
+pub(crate) fn extract(name: &str, bytes: &[u8]) -> Option<String> {
     let text = str::from_utf8(bytes)
         .ok()?
         .trim_start_matches('\u{feff}')

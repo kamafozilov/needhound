@@ -13,13 +13,13 @@ use rustix::{
 };
 use serde::Serialize;
 
-mod summary;
+pub(crate) mod summary;
 #[cfg(test)]
 mod tests;
 
-const LIMIT: u64 = 64 * 1024;
+pub(crate) const LIMIT: u64 = 64 * 1024;
 const RULES: [&str; 3] = [".git/info/exclude", ".gitignore", ".ignore"];
-const SOURCES: [&str; 4] = ["README.md", "Cargo.toml", "package.json", "pyproject.toml"];
+pub(crate) const SOURCES: [&str; 4] = ["README.md", "Cargo.toml", "package.json", "pyproject.toml"];
 
 fn check_ancestors(path: &Path) -> Result<()> {
     for parent in path.ancestors().skip(1) {
@@ -117,19 +117,15 @@ impl Input {
 
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Review {
-    root: PathBuf,
+    pub root: PathBuf,
     #[serde(skip)]
-    identity: String,
+    pub identity: String,
     rules: Vec<Input>,
     sources: Vec<Input>,
 }
 
 #[derive(Serialize)]
 pub struct Snapshot {
-    #[serde(skip)]
-    pub identity: String,
-    #[serde(skip)]
-    pub root: PathBuf,
     pub used: Vec<&'static str>,
     pub skipped: Vec<String>,
     pub facts: Vec<String>,
@@ -225,10 +221,10 @@ impl Review {
             })
     }
 
-    pub fn read(self, names: &[String]) -> Result<Snapshot> {
+    pub fn read(&self, names: &[String]) -> Result<Snapshot> {
         ensure!(self.accepts(names), "Invalid selection");
         let (current, root) = Self::inspect(&self.root)?;
-        ensure!(current == self, "Review changed");
+        ensure!(&current == self, "Review changed");
         let mut ignored = GitignoreBuilder::new("");
         for rule in &self.rules {
             let bytes = rule.read(&root)?;
@@ -262,7 +258,13 @@ impl Review {
             };
             skipped.push(format!("{name}: {reason}"));
         }
-        ensure!(Self::inspect(&self.root)?.0 == self, "Review changed");
+        ensure!(&Self::inspect(&self.root)?.0 == self, "Review changed");
+        Ok(Snapshot::new(used, facts, skipped))
+    }
+}
+
+impl Snapshot {
+    pub fn new(used: Vec<&'static str>, facts: Vec<String>, skipped: Vec<String>) -> Self {
         let draft = if facts.is_empty() {
             String::new()
         } else {
@@ -271,13 +273,11 @@ impl Review {
                 facts.join("\n")
             )
         };
-        Ok(Snapshot {
-            identity: self.identity,
-            root: self.root,
+        Snapshot {
             used,
             skipped,
             facts,
             draft,
-        })
+        }
     }
 }

@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Recommendation, demo};
 
@@ -48,8 +48,15 @@ pub struct Library {
     db: Connection,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GitHubRevision {
+    pub repository_id: i64,
+    pub repository: String,
+    pub commit: String,
+}
+
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"NHND");
-const VERSION: i32 = 3;
+const VERSION: i32 = 4;
 const SCHEMA_V1: [&str; 3] = [
     "CREATE TABLE projects (
         id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
@@ -73,12 +80,29 @@ const LOCAL_LINKS: &str = "CREATE TABLE local_links (
         root TEXT NOT NULL,
         files TEXT NOT NULL CHECK (json_valid(files))
     ) STRICT";
-const LOCAL_RESULTS: &str = "CREATE TABLE local_results (
+const RESULTS_V3: &str = "CREATE TABLE local_results (
         project_id TEXT NOT NULL REFERENCES local_links(project_id),
         fingerprint BLOB NOT NULL,
         recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         idea_id TEXT UNIQUE REFERENCES ideas(id),
         reason TEXT,
+        CHECK ((idea_id IS NULL) != (reason IS NULL)),
+        PRIMARY KEY (project_id, fingerprint)
+    ) STRICT";
+const GITHUB_LINKS: &str = "CREATE TABLE github_links (
+        repository_id INTEGER PRIMARY KEY,
+        project_id TEXT NOT NULL UNIQUE REFERENCES projects(id),
+        revision TEXT NOT NULL,
+        files TEXT NOT NULL CHECK (json_valid(files))
+    ) STRICT";
+const LOCAL_RESULTS: &str = "CREATE TABLE local_results (
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        fingerprint BLOB NOT NULL,
+        reference TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+        recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        idea_id TEXT UNIQUE REFERENCES ideas(id),
+        reason TEXT,
+        github TEXT CHECK (github IS NULL OR json_valid(github)),
         CHECK ((idea_id IS NULL) != (reason IS NULL)),
         PRIMARY KEY (project_id, fingerprint)
     ) STRICT";
@@ -108,8 +132,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
         if version >= 2 {
             schema.push(LOCAL_LINKS);
         }
-        if version >= 3 {
-            schema.push(LOCAL_RESULTS);
+        if version == 3 {
+            schema.push(RESULTS_V3);
+        } else if version >= 4 {
+            schema.extend([GITHUB_LINKS, LOCAL_RESULTS]);
         }
         let definitions = tx
             .prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")?
@@ -124,8 +150,20 @@ fn initialize(db: &mut Connection) -> Result<()> {
     if version < 2 {
         tx.execute_batch(LOCAL_LINKS)?;
     }
-    if version < 3 {
+    if version < 4 {
+        tx.execute_batch(GITHUB_LINKS)?;
+        if version == 3 {
+            tx.execute_batch("ALTER TABLE local_results RENAME TO previous_results")?;
+        }
         tx.execute_batch(LOCAL_RESULTS)?;
+        if version == 3 {
+            tx.execute_batch(
+                "INSERT INTO local_results (project_id, fingerprint, recorded_at, idea_id, reason)
+                 SELECT project_id, fingerprint, recorded_at, idea_id, reason
+                 FROM previous_results ORDER BY rowid;
+                 DROP TABLE previous_results",
+            )?;
+        }
         tx.pragma_update(None, "user_version", VERSION)?;
     }
     tx.commit()?;
@@ -195,25 +233,36 @@ impl Library {
                 |row| row.get(0),
             )
             .optional()?;
-        let id = match existing {
-            Some(id) => {
-                let changed = tx.execute(
-                    "UPDATE projects SET name = ?1 WHERE id = ?2 AND scope = 'personal'",
-                    params![name, id],
-                )?;
-                ensure!(changed == 1, "Invalid project scope");
-                id
-            }
-            None => tx.query_row(
-                "INSERT INTO projects (scope, name) VALUES ('personal', ?1) RETURNING id",
-                [name],
-                |row| row.get(0),
-            )?,
-        };
+        let id = personal_project(&tx, existing, name)?;
         tx.execute(
             "INSERT INTO local_links (identity, project_id, root, files) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(identity) DO UPDATE SET root = excluded.root, files = excluded.files",
             params![identity, id, path, serde_json::to_string(files)?],
+        )?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub fn link_github(&mut self, source: &GitHubRevision, files: &[&str]) -> Result<String> {
+        ensure!(
+            source.repository_id > 0 && !files.is_empty(),
+            "Invalid repository link"
+        );
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing = tx
+            .query_row(
+                "SELECT project_id FROM github_links WHERE repository_id = ?1",
+                [source.repository_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = personal_project(&tx, existing, &source.repository)?;
+        tx.execute(
+            "INSERT INTO github_links (repository_id, project_id, revision, files) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(repository_id) DO UPDATE SET revision = excluded.revision, files = excluded.files",
+            params![source.repository_id, id, source.commit, serde_json::to_string(files)?],
         )?;
         tx.commit()?;
         Ok(id)
@@ -264,5 +313,22 @@ impl Library {
         )?;
         ensure!(updated == 1, "Unknown idea or stale revision");
         Ok(())
+    }
+}
+
+fn personal_project(db: &Connection, existing: Option<String>, name: &str) -> Result<String> {
+    if let Some(id) = existing {
+        let changed = db.execute(
+            "UPDATE projects SET name = ?1 WHERE id = ?2 AND scope = 'personal'",
+            params![name, id],
+        )?;
+        ensure!(changed == 1, "Invalid project scope");
+        Ok(id)
+    } else {
+        Ok(db.query_row(
+            "INSERT INTO projects (scope, name) VALUES ('personal', ?1) RETURNING id",
+            [name],
+            |row| row.get(0),
+        )?)
     }
 }

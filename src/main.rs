@@ -8,6 +8,8 @@ use rusqlite::{Connection, OpenFlags};
 #[cfg(target_os = "linux")]
 mod agent;
 #[cfg(target_os = "linux")]
+mod github;
+#[cfg(target_os = "linux")]
 mod local;
 mod web;
 
@@ -25,7 +27,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Serve the desktop app on this computer
-    #[command(group(clap::ArgGroup::new("source").required(true).args(["sample", "project", "results"])))]
+    #[command(group(clap::ArgGroup::new("source").required(true).args(["sample", "project", "github", "results"])))]
     Serve {
         /// Load the fictional example in the local application library
         #[arg(long)]
@@ -33,8 +35,11 @@ enum Command {
         /// Review one absolute project folder in your browser (Linux only)
         #[arg(long)]
         project: Option<std::path::PathBuf>,
-        /// Open recorded results for a project ID without reading the folder (Linux only)
-        #[arg(long, value_name = "PROJECT_ID")]
+        /// Review one public GitHub repository without signing in (Linux only)
+        #[arg(long, value_name = "OWNER/REPO")]
+        github: Option<String>,
+        /// Open recorded results for a project ID offline (Linux only)
+        #[arg(long, value_name = "PROJECT_ID[:REFERENCE]")]
         results: Option<String>,
     },
     /// Run the stdio MCP bridge for a local review
@@ -73,8 +78,11 @@ fn main() -> Result<()> {
     }
     match cli.command {
         Command::Serve {
-            project, results, ..
-        } => web::serve(project.as_deref(), results.as_deref())?,
+            project,
+            github,
+            results,
+            ..
+        } => web::serve(project.as_deref(), github.as_deref(), results.as_deref())?,
         #[cfg(target_os = "linux")]
         Command::Mcp { channel, report } => agent::run(
             channel,

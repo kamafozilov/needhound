@@ -1,17 +1,18 @@
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, ensure};
-use needhound::{Library, Outcome, Recommendation, Record, Summary};
+use needhound::{GitHubRevision, Library, Outcome, Recommendation, Record, Summary};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use unicode_general_category::{GeneralCategory, get_general_category};
 
-use super::{Approval, Gate, Offer, Recipient, now};
+use super::{Approval, Context, Gate, Offer, Recipient, now};
 
 pub struct Link {
     pub id: String,
     pub facts: Vec<String>,
+    pub github: Option<GitHubRevision>,
     pub library: Arc<Mutex<Library>>,
 }
 
@@ -28,7 +29,42 @@ pub(super) struct Permit {
     project: String,
     fingerprint: [u8; 32],
     evidence: Vec<Record>,
+    github: Option<GitHubRevision>,
     library: Arc<Mutex<Library>>,
+}
+
+impl Link {
+    fn inputs(&self, context: &Context) -> Result<(Vec<Record>, [u8; 32])> {
+        let evidence = self
+            .facts
+            .iter()
+            .filter(|fact| context.draft.lines().any(|line| line == *fact))
+            .filter_map(|fact| {
+                let (id, text) = fact.split_once(": ")?;
+                Some(Record {
+                    id: id.into(),
+                    text: text.into(),
+                    url: String::new(),
+                })
+            })
+            .collect::<Vec<_>>();
+        let kind = if self.github.is_some() {
+            "github-v1"
+        } else {
+            "local-v1"
+        };
+        let inputs = serde_json::to_vec(&(kind, context, &evidence))?;
+        Ok((evidence, Sha256::digest(inputs).into()))
+    }
+
+    pub fn recorded(&self, draft: &str) -> Result<Option<String>> {
+        let context = Context {
+            project_id: self.id.clone(),
+            draft: draft.into(),
+        };
+        let (_, key) = self.inputs(&context)?;
+        self.library.lock().unwrap().recorded(&self.id, &key)
+    }
 }
 
 impl Offer {
@@ -42,19 +78,7 @@ impl Offer {
                 && gate.permit.is_none(),
             "No active review"
         );
-        let evidence = link
-            .facts
-            .iter()
-            .filter(|fact| self.context.draft.lines().any(|line| line == *fact))
-            .filter_map(|fact| {
-                let (id, text) = fact.split_once(": ")?;
-                Some(Record {
-                    id: id.into(),
-                    text: text.into(),
-                    url: String::new(),
-                })
-            })
-            .collect::<Vec<_>>();
+        let (evidence, fingerprint) = link.inputs(&self.context)?;
         ensure!(
             evidence.iter().map(|r| &r.id).eq(&request.evidence_ids),
             "Stale evidence"
@@ -68,12 +92,12 @@ impl Offer {
             "review_id": review_id,
             "evidence_ids": request.evidence_ids,
         }))?;
-        let inputs = serde_json::to_vec(&("local-v1", &self.context, &evidence))?;
         gate.permit = Some(Arc::new(Permit {
             payload,
             review_id,
             project: link.id.clone(),
-            fingerprint: Sha256::digest(inputs).into(),
+            fingerprint,
+            github: link.github.clone(),
             evidence,
             library: link.library.clone(),
         }));
@@ -210,9 +234,10 @@ impl Permit {
             Ok(guard)
         };
         drop(authorize()?);
-        let result = self.library.lock().unwrap().record_result(
+        let result = self.library.lock().unwrap().record_review(
             &self.project,
             &self.fingerprint,
+            self.github.as_ref(),
             outcome,
             authorize,
         )?;

@@ -8,6 +8,9 @@ use tower::ServiceExt;
 
 use super::*;
 
+#[cfg(target_os = "linux")]
+mod github;
+
 const HOST: &str = "127.0.0.1:48901";
 const ORIGIN: &str = "http://127.0.0.1:48901";
 const SESSION: &str = "x-needhound-session";
