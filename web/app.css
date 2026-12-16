@@ -256,6 +256,10 @@ use[href="#spark"], .personal .origin:has(use[href="#spark"]) .project { color: 
   border-radius: 6px; padding: 8px; font: inherit; }
 #match p, #match details { margin-top: 4px; color: #c1c1cb; }
 #match small { display: block; margin-top: 8px; color: var(--muted); }
+#gap-status { margin: 4px 0 12px; padding-left: 12px; border-left: 2px solid var(--accent); }
+#gap-status h4 { color: var(--accent); }
+#match #gap-status small { margin-top: 2px; }
+#difference:empty { display: none; }
 #match #confirm-match { display: flex; align-items: center; margin-top: 16px; gap: 8px; color: var(--text); }
 #same { margin: 0; width: 16px; height: 16px; accent-color: var(--accent); }
 #match #match-error { color: #ffbbaf; }

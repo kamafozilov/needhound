@@ -82,13 +82,15 @@ function describeResult(node, idea) {
   const comparison = alternative ? `${alternative.id}: ${alternative.text}` :
     `${idea.analysis.reply.alternative}: ${idea.analysis.reply.existing_capability}`;
   details.append(element("summary", `Evidence and gap · ${source} · ${idea.recorded_at} UTC`),
-    element("h4", title), element("p", comparison), element("p", `Gap: ${gap}`));
-  const reports = idea.recommendation?.reports ?? idea.analysis.reviewed.reports;
-  for (const r of reports) details.append(element("p", `${r.id}: ${r.text ?? (r.excerpt || r.title)}`));
+    element("h4", title), element("p", comparison), element("p", `Reported gap: ${gap}`));
+  for (const r of idea.recommendation?.reports ?? []) details.append(element("p", `${r.id}: ${r.text}`));
   if (idea.github) details.append(element("small", idea.github.commit));
   if (idea.analysis) {
+    const { reports, comparison } = idea.analysis.reply;
+    for (const r of reports) details.append(element("p", `Need · ${r.id}: “${r.quote}”`));
+    details.append(element("p", `Comparison · ${comparison.id}: “${comparison.quote}”`));
     const { source, observation } = idea.analysis.assessment;
-    details.append(element("p", `Your check · ${source}: ${observation}`));
+    details.append(element("p", `Original check · ${source}: ${observation}`));
   }
   if (idea.project_id) details.append(element("small", `Project: ${idea.project_id}`));
   if (idea.id) details.append(element("small", `Revision ${idea.revision} · ${idea.id}`));
@@ -105,16 +107,36 @@ function matchResults(queue) {
     link.disabled = advance.disabled = !same.checked;
     separate.disabled = same.checked;
   };
-  let result, target, generation = 0;
+  let result, match, generation = 0;
   for (const item of queue) {
     const source = projectFor(item)?.name ?? "Discover";
     incoming.add(new Option(`${source} · ${caption(item).title}`, item.snapshot));
   }
   const submit = body => request(`/review/${result.snapshot}`, body);
+  function invalidate(reason) {
+    same.checked = false;
+    incoming.disabled = existing.disabled = same.disabled = separate.disabled = link.disabled = advance.disabled = true;
+    error.textContent = reason.message === "409" ?
+      "The result, decision or gap check changed. Refresh and compare again before linking." :
+      "Could not verify this review. Refresh to check the library.";
+    error.scrollIntoView({ block: "nearest" });
+    $("#later").textContent = "Close and refresh";
+    $("#later").onclick = () => {
+      dialog.close();
+      $("#refresh").click();
+    };
+  }
   async function compare() {
     const current = ++generation;
     const idea = ideas.find(i => i.id === existing.value);
-    target = targetFor(idea);
+    const check = idea.checks[0];
+    match = { target: targetFor(idea), gap_version: check?.version ?? 0 };
+    const status = $("#gap-status");
+    const finding = resolved(idea) ? `Gap resolved · ${check.source}` :
+      check ? "Gap reopened" : "No upstream fix confirmed";
+    const effect = eligible(idea) ? "Linking keeps this idea on Home." : "Linking keeps this idea off Home.";
+    status.replaceChildren(element("h4", finding), element("p", effect));
+    if (check) status.append(element("small", `Checked ${check.checked} UTC · Revision ${check.revision}`));
     describeResult($("#old-result"), idea);
     error.textContent = "";
     delta.textContent = "Checking reviewed evidence...";
@@ -123,7 +145,7 @@ function matchResults(queue) {
     same.onchange();
     advance.hidden = true;
     try {
-      const diff = await submit({ action: "compare", target });
+      const diff = await submit({ action: "compare", ...match });
       if (current !== generation) return;
       delta.replaceChildren(element("h3", diff.can_advance ? "What changed" : "No newer evidence"),
         ...changeLines(diff), element("small", diff.can_advance ?
@@ -131,8 +153,11 @@ function matchResults(queue) {
           "Wording, older results and repeated observations don’t change the revision."));
       same.disabled = false;
       advance.hidden = !diff.can_advance;
-    } catch {
-      if (current === generation) delta.textContent = "Could not compare. Close and refresh the library.";
+    } catch (reason) {
+      if (current === generation) {
+        delta.replaceChildren();
+        invalidate(reason);
+      }
     }
   }
   incoming.onchange = () => {
@@ -140,7 +165,7 @@ function matchResults(queue) {
     describeResult($("#new-result"), result);
     existing.replaceChildren();
     for (const idea of ideas.filter(i => i.project_id === result.project_id)) {
-      existing.add(new Option(`${labels[state(idea)]} · ${caption(idea).title}`, idea.id));
+      existing.add(new Option(`${labels[state(idea)]} · ${resolved(idea) ? "Gap resolved · " : ""}${caption(idea).title}`, idea.id));
     }
     compare();
   };
@@ -156,14 +181,14 @@ function matchResults(queue) {
       showUpdated(idea);
       notify(body.action === "separate" ? "Added as a separate idea." :
         body.advance ? "Evidence updated. Decision unchanged." : "Linked without changing the evidence or date.");
-    } catch {
-      error.textContent = "Could not confirm this match. Close and refresh the library.";
+    } catch (reason) {
       dialog.inert = false;
+      invalidate(reason);
     }
   }
   separate.onclick = () => confirm({ action: "separate" });
-  link.onclick = () => confirm({ action: "same", target, advance: false });
-  advance.onclick = () => confirm({ action: "same", target, advance: true });
+  link.onclick = () => confirm({ action: "same", ...match, advance: false });
+  advance.onclick = () => confirm({ action: "same", ...match, advance: true });
   $("#later").onclick = () => dialog.close();
   dialog.oncancel = event => { if (dialog.inert) event.preventDefault(); };
   dialog.onclose = () => dialog.remove();

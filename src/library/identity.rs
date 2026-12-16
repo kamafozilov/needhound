@@ -59,8 +59,15 @@ pub(super) fn queue(tx: &Transaction, snapshot: &str, project: Option<&str>) -> 
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Placement {
     Separate,
-    Compare { target: IdeaTarget },
-    Same { target: IdeaTarget, advance: bool },
+    Compare {
+        target: IdeaTarget,
+        gap_version: i64,
+    },
+    Same {
+        target: IdeaTarget,
+        gap_version: i64,
+        advance: bool,
+    },
 }
 
 #[derive(Deserialize)]
@@ -259,7 +266,7 @@ impl Library {
 
     pub fn place(&self, snapshot: &str, choice: Placement) -> Result<Value> {
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
-        let target = match &choice {
+        let (target, observed_gap) = match &choice {
             Placement::Separate => {
                 let changed = tx.execute(
                     "DELETE FROM idea_links WHERE snapshot_id=?1 AND idea_id IS NULL",
@@ -269,9 +276,21 @@ impl Library {
                 tx.commit()?;
                 return Ok(json!({"id":snapshot}));
             }
-            Placement::Compare { target } | Placement::Same { target, .. } => target,
+            Placement::Compare {
+                target,
+                gap_version,
+            }
+            | Placement::Same {
+                target,
+                gap_version,
+                ..
+            } => (target, gap_version),
         };
         target.resolve(&tx)?;
+        ensure!(
+            gap_version(&tx, &target.idea_id)? == *observed_gap,
+            "Gap check changed"
+        );
         let mut versions = editions(&tx, &target.idea_id, Some(snapshot))?;
         let next = versions.pop().context("Missing result")?;
         ensure!(

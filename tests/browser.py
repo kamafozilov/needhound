@@ -625,8 +625,14 @@ def verify_analysis(page, home, db, output, width, update=False):
 
     ids = ["hn:5", "github:147"]
     if update:
-        analyze(ids + ["github:141"], dict(candidate, title="Check webhook retries before sending",
-                comparison=dict(id="github:141", quote="manual replay drops our signature")))
+        if update == "title":
+            title_quote = dict(id="github:141", quote="Webhook retries drop custom headers")
+            analyze(["hn:6", "github:147", "github:141"], dict(candidate, title="Check webhook retries before sending",
+                    reports=[title_quote, reports[1]]))
+            expect(page.locator("#citations mark").filter(has_text=title_quote["quote"])).to_be_visible()
+        else:
+            analyze(ids + ["github:141"], dict(candidate, title="Check webhook retries before sending",
+                    comparison=dict(id="github:141", quote="manual replay drops our signature")))
         page.locator("#finding").select_option("supported")
         page.locator("#locator").fill("Relay 2 replay settings")
         page.locator("#note").fill("No way to preview signatures before sending.")
@@ -677,6 +683,54 @@ def verify_analysis(page, home, db, output, width, update=False):
     with sqlite3.connect(db) as conn:
         assert conn.execute("select count(*), count(idea_id) from discover_analyses").fetchone() == (3, 1)
     return idea
+
+
+def verify_match_conflict(args, output, width, idea):
+    source = "Relay 3 release notes: preview shipped"
+    with app(*args, "--library") as (page, url), app(*args, "--library") as (other, second):
+        page.goto(url)
+        page.locator("#pending").click()
+        expect(page.locator("#gap-status")).to_contain_text("keeps this idea on Home")
+        page.locator("#same").check()
+        other.goto(second)
+        other.locator(".idea").click()
+        other.locator("#gap-review summary").click()
+        other.locator("#fix-source").fill(source)
+        other.locator("#check-gap").click()
+        expect(other.locator("#kind")).to_contain_text("Active · Gap resolved")
+        with page.expect_response("**/review/*") as stale:
+            page.locator("#advance" if width == 1440 else "#link").click()
+        assert stale.value.status == 409
+        expect(page.locator("#match-error")).to_contain_text("Refresh and compare again")
+        for button in ["#same", "#link", "#advance", "#separate"]:
+            expect(page.locator(button)).to_be_disabled()
+        expect(page.locator("#same")).not_to_be_checked()
+        page.screenshot(path=output / f"stale-review-{width}.png")
+        page.locator("#later").click()
+        expect(page.locator(".idea")).to_have_count(0)
+        page.locator("#pending").click()
+        expect(page.locator("#gap-status")).to_contain_text("Gap resolved")
+        expect(page.locator("#gap-status")).to_contain_text(source)
+        expect(page.locator("#gap-status")).to_contain_text("keeps this idea off Home")
+        expect(page.locator("#same")).not_to_be_checked()
+        for section, quote in [("#new-result", "Need · github:141: “Webhook retries drop custom headers”"),
+                               ("#old-result", "Need · hn:5: “send a second receipt to the customer”")]:
+            page.locator(f"{section} summary").click()
+            expect(page.locator(section)).to_contain_text(quote)
+            expect(page.locator(section)).to_contain_text("Comparison · github:147: “Relay shows headers”")
+            expect(page.locator(section)).not_to_contain_text("hn:6")
+        page.locator("#match article").evaluate("node => node.scrollTop = 0")
+        page.screenshot(path=output / f"cited-review-{width}.png")
+        page.locator("#same").check()
+        page.screenshot(path=output / f"resolved-review-{width}.png")
+        page.locator("#advance").click()
+        expect(page.locator("#kind")).to_contain_text("Active · Gap resolved")
+        expect(page.locator("#record")).to_contain_text(f"{idea} · Revision 2")
+        expect(page.locator("#checks")).to_contain_text(source)
+        expect(page.locator("#decisions")).to_be_hidden()
+        page.locator("#close").click()
+        page.locator("#home").click()
+        expect(page.locator(".idea")).to_have_count(0)
 
 
 def verify_discover(browser, output, width, height, fixture, fixtures):
@@ -786,6 +840,15 @@ def verify_discover(browser, output, width, height, fixture, fixtures):
             expect(page.locator("#citations a")).to_have_count(2)
             page.screenshot(path=output / f"discover-analysis-{width}.png")
         shutil.copy(db, fixtures / "discover")
+        with TemporaryDirectory() as comparison:
+            library = Path(comparison) / ".needhound"
+            library.mkdir(mode=0o700)
+            copy = shutil.copy(db, library / "needhound.sqlite3")
+            windows = browser, comparison, width, height
+            with app(*windows, "--discover") as (page, url):
+                page.goto(url)
+                verify_analysis(page, comparison, copy, output, width, update="title")
+            verify_match_conflict(windows, output, width, idea)
         with app(*args, "--library") as (page, url):
             page.goto(url)
             page.locator(".idea").click()

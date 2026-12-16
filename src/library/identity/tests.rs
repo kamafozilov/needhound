@@ -41,6 +41,7 @@ fn v8_project_revisions_preserve_exports_notes_and_decisions() -> Result<()> {
         decision_version,
     };
     let same = |revision, decision_version, advance| Placement::Same {
+        gap_version: 0,
         target: target(revision, decision_version),
         advance,
     };
@@ -89,6 +90,7 @@ fn v8_project_revisions_preserve_exports_notes_and_decisions() -> Result<()> {
     let preview = db.place(
         &key,
         Placement::Compare {
+            gap_version: 0,
             target: target(1, 1),
         },
     )?;
@@ -165,6 +167,58 @@ fn v8_project_revisions_preserve_exports_notes_and_decisions() -> Result<()> {
 }
 
 #[test]
+fn a_pending_match_requires_the_current_gap_check_even_after_reopening() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Library::open(dir.path())?;
+    let project = db.link_folder("one", &dir.path().join("project"), &["README.md"])?;
+    for (key, evidence) in [(1, "Two misses"), (2, "Three misses")] {
+        db.record_result(
+            &project,
+            &[key; 32],
+            outcome("Cache", evidence, "Compare keys")?,
+            || Ok(()),
+        )?;
+    }
+    let snapshot = pending(&db)?;
+    let id = db.ideas(Scope::Personal)?.remove(0).id;
+    let target = || IdeaTarget {
+        idea_id: id.clone(),
+        project_id: Some(project.clone()),
+        revision: 1,
+        decision_version: 0,
+    };
+    let compare = |gap_version| Placement::Compare {
+        target: target(),
+        gap_version,
+    };
+    let same = |gap_version, advance| Placement::Same {
+        target: target(),
+        gap_version,
+        advance,
+    };
+    let other = Library::open(dir.path())?;
+    for (version, source) in [(0, Some("Release 3.1")), (1, None)] {
+        assert_eq!(db.place(&snapshot, compare(version))?["can_advance"], true);
+        other.check_gap(GapCheck {
+            target: target(),
+            version,
+            source: source.map(str::to_owned),
+        })?;
+        let before = db.personal()?;
+        for stale in 0..=version {
+            assert!(db.place(&snapshot, compare(stale)).is_err());
+            assert!(db.place(&snapshot, same(stale, false)).is_err());
+            assert!(db.place(&snapshot, same(stale, true)).is_err());
+        }
+        assert_eq!(db.personal()?, before);
+    }
+    db.place(&snapshot, same(2, false))?;
+    assert_eq!(db.idea(Scope::Personal, &id)?.unwrap().revision, 1);
+    assert_eq!(db.results(&project)?[0].idea_id.as_ref(), Some(&id));
+    Ok(())
+}
+
+#[test]
 fn late_project_results_and_confirmed_fixes_do_not_replace_decisions() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Library::open(dir.path())?;
@@ -199,6 +253,7 @@ fn late_project_results_and_confirmed_fixes_do_not_replace_decisions() -> Result
         db.place(
             &key,
             Placement::Same {
+                gap_version: 0,
                 target: target(),
                 advance: true
             }
@@ -289,6 +344,7 @@ fn a_similar_project_or_different_outcome_cannot_inherit_a_decision() -> Result<
             db.place(
                 &key,
                 Placement::Same {
+                    gap_version: 0,
                     target,
                     advance: false
                 }
@@ -398,6 +454,7 @@ fn discover_topics_share_only_confirmed_needs_not_project_revisions() -> Result<
         db.place(
             &key,
             Placement::Same {
+                gap_version: 0,
                 target: target(1),
                 advance: true
             }
@@ -407,6 +464,7 @@ fn discover_topics_share_only_confirmed_needs_not_project_revisions() -> Result<
     db.place(
         &key,
         Placement::Same {
+            gap_version: 0,
             target: target(1),
             advance: false,
         },
@@ -424,6 +482,7 @@ fn discover_topics_share_only_confirmed_needs_not_project_revisions() -> Result<
             db.place(
                 &key,
                 Placement::Same {
+                    gap_version: 0,
                     target: target(1),
                     advance: true
                 }
@@ -433,6 +492,7 @@ fn discover_topics_share_only_confirmed_needs_not_project_revisions() -> Result<
         db.place(
             &key,
             Placement::Same {
+                gap_version: 0,
                 target: target(1),
                 advance: false,
             },
@@ -460,6 +520,7 @@ fn discover_topics_share_only_confirmed_needs_not_project_revisions() -> Result<
         db.place(
             &key,
             Placement::Same {
+                gap_version: 0,
                 target: wrong,
                 advance: true
             }
@@ -469,6 +530,7 @@ fn discover_topics_share_only_confirmed_needs_not_project_revisions() -> Result<
     db.place(
         &key,
         Placement::Same {
+            gap_version: 0,
             target: target(1),
             advance: true,
         },
