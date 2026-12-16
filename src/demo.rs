@@ -1,10 +1,29 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
+use rusqlite::Connection;
 
-use crate::scan::{self, Page, Record, Reply};
+use crate::scan::{self, Catalog as _, Model as _, Page, Record, Reply, Source};
 
-pub struct Issues;
-pub struct Catalog;
-pub struct Model;
+pub use crate::scan::Stats;
+pub use crate::store::{ideas, initialize};
+
+pub(crate) struct Issues;
+pub(crate) struct Catalog;
+pub(crate) struct Model;
+
+pub fn scan(db: &mut Connection) -> Result<Stats> {
+    scan::run(db, &Issues, &Catalog, &Model)
+}
+
+pub(crate) fn sample() -> Result<scan::Idea> {
+    let reports = Issues
+        .changes(None)?
+        .context("Missing sample reports")?
+        .reports;
+    let alternative = Catalog.lookup(&reports)?;
+    Model
+        .suggest(&reports, &alternative)?
+        .resolve(reports, alternative)
+}
 
 impl scan::Source for Issues {
     fn changes(&self, checkpoint: Option<&str>) -> Result<Option<Page>> {
