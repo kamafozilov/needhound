@@ -4,11 +4,25 @@
 
 NeedHound is a local-first assistant for developers. Each recommendation should show the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-**What runs today:** an offline sample library and Linux previews for local folders, public GitHub repositories and project-free public searches. You can share selected public reports or a reviewed project draft with a local agent and separately allow one result. NeedHound makes no model calls. The command-line demo uses fictional data.
+**What runs today:** a personal library on Linux, reviews of local folders and public GitHub repositories, and project-free public searches. You can share selected reports or a reviewed draft with a local agent and separately allow one result. NeedHound makes no model calls. The sample and command-line demo use fictional data.
+
+## Open your ideas offline
+
+On Linux, use stable Rust with Cargo and a C compiler for bundled SQLite. From the repository root:
+
+```sh
+cargo run --locked -- serve --library
+```
+
+Open the loopback address printed in the terminal. After the first build, run `target/debug/needhound serve --library` offline. This opens your stored ideas, not the sample. It does not read project files, contact sources or connect an agent.
+
+- **Home** combines project recommendations and [Discover ideas you confirmed](#review-a-possible-idea), newest records first. **Projects** narrows the list to one project. Open an idea to compare its original evidence, alternative and remaining gap.
+- **Save idea** keeps it active and adds it to **Library**. **Dismiss** and **Mark implemented** hide it from recommendations everywhere. Neither changes files or issues. **Undo** returns to the previous decision. **Restore as unsaved** returns a hidden idea to Home.
+- Nothing yet? Start a separate [folder](#preview-one-local-project), [GitHub](#preview-a-public-github-repository) or [Discover](#discover-public-reports) review. Refresh the library after recording a result. Older results in `--results` and `--discover` have a **Check current decision** button. Decisions are not shared with the agent or included in CLI exports.
 
 ## Open the sample library
 
-Use stable Rust with Cargo and a C compiler for bundled SQLite. Run this from the repository root:
+To try the fictional example instead:
 
 ```sh
 cargo run --locked -- serve --sample
@@ -118,7 +132,7 @@ The first scan reports `2 new` and `1 added`. `Model calls: 1` means it used the
 
 The next steps for the local app:
 
-- **Improve a project.** Validate live recommendation quality and track decisions across views.
+- **Review new evidence.** Explain changes without letting an agent close an idea.
 - **Evaluate ideas.** Measure supported suggestions and missed opportunities on fixed cases.
 
 The first agent clients to test are Codex and Claude Code. The plan is for your agent to call NeedHound, not for NeedHound to take over your login. See the [product spec](docs/spec.md) and [architecture and next steps](docs/architecture.md).

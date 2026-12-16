@@ -95,6 +95,8 @@ def check_other_origin(browser, url, idea_id):
             fetch(url + 'api/return', { method: 'PUT', body: '{}' }),
             fetch(url + 'needhound.sqlite3'),
             fetch(`${url}api/ideas/${id}/saved`, { method: 'PUT', body: '{}' }),
+            fetch(url + 'api/library'),
+            fetch(`${url}api/library/${id}`, { method: 'PUT', body: '{}' }),
         ];
         return (await Promise.allSettled(requests)).every(r => r.status === 'rejected');
     }""", [url, idea_id])
@@ -322,7 +324,7 @@ def verify_project(browser, output, width, height):
         print(f"{width}x{height}: cancel, changed file, scope, offline draft and stable link passed")
 
 
-def verify_return(browser, output, width, height):
+def verify_return(browser, output, width, height, fixtures):
     with TemporaryDirectory() as home:
         root = Path(home) / "tide"
         root.mkdir()
@@ -446,10 +448,11 @@ def verify_return(browser, output, width, height):
                     assert json.load(cli.stdout) == record
                 page.locator("#back").click()
                 expect(page.locator("#archive")).to_be_visible()
+        shutil.copy(db, fixtures / "local")
         print(f"{width}x{height}: return scope, evidence, retries across launches, missing evidence and offline CLI passed")
 
 
-def verify_github(browser, output, width, height, fixture):
+def verify_github(browser, output, width, height, fixture, fixtures):
     with TemporaryDirectory() as home:
         args = browser, home, width, height
         db = Path(home) / ".needhound" / "needhound.sqlite3"
@@ -548,6 +551,7 @@ def verify_github(browser, output, width, height, fixture):
                 result = json.load(cli.stdout)
                 assert result["idea_id"] == saved
                 assert result["github"] == dict(repository_id=42, repository="Example/tide", commit="1" * 40)
+        shutil.copy(db, fixtures / "github")
         print(f"{width}x{height}: offline GitHub fixture, consent, exact retry, partial failure and provenance passed")
 
 
@@ -662,7 +666,7 @@ def verify_analysis(page, home, db, output, width):
     return idea
 
 
-def verify_discover(browser, output, width, height, fixture):
+def verify_discover(browser, output, width, height, fixture, fixtures):
     with TemporaryDirectory() as home:
         args = browser, home, width, height
         db = Path(home) / ".needhound" / "needhound.sqlite3"
@@ -768,7 +772,147 @@ def verify_discover(browser, output, width, height, fixture):
             expect(page.locator("#idea-id")).to_contain_text(idea)
             expect(page.locator("#citations a")).to_have_count(2)
             page.screenshot(path=output / f"discover-analysis-{width}.png")
+        shutil.copy(db, fixtures / "discover")
         print(f"{width}x{height}: project-free Discover, consent, grouping, recovery and offline history passed")
+
+
+def verify_library(browser, output, width, height, fixtures):
+    with TemporaryDirectory() as home:
+        args = browser, home, width, height
+        with app(*args, "--library") as (page, url):
+            page.goto(url)
+            expect(page.locator("#start")).to_be_visible()
+        db = Path(home) / ".needhound" / "needhound.sqlite3"
+        shutil.copy(fixtures / "discover", db)
+        with sqlite3.connect(db) as conn:
+            for name, links in [("local", "local_links"), ("github", "github_links")]:
+                conn.execute(f"attach database ? as {name}", (str(fixtures / name),))
+                for table in ["projects", links, "ideas", "local_results"]:
+                    conn.execute(f"insert into main.{table} select * from {name}.{table}")
+            project, ref, local = conn.execute(
+                "select project_id, reference, idea_id from local.local_results where idea_id is not null"
+            ).fetchone()
+            discover, = conn.execute("select idea_id from discover_analyses where idea_id is not null").fetchone()
+        with sample(*args) as (page, original):
+            page.locator(".idea").click()
+            page.locator("#save").click()
+            expect(page.locator("#save")).to_have_text("Saved · Unsave")
+
+        def open_idea(key):
+            page.locator(f'.idea[data-id="{key}"]').click()
+            expect(page.locator("#record")).to_contain_text(key)
+
+        def click(selector):
+            page.locator(selector).click()
+
+        def tab(label):
+            page.locator("#tabs").get_by_text(label, exact=True).click()
+
+        with app(*args, "--library") as (page, url):
+            with page.expect_response(url + "api/library") as res:
+                page.goto(url)
+            data = res.value.json()
+            assert len(data["ideas"]) == 3 and len(data["projects"]) == 2
+            assert original["id"] not in res.value.text() and "KeyWatch" not in res.value.text()
+            assert "insufficient_evidence" not in res.value.text() and "solved" not in res.value.text()
+            check_other_origin(browser, url, local)
+            rows = page.locator(".idea")
+            expect(rows).to_have_count(3)
+            assert page.locator("dialog").is_visible() == (width == 1440)
+            page.screenshot(path=output / f"personal-home-{width}.png")
+            tab("New projects")
+            expect(rows).to_have_count(1)
+            open_idea(discover)
+            for text in ["Relay shows headers", "Relay 2 manual", "send a second receipt", "Replay still sends"]:
+                expect(page.locator("article")).to_contain_text(text)
+            click("#save")
+            expect(page.locator("#save")).to_have_text("Unsave")
+            click("#close")
+            tab("For my projects")
+            expect(rows).to_have_count(2)
+            rows.filter(has_text="Example/tide").click()
+            expect(page.locator("#reports")).to_contain_text("1" * 40)
+            click("#close")
+            open_idea(local)
+            assert not page.locator("#title b").count()
+            click("#open-project")
+            expect(page.locator("h1")).to_have_text("tide")
+            expect(rows).to_have_count(1)
+            page.screenshot(path=output / f"personal-project-{width}.png")
+            click("#save")
+            expect(page.locator("#save")).to_have_text("Unsave")
+            click("#close")
+            click("#library")
+            expect(rows).to_have_count(2)
+            open_idea(local)
+            click("#dismiss")
+            expect(rows).to_have_count(1)
+            click("#undo")
+            expect(rows).to_have_count(2)
+            expect(page.locator("#save")).to_have_text("Unsave")
+            click("#dismiss")
+            expect(rows).to_have_count(1)
+            click("#projects")
+            page.locator("#ideas").get_by_role("button", name="tide", exact=True).click()
+            expect(rows).to_have_count(0)
+            click("#library")
+            tab("Dismissed")
+            open_idea(local)
+            click("#restore")
+            expect(rows).to_have_count(0)
+            click("#home")
+            open_idea(local)
+            expect(page.locator("#save")).to_have_text("Save idea")
+            click("#implement")
+            expect(rows).to_have_count(2)
+            open_idea(discover)
+            click("#dismiss")
+            expect(rows).to_have_count(1)
+            page.reload()
+            expect(rows).to_have_count(1)
+
+        with app(*args, "--library") as (page, url):
+            page.goto(url)
+            expect(page.locator(".idea")).to_have_count(1)
+            click("#library")
+            expect(page.locator(".idea")).to_have_count(0)
+            tab("Implemented")
+            open_idea(local)
+            expect(page.locator("#decisions p")).to_have_count(6)
+            page.screenshot(path=output / f"personal-library-{width}.png")
+            click("#close")
+            tab("Dismissed")
+            open_idea(discover)
+            expect(page.locator("#decisions p")).to_have_count(2)
+            click("#restore")
+            expect(page.locator(".idea")).to_have_count(0)
+            click("#home")
+            open_idea(discover)
+            click("#save")
+            expect(page.locator("#save")).to_have_text("Unsave")
+            click("#save")
+            expect(page.locator("#save")).to_have_text("Save idea")
+            click("#dismiss")
+            expect(page.locator(".idea")).to_have_count(1)
+        with app(*args, "--results", f"{project}:{ref}") as (page, url):
+            page.goto(url)
+            click("#decision")
+            expect(page.locator("#decision")).to_contain_text("implemented")
+            click("#export")
+            expect(page.locator("#command")).to_contain_text("needhound result")
+            with recipient(page, "result", home) as cli:
+                click("#release")
+                assert cli.wait(timeout=5) == 0
+                result = json.load(cli.stdout)
+                assert result["idea_id"] == local and "implemented" not in str(result)
+        with app(*args, "--discover") as (page, url):
+            page.goto(url)
+            page.locator("#analyses button").last.click()
+            click("#decision")
+            expect(page.locator("#decision")).to_contain_text("dismissed")
+        with sample(*args) as (_, saved):
+            assert saved == {**original, "saved": True}
+        print(f"{width}x{height}: personal ideas, shared decisions, isolation and old records passed")
 
 
 if __name__ == "__main__":
@@ -785,10 +929,11 @@ if __name__ == "__main__":
         verify(browser, output, 1024, 768)
         verify_project(browser, output, 1440, 900)
         verify_project(browser, output, 1024, 768)
-        verify_return(browser, output, 1440, 900)
-        verify_return(browser, output, 1024, 768)
-        verify_github(browser, output, 1440, 900, fixture)
-        verify_github(browser, output, 1024, 768, fixture)
-        verify_discover(browser, output, 1440, 900, fixture)
-        verify_discover(browser, output, 1024, 768, fixture)
+        for width, height in [(1440, 900), (1024, 768)]:
+            with TemporaryDirectory() as tmp:
+                fixtures = Path(tmp)
+                verify_return(browser, output, width, height, fixtures)
+                verify_github(browser, output, width, height, fixture, fixtures)
+                verify_discover(browser, output, width, height, fixture, fixtures)
+                verify_library(browser, output, width, height, fixtures)
         browser.close()

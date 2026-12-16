@@ -235,12 +235,24 @@ pub struct Analysis {
     reply: Reply,
     received: String,
     assessment: Option<Assessment>,
-    assessed: Option<String>,
+    pub(crate) assessed: Option<String>,
     pub idea_id: Option<String>,
     pub current: bool,
 }
 
 impl Library {
+    pub fn discover_decision(&self, reference: &str) -> Result<Option<String>> {
+        let id: Option<String> = self
+            .db
+            .query_row(
+                "SELECT idea_id FROM discover_analyses WHERE reference=?1 AND idea_id IS NOT NULL",
+                [reference],
+                |r| r.get(0),
+            )
+            .optional()?;
+        id.map(|id| self.decision(&id)).transpose()
+    }
+
     pub fn review_reports(&self, selection: Selection) -> Result<Reviewed> {
         let search = self.search(&selection.topic)?;
         selection.review(&search)

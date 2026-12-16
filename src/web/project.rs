@@ -118,7 +118,20 @@ pub(super) fn results(host: &str, id: &str, directory: PathBuf) -> Result<Router
             .collect::<Vec<_>>(),
     );
     let slot = Slot::default();
+    let allowed = results.clone();
+    let store = Arc::new(Mutex::new(library));
     let api = Router::new()
+        .route(
+            "/project/{id}/decision",
+            get(
+                async move |axum::extract::Path(id): axum::extract::Path<String>| {
+                    if !allowed.iter().any(|r| r["idea_id"] == id) {
+                        return Err(StatusCode::NOT_FOUND);
+                    }
+                    super::query(store, move |db| db.decision(&id).map_err(|_| FAILURE)).await
+                },
+            ),
+        )
         .route(
             "/project",
             get({

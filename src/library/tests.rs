@@ -1,11 +1,98 @@
 use super::*;
 
+fn downgrade_to_v6(db: &Connection) -> Result<()> {
+    db.execute_batch(
+        "DROP TRIGGER project_idea; DROP TRIGGER discover_idea;
+         ALTER TABLE decisions RENAME TO events",
+    )?;
+    db.execute_batch(SCHEMA_V1[2])?;
+    db.execute_batch(
+        "INSERT INTO decisions SELECT idea_id, state='saved' FROM events;
+         DROP TABLE events; DROP TABLE idea_ids; PRAGMA user_version=6",
+    )?;
+    Ok(())
+}
+
+fn change(version: i64, action: &str) -> Change {
+    serde_json::from_value(serde_json::json!({
+        "revision":1, "version":version, "action":action
+    }))
+    .unwrap()
+}
+
+#[test]
+fn migrating_mixed_bookmarks_keeps_the_original_results_and_decision_order() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut library = Library::open(dir.path())?;
+    library.seed_sample()?;
+    let sample = library.ideas(Scope::Sample)?.remove(0);
+    let project = library.link_folder("local", &dir.path().join("example"), &["README.md"])?;
+    let result = || Outcome::Recommendation {
+        recommendation: demo::sample().unwrap(),
+    };
+    let first = library
+        .record_result(&project, &[1; 32], result(), || Ok(()))?
+        .unwrap();
+    let id = first.idea_id.as_ref().unwrap();
+    let second = library
+        .record_result(&project, &[2; 32], result(), || Ok(()))?
+        .unwrap();
+    let reference = library.recorded(&project, &[1; 32])?.unwrap();
+    downgrade_to_v6(&library.db)?;
+    library.db.execute(
+        "INSERT INTO decisions VALUES (?1,1),(?2,1),(?3,0)",
+        params![sample.id, id, second.idea_id],
+    )?;
+    drop(library);
+
+    let mut library = Library::open(dir.path())?;
+    let other = Library::open(dir.path())?;
+    let feed = library.personal()?;
+    let ideas = feed["ideas"].as_array().unwrap();
+    assert_eq!(ideas.len(), 2);
+    assert_eq!(ideas[0]["history"][0]["state"], "active");
+    assert_eq!(ideas[1]["id"], *id);
+    assert_eq!(ideas[1]["history"][0]["state"], "saved");
+    assert!(ideas[1]["history"][0]["decided_at"].is_null());
+    assert!(!library.decide(&sample.id, change(1, "dismiss"))?);
+    assert!(!library.decide(id, change(1, "undo"))?);
+    assert!(library.decide(id, change(1, "save"))?);
+    assert!(library.decide(id, change(1, "dismiss"))?);
+    assert!(!other.decide(id, change(1, "implement"))?);
+    assert!(!other.decide(id, change(2, "save"))?);
+    assert_eq!(
+        library
+            .record_result(&project, &[1; 32], result(), || Ok(()))?
+            .as_ref(),
+        Some(&first)
+    );
+    assert_eq!(other.decision(id)?, "dismissed");
+    assert!(other.decide(id, change(2, "undo"))?);
+    assert_eq!(library.decision(id)?, "saved");
+    assert!(!library.decide(id, change(1, "dismiss"))?);
+    assert!(library.decide(id, change(3, "implement"))?);
+    assert!(!other.decide(id, change(4, "unsave"))?);
+    assert!(other.decide(id, change(4, "restore"))?);
+    assert_eq!(library.decision(id)?, "active");
+    assert_eq!(library.decision(&sample.id)?, "saved");
+    assert_eq!(
+        library.personal()?["ideas"][1]["history"]
+            .as_array()
+            .unwrap()
+            .len(),
+        5
+    );
+    assert_eq!(library.result_by_reference(&project, &reference)?, [first]);
+    Ok(())
+}
+
 #[test]
 fn discover_review_survives_upgrade_refresh_and_conflicting_retries() -> Result<()> {
     use discover::{Collection, Page, Report, Selection};
     use serde_json::json;
     let dir = tempfile::tempdir()?;
     let mut db = Library::open(dir.path())?;
+    downgrade_to_v6(&db.db)?;
     db.db
         .execute_batch("DROP TABLE discover_analyses; PRAGMA user_version = 5")?;
     let page = |reports| {
@@ -119,12 +206,29 @@ fn discover_review_survives_upgrade_refresh_and_conflicting_retries() -> Result<
         .remove(0)
         .idea_id
         .unwrap();
+    downgrade_to_v6(&db.db)?;
+    let snapshot = |db: &Library| {
+        db.db.query_row(
+        "SELECT json_array(reviewed, reply, received, assessment, assessed) FROM discover_analyses WHERE idea_id=?1",
+        [&saved], |r| r.get::<_, String>(0),
+    )
+    };
+    let original_record = snapshot(&db)?;
+    drop(db);
+    let mut db = Library::open(dir.path())?;
+    assert_eq!(snapshot(&db)?, original_record);
+    assert!(db.decide(&saved, change(0, "save"))?);
+    assert_eq!(db.discover_decision(&a)?.as_deref(), Some("saved"));
     assert!(
         db.assess("replay", 2, &a, serde_json::from_value(support())?)
             .is_err()
     );
     let mut ask = collection.ask.take().unwrap();
     db.checkpoint("replay", 2, &collection)?;
+    let previous = db.personal()?;
+    assert_eq!(previous["ideas"][0]["analysis"]["current"], false);
+    assert_eq!(previous["ideas"][0]["history"][0]["state"], "saved");
+    assert!(db.decide(&saved, change(1, "dismiss"))?);
     assert!(db.review_reports(select(3, &ids)).is_err());
     assert!(!original.active(&db));
     let old_report = ask.reports.pop().unwrap();
@@ -162,6 +266,11 @@ fn discover_review_survives_upgrade_refresh_and_conflicting_retries() -> Result<
     assert_eq!(history.len(), 2);
     assert!(!history[0].current && history[1].current);
     assert_eq!(history[1].idea_id.as_ref(), Some(&saved));
+    let feed = db.personal()?;
+    assert_eq!(feed["ideas"].as_array().unwrap().len(), 1);
+    assert_eq!(feed["ideas"][0]["history"][0]["state"], "dismissed");
+    assert_eq!(feed["ideas"][0]["id"], saved);
+    assert!(feed["projects"].as_array().unwrap().is_empty());
     assert_eq!(
         serde_json::to_value(&history[1])?["reviewed"]["ask_checked"],
         "first"
@@ -175,6 +284,7 @@ fn v4_upgrade_keeps_the_library_and_rejects_stale_checkpoints() -> Result<()> {
     let mut library = Library::open(dir.path())?;
     library.seed_sample()?;
     let sample = library.ideas(Scope::Sample)?;
+    downgrade_to_v6(&library.db)?;
     library.db.execute_batch(
         "DROP TABLE discover_analyses; DROP TABLE discover; PRAGMA user_version = 4",
     )?;
@@ -212,6 +322,7 @@ fn v3_upgrade_preserves_old_results_and_separates_repository_identity() -> Resul
     let dir = tempfile::tempdir()?;
     let mut library = Library::open(dir.path())?;
     let folder = library.link_folder("42", &dir.path().join("tide"), &["README.md"])?;
+    downgrade_to_v6(&library.db)?;
     library
         .db
         .execute_batch("DROP TABLE discover_analyses; DROP TABLE discover; DROP TABLE local_results; DROP TABLE github_links")?;
@@ -286,6 +397,7 @@ fn upgrading_v2_preserves_links_and_records_only_committed_results() -> Result<(
     let other = library.link_folder("other", &dir.path().join("other"), &["README.md"])?;
     library.seed_sample()?;
     let sample = library.ideas(Scope::Sample)?.pop().unwrap();
+    downgrade_to_v6(&library.db)?;
     library.db.execute_batch(
         "DROP TABLE discover_analyses; DROP TABLE discover; DROP TABLE github_links; DROP TABLE local_results; PRAGMA user_version = 2",
     )?;
@@ -351,6 +463,7 @@ fn folder_links_upgrade_an_existing_library_and_preserve_decisions() -> Result<(
     let mut sample = library.ideas(Scope::Sample)?.pop().unwrap();
     library.set_saved(Scope::Sample, &sample.id, 1, true)?;
     sample.saved = true;
+    downgrade_to_v6(&library.db)?;
     library.db.execute_batch(
         "DROP TABLE discover_analyses; DROP TABLE discover; DROP TABLE github_links; DROP TABLE local_results; DROP TABLE local_links; PRAGMA user_version = 1",
     )?;
@@ -504,7 +617,9 @@ fn failed_writes_do_not_leave_partial_samples_or_change_a_decision() -> Result<(
 #[test]
 fn unsupported_or_damaged_libraries_are_not_reinitialized() -> Result<()> {
     for change in [
-        "PRAGMA user_version = 7",
+        "PRAGMA user_version = 8",
+        "PRAGMA user_version = 6",
+        "DROP TRIGGER discover_idea",
         "DROP TABLE discover_analyses",
         "DROP TABLE discover",
         "DROP TABLE github_links",

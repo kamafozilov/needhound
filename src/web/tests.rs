@@ -402,6 +402,106 @@ fn browser_boundary_applies_to_pages_and_api_calls() -> Result<()> {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn personal_decisions_require_a_fresh_version_and_a_separate_launch() -> Result<()> {
+    let dir = tempdir()?;
+    let data = dir.path().join("private");
+    let mut db = project::private_library(&data)?;
+    db.seed_sample()?;
+    let sample = db.ideas(Scope::Sample)?.remove(0);
+    let project = db.link_folder("folder", &dir.path().join("private-name"), &["README.md"])?;
+    for key in [1, 2] {
+        let outcome = needhound::Outcome::Recommendation {
+            recommendation: db.ideas(Scope::Sample)?.remove(0).recommendation,
+        };
+        db.record_result(&project, &[key; 32], outcome, || Ok(()))?;
+    }
+    let ideas = db.ideas(Scope::Personal)?;
+    let id = &ideas[1].id;
+    let reference = db.recorded(&project, &[1; 32])?.unwrap();
+    let app = library_router(HOST, db)?;
+    let session = token(&app);
+    let path = format!("/api/library/{id}");
+    let write = |id: &str| {
+        Request::put(format!("/api/library/{id}"))
+            .header("host", HOST)
+            .header("content-type", "application/json")
+            .header("origin", ORIGIN)
+            .header(SESSION, &session)
+    };
+    let body = r#"{"revision":1,"version":0,"action":"implement"}"#;
+    send(&app, get("/api/library"), "", StatusCode::FORBIDDEN);
+    send(
+        &app,
+        write(id).header("origin", "null"),
+        body,
+        StatusCode::FORBIDDEN,
+    );
+    send(&app, write(&sample.id), body, StatusCode::CONFLICT);
+    send(
+        &app,
+        write(id),
+        &body.replace("\"revision\":1", "\"revision\":2"),
+        StatusCode::CONFLICT,
+    );
+    send(
+        &app,
+        write(id),
+        &body.replace("implement", "close"),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    );
+    for url in ["/api/share", "/api/project", "/api/discover", "/api/ideas"] {
+        send(
+            &app,
+            get(url).header(SESSION, &session),
+            "",
+            StatusCode::NOT_FOUND,
+        );
+    }
+    let archive = project::results(HOST, &format!("{project}:{reference}"), data.clone())?;
+    send(&app, write(id), body, StatusCode::OK);
+    send(
+        &app,
+        write(id),
+        &body.replace("implement", "dismiss"),
+        StatusCode::CONFLICT,
+    );
+    let archive_get =
+        |id: &str| get(&format!("/api/project/{id}/decision")).header(SESSION, token(&archive));
+    assert_eq!(
+        send(&archive, archive_get(id), "", StatusCode::OK),
+        "\"implemented\""
+    );
+    send(
+        &archive,
+        archive_get(&ideas[0].id),
+        "",
+        StatusCode::NOT_FOUND,
+    );
+    let sample_app = router(HOST, Library::open(&data)?)?;
+    let discover_app = super::discover::router(HOST, Library::open(&data)?)?;
+    for other in [&archive, &sample_app, &discover_app] {
+        let session = token(other);
+        send(
+            other,
+            get("/api/library").header(SESSION, &session),
+            "",
+            StatusCode::NOT_FOUND,
+        );
+        send(
+            other,
+            Request::put(&path)
+                .header("host", HOST)
+                .header("origin", ORIGIN)
+                .header(SESSION, session),
+            body,
+            StatusCode::NOT_FOUND,
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn only_an_authenticated_same_origin_decision_persists() -> Result<()> {
     let dir = tempdir()?;
     let mut library = Library::open(dir.path())?;
