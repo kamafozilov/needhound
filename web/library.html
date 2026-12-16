@@ -91,7 +91,15 @@
       <h2 id="title"></h2>
       <p id="proposal"></p>
       <p id="trigger"></p>
-      <section id="evidence"><h3>Evidence</h3><div id="reports"></div></section>
+      <section id="updates" hidden><h3>What changed</h3><div></div></section>
+      <section id="evidence">
+        <div class="evidence-title">
+          <h3>Original evidence</h3>
+          <button id="codex" class="accent">Review for Codex</button>
+          <button id="cli" class="accent">Review for CLI</button>
+        </div>
+        <div id="reports"></div>
+      </section>
       <section id="alternative"><h3>Closest alternative</h3><h4></h4><p></p><div></div></section>
       <section><h3>What’s missing</h3><p id="gap"></p></section>
       <section id="record"></section>
@@ -104,6 +112,30 @@
       <button id="restore">Restore as unsaved</button>
     </footer>
   </dialog>
+  <template id="sharing">
+    <dialog id="review" aria-labelledby="destination">
+      <article>
+        <h2 id="destination"></h2>
+        <p id="privacy"></p>
+        <section id="packet">
+          <h3>Exact read preview</h3>
+          <pre tabindex="0"></pre>
+          <p id="instructions"></p>
+          <code id="command"></code>
+        </section>
+        <section>
+          <h3 id="connection"></h3>
+          <p id="terms" role="status"></p>
+          <button id="allow-return" hidden>Allow one note</button>
+        </section>
+        <p id="share-error" role="alert"></p>
+      </article>
+      <footer>
+        <button id="back" autofocus>Cancel</button>
+        <button id="release" class="primary" disabled></button>
+      </footer>
+    </dialog>
+  </template>
   <div id="notice" role="status" hidden><span></span><button id="undo" class="accent">Undo</button></div>
 </body>
 </html>

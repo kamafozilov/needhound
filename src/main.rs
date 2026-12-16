@@ -62,6 +62,9 @@ enum Command {
         /// Use the separate Discover review, never a project connection.
         #[arg(long, conflicts_with = "report")]
         discover: bool,
+        /// Read one existing idea. Adding a note requires separate approval.
+        #[arg(long, conflicts_with_all = ["report", "discover"])]
+        evidence: bool,
     },
     /// Wait for browser approval and print the reviewed JSON once
     #[cfg(target_os = "linux")]
@@ -69,6 +72,9 @@ enum Command {
     /// Print one stored result after browser approval
     #[cfg(target_os = "linux")]
     Result { channel: u64 },
+    /// Print one approved idea snapshot once
+    #[cfg(target_os = "linux")]
+    Idea { channel: u64 },
     /// Create an isolated library in the current directory
     Init {
         /// Use synthetic issues, alternative documentation and model replies
@@ -109,9 +115,12 @@ fn main() -> Result<()> {
             channel,
             report,
             discover,
+            evidence,
         } => agent::run(
             channel,
-            if discover {
+            if evidence {
+                agent::Recipient::Evidence
+            } else if discover {
                 agent::Recipient::Discover
             } else if report {
                 agent::Recipient::Report
@@ -123,6 +132,8 @@ fn main() -> Result<()> {
         Command::Context { channel } => agent::run(channel, agent::Recipient::Cli)?,
         #[cfg(target_os = "linux")]
         Command::Result { channel } => agent::run(channel, agent::Recipient::Result)?,
+        #[cfg(target_os = "linux")]
+        Command::Idea { channel } => agent::run(channel, agent::Recipient::Idea)?,
         Command::Init { .. } => {
             fs::create_dir(DIRECTORY).with_context(|| {
                 format!("Cannot create {DIRECTORY}. If it exists, run needhound scan or use a clean directory")

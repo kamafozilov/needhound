@@ -102,7 +102,7 @@ impl Library {
             ideas.push(json!({
                 "id":idea.id, "revision":idea.revision, "recorded_at":idea.recorded_at,
                 "project_id":idea.project.id, "github":idea.github, "recommendation":idea.recommendation,
-                "history":history(&tx, &idea.id, -1)?
+                "history":history(&tx, &idea.id, -1)?, "notes":evidence::notes(&tx, &idea.id)?
             }));
         }
         let topics = tx
@@ -114,7 +114,7 @@ impl Library {
                 if let Some(id) = &analysis.idea_id {
                     ideas.push(json!({
                         "id":id, "revision":1, "recorded_at":analysis.assessed,
-                        "analysis":analysis, "history":history(&tx, id, -1)?
+                        "analysis":analysis, "history":history(&tx, id, -1)?, "notes":evidence::notes(&tx, id)?
                     }));
                 }
             }

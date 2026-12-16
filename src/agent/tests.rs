@@ -2,6 +2,140 @@ use super::*;
 use serde_json::{Value, json};
 
 #[tokio::test]
+async fn one_idea_per_connection_and_one_note_per_live_approval() -> Result<()> {
+    use needhound::{IdeaTarget, Library, Outcome, Scope};
+    let dir = tempfile::tempdir()?;
+    let mut writer = Library::open(dir.path())?;
+    writer.seed_sample()?;
+    let project = writer.link_folder("folder", &dir.path().join("private"), &["README.md"])?;
+    let idea = writer
+        .record_result(
+            &project,
+            &[1; 32],
+            Outcome::Recommendation {
+                recommendation: writer.ideas(Scope::Sample)?.remove(0).recommendation,
+            },
+            || Ok(()),
+        )?
+        .unwrap()
+        .idea_id
+        .unwrap();
+    let library = Arc::new(Mutex::new(Library::open(dir.path())?));
+    let mut previous = json!("none");
+    for mode in ["cli", "expire", "revoke", "disconnect", "success", "stale"] {
+        let review = writer.review_idea(IdeaTarget {
+            idea_id: idea.clone(),
+            revision: 1,
+            project_id: Some(project.clone()),
+            decision_version: 0,
+        })?;
+        let recipient = if mode == "cli" {
+            Recipient::Idea
+        } else {
+            Recipient::Evidence
+        };
+        let offer = AnalysisOffer::idea(library.clone(), recipient, review)?;
+        let channel = offer.status().channel;
+        let addr = address(channel.parse()?);
+        for wrong in [
+            Recipient::Report,
+            Recipient::Result,
+            Recipient::Discover,
+            Recipient::Cli,
+        ] {
+            let mut socket = UnixStream::connect(&addr).await?;
+            socket.write_u8(wrong.marker()).await?;
+            assert!(read(&mut socket).await.is_err());
+        }
+        let mut socket = UnixStream::connect(&addr).await?;
+        socket.write_u8(recipient.marker()).await?;
+        assert!(read(&mut socket).await?.is_none());
+        let approval = json!({"channel":channel, "recipient":recipient, "context":offer.preview(), "pid":std::process::id()});
+        let approve = |body: Value, write| {
+            offer.approve(&writer, serde_json::from_value(body).unwrap(), write)
+        };
+        assert!(approve(approval.clone(), true).is_err());
+        for write in [false, true] {
+            for (path, value) in [
+                ("/context/project_id", json!("other")),
+                ("/context/idea_id", json!("wrong")),
+                ("/context/revision", json!(2)),
+                ("/context/decision", json!("saved")),
+                ("/pid", json!(0)),
+                ("/recipient", json!("discover")),
+                ("/channel", json!("old")),
+            ] {
+                let mut bad = approval.clone();
+                *bad.pointer_mut(path).unwrap() = value;
+                assert!(approve(bad, write).is_err());
+            }
+            if write && mode == "cli" {
+                assert!(approve(approval.clone(), true).is_err());
+                break;
+            }
+            approve(approval.clone(), write)?;
+            assert!(approve(approval.clone(), write).is_err());
+        }
+        let mut packet: Value = serde_json::from_str(&read(&mut socket).await?.unwrap())?;
+        if mode == "cli" {
+            assert_eq!(&packet, offer.preview());
+            assert!(read(&mut socket).await.is_err());
+            continue;
+        }
+        let key = packet.as_object_mut().unwrap().remove("review_id").unwrap();
+        assert_eq!(&packet, offer.preview());
+        let mut body = json!({"review_id":previous,"idea_id":idea,"revision":1,"source":"test","observation":"Tests passed"});
+        assert!(
+            submit(&mut socket, &serde_json::to_vec(&body)?)
+                .await?
+                .is_none()
+        );
+        body["review_id"] = key.clone();
+        previous = key;
+        let bytes = serde_json::to_vec(&body)?;
+        let gate = offer.offer.gate.clone();
+        let permit = gate.lock().unwrap().permit.clone().unwrap();
+        match mode {
+            "expire" => gate.lock().unwrap().expires = Some(now()),
+            "revoke" => drop(offer),
+            "disconnect" => drop(socket),
+            "stale" => {
+                assert!(writer.decide(
+                    &idea,
+                    serde_json::from_value(json!({
+                        "revision":1, "version":0, "action":"dismiss"
+                    }))?
+                )?);
+                assert!(submit(&mut socket, &bytes).await?.is_none());
+                assert!(read(&mut socket).await.is_err());
+            }
+            _ => {
+                for _ in 0..2 {
+                    assert!(submit(&mut socket, &bytes).await?.is_some());
+                }
+                body["source"] = json!("different");
+                assert!(
+                    submit(&mut socket, &serde_json::to_vec(&body)?)
+                        .await?
+                        .is_none()
+                );
+                assert_eq!(writer.decision(&idea)?, "active");
+                continue;
+            }
+        }
+        assert!(permit.submit(&gate, &bytes).is_err());
+        assert_eq!(
+            writer.personal()?["ideas"][0]["notes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            usize::from(mode == "stale")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn discover_approval_cannot_cross_reviews_or_survive_a_refresh() -> Result<()> {
     use needhound::{
         Library,

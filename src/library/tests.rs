@@ -2,7 +2,7 @@ use super::*;
 
 fn downgrade_to_v6(db: &Connection) -> Result<()> {
     db.execute_batch(
-        "DROP TRIGGER project_idea; DROP TRIGGER discover_idea;
+        "DROP TABLE agent_notes; DROP TRIGGER project_idea; DROP TRIGGER discover_idea;
          ALTER TABLE decisions RENAME TO events",
     )?;
     db.execute_batch(SCHEMA_V1[2])?;
@@ -18,6 +18,110 @@ fn change(version: i64, action: &str) -> Change {
         "revision":1, "version":version, "action":action
     }))
     .unwrap()
+}
+
+#[test]
+fn v7_notes_are_scoped_append_only_and_independent_of_decisions() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Library::open(dir.path())?;
+    db.seed_sample()?;
+    let sample = db.ideas(Scope::Sample)?.remove(0);
+    let project = db.link_folder("local", &dir.path().join("private"), &["README.md"])?;
+    let other = db.link_folder("other", &dir.path().join("other"), &["README.md"])?;
+    let result = db
+        .record_result(
+            &project,
+            &[1; 32],
+            Outcome::Recommendation {
+                recommendation: demo::sample()?,
+            },
+            || Ok(()),
+        )?
+        .unwrap();
+    let id = result.idea_id.as_ref().unwrap();
+    assert!(db.decide(id, change(0, "save"))?);
+    db.db
+        .execute_batch("DROP TABLE agent_notes; PRAGMA user_version=7")?;
+    drop(db);
+    let mut db = Library::open(dir.path())?;
+    let target = |version| IdeaTarget {
+        idea_id: id.clone(),
+        project_id: Some(project.clone()),
+        revision: 1,
+        decision_version: version,
+    };
+    for invalid in [
+        IdeaTarget {
+            idea_id: sample.id,
+            project_id: Some(sample.project.id),
+            ..target(0)
+        },
+        IdeaTarget {
+            project_id: Some(other),
+            ..target(1)
+        },
+        IdeaTarget {
+            project_id: None,
+            ..target(1)
+        },
+        IdeaTarget {
+            revision: 2,
+            ..target(1)
+        },
+        target(0),
+    ] {
+        assert!(db.review_idea(invalid).is_err());
+    }
+    let mut other_launch = Library::open(dir.path())?;
+    let note = EvidenceNote {
+        source: "Test run".into(),
+        observation: "Tests passed".into(),
+    };
+    for (version, action) in [(1, "dismiss"), (2, "restore"), (3, "implement")] {
+        let stale = db.review_idea(target(version))?;
+        assert!(other_launch.decide(id, change(version, action))?);
+        assert!(!stale.active(&db));
+        assert!(db.receive_note(&stale, 14, &note, || Ok(())).is_err());
+    }
+    let original = db.personal()?;
+    let review = db.review_idea(target(4))?;
+    assert_eq!(review.packet()["decision"], "implemented");
+    assert!(!review.packet().to_string().contains("private"));
+    assert!(
+        db.receive_note(&review, 14, &note, || -> Result<()> {
+            anyhow::bail!("revoked")
+        })
+        .is_err()
+    );
+    assert_eq!(db.personal()?, original);
+    assert!(db.receive_note(&review, 14, &note, || Ok(()))?);
+    db.db
+        .execute("UPDATE agent_notes SET received='2026-01-01 00:00:00'", [])?;
+    let first = db.personal()?;
+    assert!(!other_launch.receive_note(&review, 15, &note, || Ok(()))?);
+    assert_eq!(db.personal()?, first);
+    let update = EvidenceNote {
+        source: "Test run".into(),
+        observation: "A second case failed".into(),
+    };
+    assert!(db.receive_note(&review, 16, &update, || Ok(()))?);
+    drop(db);
+    let mut db = Library::open(dir.path())?;
+    let mut current = db.personal()?;
+    let notes = current["ideas"][0]["notes"].take();
+    assert_eq!(notes.as_array().unwrap().len(), 2);
+    assert_eq!(notes[0]["bridge_pid"], 16);
+    assert_eq!(notes[1], first["ideas"][0]["notes"][0]);
+    current["ideas"][0]["notes"] = serde_json::json!([]);
+    assert_eq!(current, original);
+    assert_eq!(db.results(&project)?, [result]);
+    db.db.execute(
+        "UPDATE ideas SET revision=2 WHERE project_id=?1",
+        [&project],
+    )?;
+    assert!(!review.active(&db));
+    assert!(db.receive_note(&review, 17, &update, || Ok(())).is_err());
+    Ok(())
 }
 
 #[test]
@@ -617,7 +721,9 @@ fn failed_writes_do_not_leave_partial_samples_or_change_a_decision() -> Result<(
 #[test]
 fn unsupported_or_damaged_libraries_are_not_reinitialized() -> Result<()> {
     for change in [
-        "PRAGMA user_version = 8",
+        "PRAGMA user_version = 9",
+        "PRAGMA user_version = 7",
+        "DROP TABLE agent_notes",
         "PRAGMA user_version = 6",
         "DROP TRIGGER discover_idea",
         "DROP TABLE discover_analyses",

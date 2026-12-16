@@ -239,6 +239,27 @@ use[href="#spark"], .personal .origin:has(use[href="#spark"]) .project { color: 
 .personal #alternative div h4 { color: #b9c8f4; }
 .personal #record p, .personal #decisions p { color: var(--muted); font-size: 13px; }
 .personal #decisions h3 { margin-bottom: 8px; }
+.evidence-title { display: flex; align-items: center; gap: 16px; }
+.evidence-title h3 { margin-right: auto; }
+#updates { padding: 14px 16px; border-radius: 8px; background: var(--selected); }
+#updates h3 { color: var(--accent); }
+#updates h4 { margin: 12px 0 4px; }
+#updates small { display: block; margin-top: 5px; color: var(--muted); font-size: 12px; }
+.personal #review { inset: 0; width: 610px; max-height: calc(100dvh - 48px); }
+.personal #review pre {
+  margin: 10px 0 16px;
+  padding: 12px 14px;
+  max-height: 25dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: #111113;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: #d5d5db;
+  font: 13px/19px monospace;
+}
+.personal #review #allow-return { margin-top: 14px; }
+.personal #review #share-error { color: #ffbbaf; }
 .personal footer { gap: 10px; }
 #dismiss { color: #d5d5db; background: transparent; border: 0; }
 #dismiss:hover { background: #252529; }

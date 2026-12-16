@@ -21,6 +21,8 @@ use tokio::{net::TcpListener, runtime::Builder, task};
 mod discover;
 #[cfg(target_os = "linux")]
 mod project;
+#[cfg(target_os = "linux")]
+mod sharing;
 #[cfg(test)]
 mod tests;
 
@@ -212,6 +214,7 @@ const FAILURE: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 
 #[cfg(target_os = "linux")]
 fn library_router(host: &str, library: Library) -> Result<Router> {
+    let store = Arc::new(Mutex::new(library));
     let api = Router::new()
         .route(
             "/library",
@@ -235,7 +238,11 @@ fn library_router(host: &str, library: Library) -> Result<Router> {
                 },
             ),
         )
-        .with_state(Arc::new(Mutex::new(library)));
+        .with_state(store.clone())
+        .nest(
+            "/library/agent",
+            sharing::router(store, sharing::Scope::Idea),
+        );
     application(
         host,
         api,

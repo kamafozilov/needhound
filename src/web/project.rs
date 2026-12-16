@@ -313,7 +313,10 @@ async fn prepare(
         .as_ref()
         .map(|link| &link.id)
         != Some(&proposal.context.project_id)
-        || matches!(proposal.recipient, Recipient::Result | Recipient::Discover)
+        || !matches!(
+            proposal.recipient,
+            Recipient::Codex | Recipient::Report | Recipient::Cli
+        )
         || !proposal.context.valid()
     {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
