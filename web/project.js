@@ -170,6 +170,126 @@ function showPreview({ project_id, snapshot, recorded }) {
   edit();
 }
 
+const date = seconds => new Date(seconds * 1000).toLocaleString();
+
+function schedules(projectId) {
+  const button = $("#project-schedule");
+  button.hidden = $("#schedules").hidden = false;
+  const api = (method, body, path = "/review") =>
+    request(method, JSON.stringify(body), `project/schedule${path}`);
+  button.onclick = $("#schedules").onclick = async () => {
+    document.body.append($("#schedule-panel").content.cloneNode(true));
+    const dialog = $("#schedule"), next = $("#schedule-next"), back = $("#schedule-back");
+    const stop = $("#stop-schedule"), exit = $("#exit-schedule");
+    let offer;
+    async function run(action) {
+      for (const control of dialog.querySelectorAll("button, select")) control.disabled = true;
+      try {
+        await action();
+      } catch {
+        $("#schedule-error").textContent = "Could not confirm the change. Check Library → Activity. Start a new project review if the scope or schedule changed.";
+        next.hidden = back.hidden = stop.hidden = true;
+      } finally {
+        for (const control of dialog.querySelectorAll("button, select")) control.disabled = false;
+      }
+    }
+    function showScope({ source, files }) {
+      $("#schedule-name").textContent = source.repository ?? source.root;
+      $("#schedule-files").textContent = files.join(" · ");
+      $("#schedule-source").textContent = source.repository ?
+        `Public GitHub · Repository ID ${source.repository_id}` : "Local folder · Include current edits";
+      $("#schedule-policy").textContent = source.repository ?
+        `Follow new commits on ${source.branch} only while it is the default branch. Pin each read to one commit. api.github.com sees your IP, repository, branch, tree and blob requests. No sign-in or local data.` :
+        `Folder ID ${source.identity}. Project ignore rules: ${source.rules.map(r => r.name).join(", ") || "none"}. Changes to these rules pause reads. Personal Git rules do not apply.`;
+    }
+    async function manage() {
+      const { schedule: s, scope } = await api("GET", undefined, "");
+      const mode = s.hours ? `Review first · Every ${s.hours}h` : "Manual";
+      button.textContent = s.pending ? "Ready to review" : s.hours ? `Review first · ${s.hours}h` : "Schedule · Manual";
+      $("#schedule-title").textContent = "Project schedule";
+      $("#schedule-state").textContent = s.scope_changed ? "Paused · Scope changed" :
+        s.pending ? `${mode} · Open needhound serve --draft ${projectId}` :
+        s.hours ? `${mode} · ${s.due * 1000 < Date.now() ? "Last due" : "Next slot"}: ${date(s.due)}` : "Manual · No recurring reads";
+      $("#schedule-last").textContent = s.status ? `Last update: ${s.status} · ${date(s.updated)}` : "";
+      showScope(scope);
+      $("#schedule-manage").hidden = next.hidden = s.pending;
+      $("#hours").value = s.hours || 24;
+      next.textContent = "Review schedule";
+      stop.hidden = !s.hours;
+      back.hidden = true;
+      stop.onclick = () => run(async () => {
+        await api("DELETE", undefined, `/${s.version}`);
+        await manage();
+      });
+      next.onclick = () => run(async () => {
+        offer = await api("PUT", { hours: Number($("#hours").value), version: s.version, files: scope.files });
+        const { first, hours, project } = offer.consent;
+        showScope(project.scope);
+        $("#schedule-title").textContent = "Review first";
+        $("#schedule-state").textContent = `Every ${hours}h · First slot ${date(first)}`;
+        $("#schedule-last").textContent = s.hours ? "This replaces the current schedule." : "";
+        $("#schedule-manage").hidden = stop.hidden = true;
+        back.hidden = false;
+        next.textContent = project.scope.source.repository ? "Allow recurring GitHub reads" : "Allow recurring folder reads";
+        dialog.querySelector("article").scrollTop = 0;
+        next.onclick = () => run(async () => {
+          await api("POST", offer);
+          offer = null;
+          await manage();
+        });
+      });
+    }
+    back.onclick = () => run(async () => {
+      await api("DELETE", offer);
+      offer = null;
+      await manage();
+    });
+    dialog.oncancel = event => { event.preventDefault(); exit.click(); };
+    dialog.onclose = () => dialog.remove();
+    exit.onclick = () => run(async () => {
+      if (offer) {
+        const pending = offer;
+        offer = null;
+        await api("DELETE", pending);
+      }
+      dialog.close();
+    });
+    dialog.showModal();
+    await run(manage);
+  };
+}
+
+function scheduled({ scheduled: preview, scope, version, updated, github }) {
+  $("#status").hidden = true;
+  $("#workspace").hidden = false;
+  if (github) {
+    publicSource(github.repository);
+    $("#revision").hidden = false;
+    $("#revision").textContent = `Public · ID ${github.repository_id} · ${scope.source.branch} · ${github.commit}`;
+  } else {
+    $("#root").textContent = scope.source.root;
+  }
+  showPreview(preview);
+  $("#step").textContent = "Scheduled summary";
+  $("#outcome").textContent = `Changed observations · ${date(updated)}. No new read or analysis.`;
+  $("#privacy").textContent = "Use this summary to edit and review sharing in this window, or discard it. Both clear the pending summary. Neither sends anything.";
+  $("#sharing").hidden = $("#reset").hidden = $("#edit-help").hidden = $("#draft").readOnly = true;
+  const discard = $("#discard"), use = $("#use-summary");
+  $("aside footer").hidden = discard.hidden = use.hidden = false;
+  for (const button of [discard, use]) button.onclick = async () => {
+    discard.disabled = use.disabled = true;
+    try {
+      await request("POST", JSON.stringify({ version, keep: button === use }));
+      if (button === discard) return finish("Summary discarded. Nothing shared.");
+      discard.hidden = use.hidden = true;
+      $("#sharing").hidden = false;
+      edit();
+    } catch {
+      finish("Could not confirm this summary. Check Library → Activity and reopen the pending review.");
+    }
+  };
+}
+
 function edit() {
   $("#step").textContent = "Outgoing preview";
   $("#boundary").textContent = "Local only";
@@ -444,13 +564,16 @@ async function decide(approve, commit) {
   try {
     if (approve) {
       if (commit) $("#approve").textContent = "Reading GitHub...";
-      showPreview(await request("POST", JSON.stringify({ files, commit })));
+      const preview = await request("POST", JSON.stringify({ files, commit }));
+      showPreview(preview);
+      if (preview.project_id) schedules(preview.project_id);
     }
     else {
       await request("DELETE");
       finish("Canceled. No file contents read or link saved. Restart the command to review again.");
     }
   } catch (error) {
+    if (error.message === "423") return finish("Project busy or awaiting review. Check Library → Activity before starting another read.");
     if (commit) return remoteFailure(error);
     finish(error.message === "409" ?
       "The folder changed or could not be read safely. No link saved. Restart the command to review the files again." :
@@ -465,6 +588,7 @@ settings("/api", "folder", { ended: channel => afterEnd?.(channel) });
 try {
   const data = await request("GET");
   if (data.results) await archive(data.results);
+  else if (data.scheduled) scheduled(data);
   else if (data.repository) showRepository(data.repository);
   else showReview(data);
 } catch {

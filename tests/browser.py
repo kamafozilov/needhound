@@ -934,6 +934,132 @@ def verify_schedule(browser, output, width, height, fixture):
         print(f"{width}x{height}: schedule consent, offline activity, discard, repeat, stop and separate review passed")
 
 
+def verify_project_schedule(browser, output, width, height, fixture, github):
+    with TemporaryDirectory() as home:
+        root = Path(home) / "tide"
+        root.mkdir()
+        (root / "README.md").write_text("CI private-marker")
+        (root / ".gitignore").write_text("Cargo.toml\n# private-marker")
+        (root / "Cargo.toml").write_text("private-marker")
+        db = Path(home) / ".needhound" / "needhound.sqlite3"
+        source = "github" if github else "folder"
+        args = browser, home, width, height
+
+        def slot(mode, calls):
+            with sqlite3.connect(db) as conn:
+                due, = conn.execute("SELECT due FROM schedules WHERE kind='project'").fetchone()
+            log = Path(home) / "scheduled-requests"
+            log.unlink(missing_ok=True)
+            env = {"HOME": home, "NEEDHOUND_FIXTURE_DUE": str(due), "NEEDHOUND_BROWSER_FIXTURE": mode}
+            workers = [subprocess.Popen([fixture, "--ignored", "--exact", "web::tests::schedules::run_slot"],
+                                        cwd=home, env=env, stdout=subprocess.DEVNULL) for _ in range(2)]
+            assert [p.wait(timeout=10) for p in workers] == [0, 0]
+            if calls and github:
+                paths = log.read_text().splitlines()
+                assert len(paths) == 4 and paths[0] == "/repos/Example/tide"
+                assert all(path.startswith("/repositories/42/") for path in paths[1:])
+            else:
+                assert not log.exists()
+            with sqlite3.connect(db) as conn:
+                return conn.execute("SELECT status FROM schedules WHERE kind='project'").fetchone()[0]
+
+        with app(*args, "--project", root, fixture=fixture if github else None) as (page, url):
+            page.goto(url)
+            if github:
+                page.locator("#approve").click()
+                expect(page.locator("#approve")).to_have_text("Link and read")
+            expect(page.locator("#choices")).to_be_visible()
+            assert page.locator("#choices").evaluate(
+                "n => n.getBoundingClientRect().right <= document.querySelector('aside').getBoundingClientRect().left")
+            with page.expect_response(lambda r: r.url == url + "api/project" and r.request.method == "POST") as res:
+                page.locator("#approve").click()
+            preview = res.value.json()
+            project = preview["project_id"]
+            page.locator("#project-schedule").click()
+            expect(page.locator("#schedule-state")).to_contain_text("Manual")
+            page.locator("#hours").select_option("6")
+            page.locator("#schedule-next").click()
+            expect(page.locator("#schedule-next")).to_contain_text("Allow recurring")
+            expect(page.locator("#schedule-files")).to_have_text("README.md")
+            expect(page.locator("#schedule-policy")).to_contain_text("main" if github else ".gitignore")
+            page.keyboard.press("Escape")
+            expect(page.locator("#schedule")).to_have_count(0)
+            with sqlite3.connect(db) as conn:
+                assert not conn.execute("SELECT * FROM schedules").fetchall()
+            page.locator("#schedules").click()
+            page.locator("#hours").select_option("6")
+            page.locator("#schedule-next").click()
+            expect(page.locator("#schedule-state")).to_contain_text("First slot")
+            assert page.locator("#schedule article").evaluate("n => n.scrollHeight <= n.clientHeight")
+            page.screenshot(path=output / f"{source}-schedule-{width}.png")
+            page.locator("#schedule-next").click()
+            expect(page.locator("#schedule-state")).to_contain_text("Next slot")
+            assert slot("same", True) == "No new observations"
+            (root / "README.md").write_text("Deployment with Docker private-marker")
+            assert slot("changed", True) == "Ready to review"
+            assert slot("next", False) == "Ready to review"
+
+        with app(*args, "--draft", project) as (page, url):
+            page.goto(url)
+            expect(page.locator("#facts")).to_contain_text("Deployment")
+            expect(page.locator("#sharing")).to_be_hidden()
+            page.locator("#discard").click()
+            expect(page.locator("#status")).to_contain_text("discarded")
+        assert slot("changed", True) == "No new observations"
+        (root / "README.md").write_text("Testing the database private-marker")
+        assert slot("next", True) == "Ready to review"
+        shutil.rmtree(root)
+        with app(*args, "--library") as (page, url):
+            page.goto(url)
+            page.locator("#activity").click()
+            expect(page.locator("#activity-list")).to_contain_text(f"needhound serve --draft {project}")
+            page.screenshot(path=output / f"{source}-activity-{width}.png")
+            page.get_by_text("Switch to Manual", exact=True).click()
+            expect(page.locator("#activity-list")).to_contain_text("Manual")
+        assert b"private-marker" not in db.read_bytes()
+        with app(*args, "--draft", project) as (page, url):
+            page.goto(url)
+            expect(page.locator("#facts")).to_contain_text("Testing")
+            if github:
+                expect(page.locator("#revision")).to_contain_text("3" * 40)
+            draft = page.locator("#draft").input_value()
+            assert "database" in draft and "private-marker" not in draft
+            page.screenshot(path=output / f"{source}-draft-{width}.png")
+            page.locator("#use-summary").click()
+            expect(page.locator("#draft")).to_be_editable()
+            page.locator("#report").click()
+            expect(page.locator("#command")).to_contain_text("--report")
+            with recipient(page, "mcp", home, "--report") as proc:
+                rpc = mcp(proc)
+
+                def read():
+                    result = rpc(3, "tools/call", name="read_context", arguments={})["result"]
+                    return json.loads(result["content"][0]["text"])
+
+                page.locator("#release").click()
+                expect(page.locator("#allow-return")).to_be_visible()
+                assert read() == dict(project_id=project, draft=draft)
+                page.locator("#allow-return").click()
+                expect(page.locator("#return-title")).to_have_text("Waiting for one result")
+                grant = read()
+                assert grant["evidence_ids"] == ["README.md"] and grant["draft"] == draft
+                reply = dict(kind="insufficient_evidence", reason="No independent measurements.")
+                body = dict(review_id=grant["review_id"], result=reply)
+                assert not rpc(4, "tools/call", name="submit_result", arguments=body)["result"]["isError"]
+                expect(page.locator("#trigger")).to_have_text(reply["reason"])
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("SELECT hours,pending FROM schedules").fetchall() == [(None, None)]
+            assert not conn.execute("SELECT * FROM discover").fetchall()
+            assert not conn.execute("SELECT * FROM ideas").fetchall()
+            [(revision,)] = conn.execute("SELECT github FROM local_results").fetchall()
+            if github:
+                assert json.loads(revision)["commit"] == "3" * 40
+            else:
+                assert revision is None
+        assert b"private-marker" not in db.read_bytes()
+        print(f"{width}x{height}: {source} schedule, repeat, discard, stop, offline draft, separate read and return passed")
+
+
 def verify_discover(browser, output, width, height, fixture, fixtures):
     with TemporaryDirectory() as home:
         args = browser, home, width, height
@@ -1671,6 +1797,8 @@ if __name__ == "__main__":
                 verify_github(browser, output, width, height, fixture, fixtures)
                 verify_discover_conflict(browser, output, width, height, fixture)
                 verify_schedule(browser, output, width, height, fixture)
+                for github in (False, True):
+                    verify_project_schedule(browser, output, width, height, fixture, github)
                 verify_discover(browser, output, width, height, fixture, fixtures)
                 verify_library(browser, output, width, height, fixtures)
                 verify_revisions(browser, output, width, height)

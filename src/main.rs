@@ -30,11 +30,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Collect explicitly scheduled public topics while this command stays open
+    /// Collect approved Discover topics while this command stays open
     #[cfg(target_os = "linux")]
-    RunSchedules,
+    RunSchedules {
+        /// Run approved project schedules instead of Discover
+        #[arg(long)]
+        projects: bool,
+    },
     /// Serve the desktop app on this computer
-    #[command(group(clap::ArgGroup::new("source").required(true).args(["library", "sample", "project", "github", "results", "discover"])))]
+    #[command(group(clap::ArgGroup::new("source").required(true).args(["library", "sample", "project", "github", "results", "discover", "draft"])))]
     Serve {
         /// Browse personal ideas and manage decisions offline (Linux only)
         #[arg(long)]
@@ -54,6 +58,9 @@ enum Command {
         /// Open recorded results for a project ID offline (Linux only)
         #[arg(long, value_name = "PROJECT_ID[:REFERENCE]")]
         results: Option<String>,
+        /// Review one pending project summary offline (Linux only)
+        #[arg(long, value_name = "PROJECT_ID")]
+        draft: Option<String>,
     },
     /// Run the stdio MCP bridge for a local review
     #[cfg(target_os = "linux")]
@@ -100,18 +107,20 @@ fn main() -> Result<()> {
     }
     match cli.command {
         #[cfg(target_os = "linux")]
-        Command::RunSchedules => web::discover::run_schedules()?,
+        Command::RunSchedules { projects } => web::runner::run(projects)?,
         Command::Serve {
             library,
             project,
             github,
             results,
+            draft,
             discover,
             ..
         } => web::serve(
             project.as_deref(),
             github.as_deref(),
             results.as_deref(),
+            draft.as_deref(),
             discover,
             library,
         )?,

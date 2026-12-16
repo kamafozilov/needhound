@@ -1,17 +1,17 @@
 const modes = {
   library: [
     "Personal library",
-    "Links, search excerpts, schedules, results, notes and decisions stay in ~/.needhound/needhound.sqlite3. A saved link doesn’t allow another read. Manage recurring collection in Discover → Schedule, not here.",
+    "Links, schedules, pending summaries, excerpts, results, notes and decisions stay in ~/.needhound/needhound.sqlite3. A link is not consent. Stop project reads in Activity and topic searches in Discover → Schedule.",
     "This launch doesn’t contact sources. You can share one reviewed idea and its decision. Adding a note needs separate approval. The client can’t change your decision.",
   ],
   folder: [
     "Local folder",
-    "One approved read saves the folder link and file names, not raw files. Reading doesn’t allow sharing or a future read.",
+    "A read saves the link and file names, not raw files. Scheduling is separate. Stop repeated reads in Library → Activity, not by revoking sharing.",
     "Share the reviewed draft and project ID. A separate approval adds a review ID and matching file names. A saved result can repeat draft text.",
   ],
   github: [
     "Public GitHub repository",
-    "An approved read saves the repository link, commit and file names, not raw files. A new read needs approval.",
+    "A read saves the repository link, commit and file names, not raw files. Scheduling is separate. Stop repeated reads in Library → Activity, not by revoking sharing.",
     "GitHub sees approved lookups and file requests without a login. Sharing the draft and project ID is separate. Allowing one result adds a review ID and matching file names.",
   ],
   results: [

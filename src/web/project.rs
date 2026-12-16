@@ -6,6 +6,7 @@ use std::{
 };
 
 use anyhow::ensure;
+use needhound::schedule::{ProjectScope, ProjectSource};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -18,6 +19,9 @@ use crate::{
     github,
     local::{Review, Snapshot},
 };
+
+mod schedule;
+pub(super) use schedule::draft;
 
 #[derive(Serialize)]
 #[serde(untagged)]
@@ -32,6 +36,7 @@ struct Project {
     directory: PathBuf,
     link: Mutex<Option<Link>>,
     offer: Slot<Context>,
+    schedule: Mutex<schedule::Settings>,
 }
 
 type Slot<T> = Arc<Mutex<Option<Offer<T>>>>;
@@ -83,10 +88,22 @@ fn review(host: &str, pending: Pending, directory: PathBuf) -> Result<Router> {
         directory,
         link: Mutex::new(None),
         offer: Slot::default(),
+        schedule: Mutex::default(),
     };
-    let slot = project.offer.clone();
     let api = Router::new()
         .route("/project", actions)
+        .merge(schedule::routes());
+    project_page(host, project, api, if remote { "github" } else { "folder" })
+}
+
+fn project_page(
+    host: &str,
+    project: Project,
+    api: Router<Arc<Project>>,
+    mode: &'static str,
+) -> Result<Router> {
+    let slot = project.offer.clone();
+    let api = api
         .route(
             "/return",
             axum::routing::put(allow_return).layer(axum::extract::DefaultBodyLimit::max(16384)),
@@ -96,7 +113,7 @@ fn review(host: &str, pending: Pending, directory: PathBuf) -> Result<Router> {
             axum::routing::post(prepare).layer(axum::extract::DefaultBodyLimit::max(16384)),
         )
         .with_state(Arc::new(project));
-    page(host, api, slot, if remote { "github" } else { "folder" })
+    page(host, api, slot, mode)
 }
 
 pub(super) fn results(host: &str, id: &str, directory: PathBuf) -> Result<Router> {
@@ -274,6 +291,11 @@ async fn approve(
         };
         let open = || private_library(&project.directory).map_err(|_| FAILURE);
         let library = project.directory.exists().then(open).transpose()?;
+        let _lock = library
+            .as_ref()
+            .map(|db| db.manual_lock(source))
+            .transpose()
+            .map_err(|_| StatusCode::LOCKED)?;
         let attempt = match &library {
             Some(db) => db.begin_read(source).map_err(|_| FAILURE)?,
             None => None,
@@ -302,11 +324,29 @@ async fn approve(
                 Some(library) => library,
                 None => open()?,
             };
-            let id = library
-                .link(
+            let origin = match &review {
+                Pending::Folder(folder) => ProjectSource::Folder {
+                    root: folder.root.clone(),
+                    identity: folder.identity.clone(),
+                    rules: snapshot.rules.clone(),
+                },
+                Pending::GitHub(remote) => ProjectSource::GitHub {
+                    repository: remote.github.repository.clone(),
+                    repository_id: remote.github.repository_id,
+                    branch: remote.branch.clone(),
+                },
+                Pending::Repository(_) => unreachable!(),
+            };
+            let reviewed = library
+                .link_review(
                     source,
-                    &snapshot.used,
-                    Some((attempt, snapshot.skipped.len())),
+                    attempt,
+                    snapshot.skipped.len(),
+                    ProjectScope {
+                        source: origin,
+                        files: snapshot.used.clone(),
+                    },
+                    &snapshot.facts,
                 )
                 .map_err(|_| FAILURE)?;
             let github = match review {
@@ -315,7 +355,7 @@ async fn approve(
             };
             let link = Link {
                 started,
-                id: id.clone(),
+                id: reviewed.id.clone(),
                 facts: snapshot.facts.clone(),
                 github,
                 library: Arc::new(Mutex::new(library)),
@@ -323,7 +363,8 @@ async fn approve(
             if link.github.is_some() {
                 preview.recorded = link.recorded(&snapshot.draft).map_err(|_| FAILURE)?;
             }
-            preview.project_id = Some(id);
+            preview.project_id = Some(reviewed.id.clone());
+            project.schedule.lock().map_err(|_| FAILURE)?.reviewed = Some(reviewed);
             *project.link.lock().map_err(|_| FAILURE)? = Some(link);
         }
         Ok(Json(preview))

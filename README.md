@@ -76,7 +76,7 @@ cargo run --locked -- serve --discover
 Every topic starts in **Manual**. A search, project link or agent approval never enables a schedule.
 
 1. After a complete Discover search, choose **Schedule** and the exact topic. Choose 6 hours, 24 hours or 7 days. **Review schedule** shows the first time, both services and the exact public GitHub query. **Enable schedule** approves repeating only those public reads. Don’t include private details.
-2. Start `target/debug/needhound run-schedules` in a separate terminal. Keep the computer awake and the command open. It checks all enabled topics in this library, including ones you enable while it runs. No daemon is installed. Closing a browser tab does not stop it. Missed slots are skipped, not replayed.
+2. Start `target/debug/needhound run-schedules` in a separate terminal. Keep the computer awake and the command open. It checks all enabled Discover topics in this library, including ones you enable while it runs. It never reads projects. No daemon is installed. Closing a browser tab does not stop it. Missed slots are skipped, not replayed.
 3. Reopen **Schedule** to refresh. **Ready to review** holds one changed collection locally and stops further searches for that topic. **Inspect reports** to **Discard** it or **Keep in Discover** as the new complete search. Keeping invalidates sharing reviews of the previous search. No agent starts or receives anything. [Sharing](#review-a-possible-idea) still needs separate approval.
 4. **Switch to Manual** stops that topic across launches, keeping any pending reports. One request already approved may still go out. Late results are ignored. Ctrl+C stops only that runner, not saved schedules or other launches. Sharing controls don’t stop public collection.
 
@@ -104,7 +104,7 @@ target/debug/needhound serve --project /absolute/path/to/project
 2. Keep or clear `README.md`. Select `Cargo.toml`, `package.json` or `pyproject.toml` individually. Only project ignore rules apply. Leave private files unchecked, including any covered only by personal Git settings.
 3. Choose **Link and read**. Review the local observations, skipped files and draft. Edit it or add a short description. Stop here to keep it local. No agent starts and nothing is shared.
 
-A successful read stores the folder name, path, identity and file names used in the local library, separate from the sample. It does not store file contents or drafts. The [read limits](docs/architecture.md#local-folder-preview) exclude links, nested projects and files over 64 KiB. No project code runs.
+A successful read stores the folder name, path, identity, file names and fingerprints locally, separate from the sample. It does not store raw files or your draft edits. The [read limits](docs/architecture.md#local-folder-preview) exclude links, nested projects and files over 64 KiB. No project code runs.
 
 Each launch allows one review. Press Ctrl+C and restart to review again, including after cancellation or a file change. The same folder keeps its ID. A saved link never grants another read.
 
@@ -120,7 +120,19 @@ target/debug/needhound serve --github kamafozilov/needhound
 2. Check the commit and select individual files. **Cancel** here saves nothing and reads no file contents. **Link and read** fetches just the selected files at that commit, without cloning or running code. The [limits](docs/architecture.md#public-github-preview) exclude links and files over 64 KiB.
 3. Check the local observations and edit the outgoing draft. The repository name and commit stay out of the agent request. Sharing and recording still require separate approval. A stored result includes its original repository and commit, also visible before CLI export.
 
-Restart to refresh. A successful read saves the repository ID, name, commit and file names locally, separate from any checkout. An unchanged original draft with a recorded result shows a command to open that exact result offline. A failed read leaves previous results intact. If GitHub limits requests, try later or use the saved `--results` command. No private repositories, sign-in or background refresh.
+Restart for a manual refresh. A successful read saves the repository ID, name, commit, file names and fingerprints locally, separate from any checkout. An unchanged original draft with a recorded result shows a command to open that exact result offline. A failed read leaves previous results intact. If GitHub limits requests, try later or use the saved `--results` command. No private repositories or sign-in.
+
+## Schedule a project
+
+Each folder and public repository starts in **Manual**. Linking it never schedules another read.
+
+1. After a successful one-time read, open **Schedule** in that project window. Choose 6 hours, 24 hours or 7 days. **Review schedule** shows the exact files used, source, interval and first slot. To change the files, start another one-time review.
+2. Approve repeated reads only for that source. A folder includes current edits and the listed project ignore rules. Public GitHub follows new commits on the approved default branch. GitHub sees anonymous requests for that repository, branch, tree and selected blobs. Each read uses one commit.
+3. In a separate terminal run `target/debug/needhound run-schedules --projects`. This checks all approved projects, including newly enabled ones, not Discover. Keep the computer awake and the command open. Missed or busy slots are skipped. Closing a tab does not stop it.
+4. Check **Activity** in `serve --library` offline. A changed summary blocks further file reads for that project. Run the displayed `needhound serve --draft PROJECT_ID` command to inspect it without reading the source. **Discard** clears it. **Use summary** moves it into that window for editing and [optional sharing](#release-a-draft-to-one-local-connection). Neither sends anything. Closing the window after using it loses unsent edits.
+5. **Switch to Manual** in Schedule or Activity stops that project across launches and keeps a pending summary. An admitted read may finish, but its late result is ignored. Ctrl+C stops only that runner. Sharing controls do not stop schedules.
+
+No repeat prompt for identical observations, even after discard or a new commit. A changed identity, scope, ignore policy or failed scheduled read requires fresh approval. Start another one-time review to recover. Earlier results and decisions stay available. [Runner limits](docs/architecture.md#review-first-schedules)
 
 ## Release a draft to one local connection
 
@@ -165,7 +177,7 @@ The first scan reports `2 new` and `1 added`. `Model calls: 1` means it used the
 
 ## Where we're headed
 
-Next, measure supported suggestions and missed opportunities on fixed cases.
+The [Home baseline](docs/architecture.md#home-quality) measures supported suggestions and missed opportunities on fixed cases. Live recommendation quality is still unverified.
 
 The first agent clients to test are Codex and Claude Code. The plan is for your agent to call NeedHound, not for NeedHound to take over your login. See the [product spec](docs/spec.md) and [architecture and next steps](docs/architecture.md).
 

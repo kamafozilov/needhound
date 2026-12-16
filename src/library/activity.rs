@@ -105,8 +105,9 @@ impl Library {
                 Ok(json!({"received":received, "idea_id":r.get::<_,Option<String>>(9)?,
                     "kind":if r.get::<_,bool>(8)? {"insufficient_evidence"} else {"recommendation"}}))
             }).transpose()?;
+            let id: String = r.get(0)?;
             entries.push(
-                json!({"project_id":r.get::<_,String>(0)?, "name":r.get::<_,String>(1)?,
+                json!({"project_id":id, "schedule":self.project_schedule(&id)?, "name":r.get::<_,String>(1)?,
                 "github":r.get::<_,bool>(2)?, "read":read, "analysis":analysis}),
             );
         }

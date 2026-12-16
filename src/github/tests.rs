@@ -13,6 +13,65 @@ const CARGO: &[u8] = b"[package]\nname=\"private-marker\"";
 
 type Calls = Arc<Mutex<Vec<String>>>;
 
+pub const UPDATED: &str = "3333333333333333333333333333333333333333";
+
+pub fn scheduled(mode: String, log: impl Fn(&str) + Send + Sync + 'static) -> Target {
+    let (target, _) = fixture(false);
+    let fetch = move |path: &str, raw: bool| {
+        log(path);
+        let bytes = if mode == "next" {
+            b"Testing the database private-marker".as_slice()
+        } else {
+            b"Deployment with Docker private-marker".as_slice()
+        };
+        let hash = Sha1::new()
+            .chain_update(format!("blob {}\0", bytes.len()))
+            .chain_update(bytes)
+            .finalize();
+        let sha = hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        if raw {
+            if mode == "limited" {
+                return Err(Error::Limited);
+            }
+            if path == format!("/repositories/42/git/blobs/{sha}") {
+                return Ok(if mode == "invalid" {
+                    TEXT.to_vec()
+                } else {
+                    bytes.to_vec()
+                });
+            }
+            return (target.fetch)(path, true);
+        }
+        let lookup = if path == "/repos/Example/tide" {
+            "/repos/example/tide"
+        } else {
+            path
+        };
+        let mut response: Value = serde_json::from_slice(&(target.fetch)(lookup, false)?).unwrap();
+        if path.starts_with("/repos/") {
+            match mode.as_str() {
+                "private" => response["private"] = json!(true),
+                "replacement" => response["id"] = json!(77),
+                "branch" => response["default_branch"] = json!("next"),
+                "rename" => response["full_name"] = json!("Example/Tide"),
+                _ => {}
+            }
+        } else if path.contains("/branches/") {
+            response["commit"]["sha"] = json!(UPDATED);
+        } else if mode == "missing" {
+            response["tree"][0]["mode"] = json!("120000");
+        } else if mode != "same" {
+            response["tree"][0]["size"] = json!(bytes.len());
+            response["tree"][0]["sha"] = json!(sha);
+        }
+        Ok(response.to_string().into_bytes())
+    };
+    Target {
+        repository: "Example/tide".into(),
+        fetch: Box::new(fetch),
+    }
+}
+
 pub fn fixture(fail: bool) -> (Target, Calls) {
     let calls = Calls::default();
     let log = calls.clone();

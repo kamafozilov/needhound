@@ -10,7 +10,6 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 pub(super) mod schedule;
-pub(crate) use schedule::run_schedules;
 
 struct Discover {
     store: Store,

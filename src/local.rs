@@ -7,11 +7,13 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use ignore::gitignore::GitignoreBuilder;
+use needhound::schedule::Rule;
 use rustix::{
     fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, StatxFlags, openat2, statx},
     io::Errno,
 };
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 pub(crate) mod summary;
 #[cfg(test)]
@@ -126,10 +128,12 @@ pub struct Review {
 
 #[derive(Serialize)]
 pub struct Snapshot {
-    pub used: Vec<&'static str>,
+    pub used: Vec<String>,
     pub skipped: Vec<String>,
     pub facts: Vec<String>,
     pub draft: String,
+    #[serde(skip)]
+    pub rules: Vec<Rule>,
 }
 
 impl Review {
@@ -153,7 +157,7 @@ impl Review {
                 "Choose a project root, not a dependency or data directory"
             );
         }
-        Ok(Self::inspect(path)?.0)
+        Ok(Self::inspect(&path.components().collect::<PathBuf>())?.0)
     }
 
     fn inspect(path: &Path) -> Result<(Self, File)> {
@@ -222,12 +226,48 @@ impl Review {
     }
 
     pub fn read(&self, names: &[String]) -> Result<Snapshot> {
+        self.read_checked(names, None, || true)
+    }
+
+    pub fn read_checked(
+        &self,
+        names: &[String],
+        expected: Option<&[Rule]>,
+        allowed: impl Fn() -> bool,
+    ) -> Result<Snapshot> {
         ensure!(self.accepts(names), "Invalid selection");
         let (current, root) = Self::inspect(&self.root)?;
         ensure!(&current == self, "Review changed");
+        if let Some(expected) = expected {
+            ensure!(
+                self.rules
+                    .iter()
+                    .map(|r| r.name)
+                    .eq(expected.iter().map(|r| r.name.as_str())),
+                "Ignore files changed"
+            );
+        }
+        let mut rules = Vec::new();
         let mut ignored = GitignoreBuilder::new("");
+        let read = |input: &Input| {
+            ensure!(allowed(), "Read stopped");
+            ensure!(&Self::inspect(&self.root)?.0 == self, "Review changed");
+            input.read(&root)
+        };
         for rule in &self.rules {
-            let bytes = rule.read(&root)?;
+            let bytes = read(rule)?;
+            let rule = Rule {
+                name: rule.name.into(),
+                digest: Sha256::digest(&bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect(),
+            };
+            ensure!(
+                expected.is_none_or(|e| e[rules.len()] == rule),
+                "Ignore policy changed"
+            );
+            rules.push(rule);
             let text = str::from_utf8(&bytes)?.trim_start_matches('\u{feff}');
             ensure!(!text.contains('\0'), "Invalid ignore rules");
             for line in text.lines() {
@@ -249,8 +289,8 @@ impl Review {
                 "not selected"
             } else if ignored.matched(name, false).is_ignore() {
                 "ignored"
-            } else if let Some(fact) = summary::extract(name, &source.read(&root)?) {
-                used.push(name);
+            } else if let Some(fact) = summary::extract(name, &read(source)?) {
+                used.push(name.to_owned());
                 facts.push(fact);
                 continue;
             } else {
@@ -259,12 +299,14 @@ impl Review {
             skipped.push(format!("{name}: {reason}"));
         }
         ensure!(&Self::inspect(&self.root)?.0 == self, "Review changed");
-        Ok(Snapshot::new(used, facts, skipped))
+        let mut snapshot = Snapshot::new(used, facts, skipped);
+        snapshot.rules = rules;
+        Ok(snapshot)
     }
 }
 
 impl Snapshot {
-    pub fn new(used: Vec<&'static str>, facts: Vec<String>, skipped: Vec<String>) -> Self {
+    pub fn new(used: Vec<String>, facts: Vec<String>, skipped: Vec<String>) -> Self {
         let draft = if facts.is_empty() {
             String::new()
         } else {
@@ -278,6 +320,7 @@ impl Snapshot {
             skipped,
             facts,
             draft,
+            rules: vec![],
         }
     }
 }

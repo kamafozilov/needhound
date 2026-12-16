@@ -22,6 +22,8 @@ pub(crate) mod discover;
 #[cfg(target_os = "linux")]
 mod project;
 #[cfg(target_os = "linux")]
+pub(crate) mod runner;
+#[cfg(target_os = "linux")]
 mod sharing;
 #[cfg(test)]
 mod tests;
@@ -30,6 +32,7 @@ pub fn serve(
     path: Option<&std::path::Path>,
     github: Option<&str>,
     results: Option<&str>,
+    draft: Option<&str>,
     discover: bool,
     personal: bool,
 ) -> Result<()> {
@@ -39,6 +42,10 @@ pub fn serve(
     socket.set_nonblocking(true)?;
     let host = socket.local_addr()?.to_string();
     let app = match (path, github, results) {
+        #[cfg(target_os = "linux")]
+        _ if let Some(id) = draft => project::draft(&host, id, directory)?,
+        #[cfg(not(target_os = "linux"))]
+        _ if draft.is_some() => anyhow::bail!("Project reviews require Linux"),
         #[cfg(target_os = "linux")]
         (None, None, None) if personal => {
             library_router(&host, project::private_library(&directory)?)?
@@ -241,6 +248,18 @@ fn library_router(host: &str, library: Library) -> Result<Router> {
             get(async |State(store): State<Store>| {
                 query(store, |db| db.activity().map_err(|_| FAILURE)).await
             }),
+        )
+        .route(
+            "/library/schedule/{id}/{version}",
+            axum::routing::delete(
+                async |State(store): State<Store>, Path((id, version)): Path<(String, i64)>| {
+                    query(store, move |db| {
+                        db.stop_project(&id, version)
+                            .map_err(|_| StatusCode::CONFLICT)
+                    })
+                    .await
+                },
+            ),
         )
         .route(
             "/library/check-gap",

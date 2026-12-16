@@ -34,12 +34,11 @@ pub(super) struct Permit {
     library: Arc<Mutex<Library>>,
 }
 
-impl Link {
-    fn inputs(&self, context: &Context) -> Result<(Vec<Record>, [u8; 32])> {
-        let evidence = self
-            .facts
+impl Context {
+    pub fn inputs(&self, facts: &[String], github: bool) -> Result<(Vec<Record>, [u8; 32])> {
+        let evidence = facts
             .iter()
-            .filter(|fact| context.draft.lines().any(|line| line == *fact))
+            .filter(|fact| self.draft.lines().any(|line| line == *fact))
             .filter_map(|fact| {
                 let (id, text) = fact.split_once(": ")?;
                 Some(Record {
@@ -49,21 +48,19 @@ impl Link {
                 })
             })
             .collect::<Vec<_>>();
-        let kind = if self.github.is_some() {
-            "github-v1"
-        } else {
-            "local-v1"
-        };
-        let inputs = serde_json::to_vec(&(kind, context, &evidence))?;
+        let kind = if github { "github-v1" } else { "local-v1" };
+        let inputs = serde_json::to_vec(&(kind, self, &evidence))?;
         Ok((evidence, Sha256::digest(inputs).into()))
     }
+}
 
+impl Link {
     pub fn recorded(&self, draft: &str) -> Result<Option<String>> {
         let context = Context {
             project_id: self.id.clone(),
             draft: draft.into(),
         };
-        let (_, key) = self.inputs(&context)?;
+        let (_, key) = context.inputs(&self.facts, self.github.is_some())?;
         self.library.lock().unwrap().recorded(&self.id, &key)
     }
 }
@@ -79,7 +76,7 @@ impl Offer {
                 && gate.permit.is_none(),
             "No active review"
         );
-        let (evidence, fingerprint) = link.inputs(&self.context)?;
+        let (evidence, fingerprint) = self.context.inputs(&link.facts, link.github.is_some())?;
         ensure!(
             evidence.iter().map(|r| &r.id).eq(&request.evidence_ids),
             "Stale evidence"

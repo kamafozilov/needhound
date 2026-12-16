@@ -513,6 +513,8 @@ article #result #recorded { margin-top: 0; }
 #topics { margin-left: 8px; max-width: 190px; height: 32px; }
 .discover #status:empty { display: none; }
 #topic-schedule { margin-right: auto; flex: none; padding: 5px 8px; border-radius: 6px; background: var(--selected); }
+#project-schedule { margin-left: auto; width: auto; padding: 0 10px; background: var(--selected); white-space: nowrap; }
+#schedule-name { white-space: pre-wrap; }
 #schedule {
   position: fixed; inset: 0; margin: auto;
   width: 544px; height: fit-content; max-height: calc(100dvh - 40px);
@@ -537,14 +539,14 @@ article #result #recorded { margin-top: 0; }
 #schedule-list button span { flex: none; }
 #schedule #schedule-error:not(:empty) { color: #ffbbaf; margin-top: 15px; }
 #draft-reports section { border-top: 1px solid var(--line); padding-top: 12px; }
-#review { position: fixed; margin: auto; height: fit-content; width: 534px; border-radius: 12px; border: 1px solid var(--line); }
-#review::backdrop { background: rgb(0 0 0 / 60%); }
-#review article { padding: 24px 26px; }
-#review h2 { margin: 0 0 10px; font-size: 20px; line-height: 26px; }
-#review p { color: #c1c1cb; margin-top: 6px; }
-#review section { margin-top: 20px; }
-#review code { display: block; color: var(--accent); margin-top: 8px; }
-#review footer { padding-inline: 26px; justify-content: end; }
+dialog#review { position: fixed; margin: auto; height: fit-content; width: 534px; border-radius: 12px; border: 1px solid var(--line); }
+dialog#review::backdrop { background: rgb(0 0 0 / 60%); }
+dialog#review article { padding: 24px 26px; }
+dialog#review h2 { margin: 0 0 10px; font-size: 20px; line-height: 26px; }
+dialog#review p { color: #c1c1cb; margin-top: 6px; }
+dialog#review section { margin-top: 20px; }
+dialog#review code { display: block; color: var(--accent); margin-top: 8px; }
+dialog#review footer { padding-inline: 26px; justify-content: end; }
 .discover .privacy { color: #c1c1cb; line-height: 21px; }
 .discover .privacy p:not(:empty) { margin-top: 6px; }
 #partial { margin: 0 24px 12px; background: var(--selected); border-radius: 8px; padding: 14px 16px; }
@@ -641,6 +643,7 @@ article #result #recorded { margin-top: 0; }
 #checks select { margin-top: 12px; }
 
 @media (max-width: 1199px) {
+  .local main header:has(#project-schedule:not([hidden])) span.accent { display: none; }
   #access article { padding-block: 10px 18px; }
   #access section { margin-top: 16px; }
   #access pre { max-height: 14dvh; }

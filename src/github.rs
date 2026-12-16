@@ -73,6 +73,17 @@ impl Target {
     }
 
     pub fn check(self) -> Result<Review> {
+        self.check_with(None, || true)
+    }
+
+    pub fn check_with(
+        self,
+        expected: Option<(i64, &str)>,
+        allowed: impl Fn() -> bool,
+    ) -> Result<Review> {
+        if !allowed() {
+            return Err(Error::Unavailable);
+        }
         let started = std::time::SystemTime::now();
         let repo: Repository = self.metadata(&format!("/repos/{}", self.repository))?;
         if repo.private || repo.visibility != "public" {
@@ -81,17 +92,26 @@ impl Target {
         let branch = repo.default_branch;
         if repo.id <= 0
             || !repo.full_name.eq_ignore_ascii_case(&self.repository)
+            || expected.is_some_and(|(id, name)| {
+                id != repo.id || repo.full_name != self.repository || name != branch
+            })
             || branch.len() > 128
             || !segment(&branch)
         {
             return Err(Error::Invalid);
         }
         let base = format!("/repositories/{}", repo.id);
+        if !allowed() {
+            return Err(Error::Unavailable);
+        }
         let head: Branch = self.metadata(&format!("{base}/branches/{branch}"))?;
         let commit = head.commit.sha;
         let tree_id = head.commit.commit.tree.sha;
         if head.name != branch || !object_id(&commit) || !object_id(&tree_id) {
             return Err(Error::Invalid);
+        }
+        if !allowed() {
+            return Err(Error::Unavailable);
         }
         let tree: Tree = self.metadata(&format!("{base}/git/trees/{tree_id}"))?;
         if tree.truncated || tree.sha != tree_id {
@@ -191,7 +211,7 @@ pub struct Review {
     #[serde(skip)]
     pub started: std::time::SystemTime,
     pub github: GitHubRevision,
-    branch: String,
+    pub branch: String,
     sources: Vec<Source>,
     #[serde(skip)]
     fetch: Box<Fetch>,
@@ -210,6 +230,10 @@ impl Review {
     }
 
     pub fn read(&self, names: &[String]) -> Result<Snapshot> {
+        self.read_checked(names, || true)
+    }
+
+    pub fn read_checked(&self, names: &[String], allowed: impl Fn() -> bool) -> Result<Snapshot> {
         if !self.accepts(names) {
             return Err(Error::Invalid);
         }
@@ -231,6 +255,9 @@ impl Review {
                 "/repositories/{}/git/blobs/{}",
                 self.github.repository_id, source.sha
             );
+            if !allowed() {
+                return Err(Error::Unavailable);
+            }
             let bytes = (self.fetch)(&path, true)?;
             let hash = Sha1::new()
                 .chain_update(format!("blob {}\0", bytes.len()))
@@ -242,7 +269,7 @@ impl Review {
                 return Err(Error::Invalid);
             }
             facts.push(summary::extract(name, &bytes).ok_or(Error::Invalid)?);
-            used.push(name);
+            used.push(name.to_owned());
         }
         Ok(Snapshot::new(used, facts, skipped))
     }
