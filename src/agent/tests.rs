@@ -1,4 +1,159 @@
 use super::*;
+use serde_json::{Value, json};
+
+#[tokio::test]
+async fn only_a_complete_cited_reply_can_create_an_idea() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut library = needhound::Library::open(dir.path())?;
+    let id = library.link_folder("repo", &dir.path().join("repo"), &["README.md"])?;
+    let draft = "README.md: word count 1.".to_owned();
+    let link = Link {
+        id: id.clone(),
+        facts: vec![draft.clone()],
+        library: Arc::new(Mutex::new(library)),
+    };
+    let context = Context {
+        project_id: id.clone(),
+        draft,
+    };
+    let offer = Offer::prepare(Recipient::Report, context.clone())?;
+    let mut bridge = UnixStream::connect(address(offer.channel.parse()?)).await?;
+    bridge.write_u8(Recipient::Report.marker()).await?;
+    assert!(read(&mut bridge).await?.is_none());
+    let approval = json!({"context": context, "recipient":"report", "pid":std::process::id(), "channel": offer.channel});
+    assert!(offer.release(serde_json::from_value(approval.clone())?));
+    offer.allow_return(
+        serde_json::from_value(json!({"approval":approval, "evidence_ids":["README.md"]}))?,
+        &link,
+    )?;
+    let grant: Value = serde_json::from_str(&read(&mut bridge).await?.unwrap())?;
+    let reply = json!({
+        "review_id":grant["review_id"],
+        "result":{"kind":"recommendation","title":"Write a quick start",
+            "trigger":"The README is short.", "proposal":"Give new users a first command.",
+            "alternative":"Help command", "existing_capability":"Shows options.",
+            "gap":"No example.","evidence_ids":["README.md"]}
+    });
+    for (key, value) in [
+        ("evidence_ids", json!(["README.md", "README.md"])),
+        ("evidence_ids", json!(["other"])),
+        ("evidence_ids", json!([])),
+        ("alternative", json!(" ")),
+        ("gap", json!("\u{e0100}")),
+        ("existing_capability", json!("\u{202e}hidden")),
+        ("proposal", json!("a".repeat(1025))),
+        ("status", json!("implemented")),
+        ("project_id", json!(id)),
+    ] {
+        let mut bad = reply.clone();
+        bad["result"][key] = value;
+        assert!(
+            submit(&mut bridge, &serde_json::to_vec(&bad)?)
+                .await?
+                .is_none()
+        );
+    }
+    assert!(link.library.lock().unwrap().results(&id)?.is_empty());
+    for _ in 0..2 {
+        assert_eq!(
+            submit(&mut bridge, &serde_json::to_vec(&reply)?)
+                .await?
+                .as_deref(),
+            Some(r#"{"accepted":true}"#)
+        );
+    }
+    let results = link.library.lock().unwrap().results(&id)?;
+    assert_eq!(results.len(), 1);
+    assert!(results[0].idea_id.is_some());
+    let result = results[0].view();
+    assert_eq!(
+        result["reviewed_observations"],
+        json!([{"id":"README.md","text":"word count 1."}])
+    );
+    assert_eq!(
+        result["agent_claims"]["trigger"],
+        reply["result"]["trigger"]
+    );
+    assert_eq!(offer.status().result, Some(result));
+    Ok(())
+}
+
+#[tokio::test]
+async fn return_is_separate_exact_and_expires_or_revokes_with_the_read() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut library = needhound::Library::open(dir.path())?;
+    let id = library.link_folder("repo", &dir.path().join("repo"), &["README.md"])?;
+    let link = Link {
+        id: id.clone(),
+        facts: vec![
+            "README.md: word count 1.".into(),
+            "package.json: Scripts: 2.".into(),
+        ],
+        library: Arc::new(Mutex::new(library)),
+    };
+    let context = Context {
+        project_id: id.clone(),
+        draft: "README.md: word count 1.\npackage.json: Scripts: 3.".into(),
+    };
+    for (recipient, revoke) in [
+        (Recipient::Codex, false),
+        (Recipient::Report, false),
+        (Recipient::Report, true),
+    ] {
+        let offer = Offer::prepare(recipient, context.clone())?;
+        let mut bridge = UnixStream::connect(address(offer.channel.parse()?)).await?;
+        bridge.write_u8(recipient.marker()).await?;
+        assert!(read(&mut bridge).await?.is_none());
+        let approval = json!({"context":context, "recipient":recipient, "pid":std::process::id(), "channel":offer.channel});
+        let request = json!({"approval":approval,"evidence_ids":["README.md"]});
+        let allow =
+            |value: Value| offer.allow_return(serde_json::from_value(value).unwrap(), &link);
+        assert!(allow(request.clone()).is_err());
+        assert!(offer.release(serde_json::from_value(approval)?));
+        assert_eq!(
+            read(&mut bridge).await?.unwrap(),
+            serde_json::to_string(&context)?
+        );
+        if recipient == Recipient::Codex {
+            assert!(allow(request.clone()).is_err());
+            assert!(submit(&mut bridge, b"{}").await.is_err());
+            continue;
+        }
+        assert!(submit(&mut bridge, b"{}").await?.is_none());
+        for (path, value) in [
+            ("/approval/channel", json!("stale")),
+            ("/approval/recipient", json!("cli")),
+            ("/approval/pid", json!(0)),
+            ("/approval/context/project_id", json!("other")),
+            ("/approval/context/draft", json!("other")),
+            ("/evidence_ids", json!(["README.md", "package.json"])),
+        ] {
+            let mut stale = request.clone();
+            *stale.pointer_mut(path).unwrap() = value;
+            assert!(allow(stale).is_err());
+        }
+        allow(request.clone())?;
+        assert!(allow(request).is_err());
+        let released: Value = serde_json::from_str(&read(&mut bridge).await?.unwrap())?;
+        assert_eq!(released["evidence_ids"], json!(["README.md"]));
+        assert!(!released.to_string().contains("Scripts: 2."));
+        let body = serde_json::to_vec(&json!({
+            "review_id":released["review_id"],
+            "result":{"kind":"insufficient_evidence","reason":"No measurements"}
+        }))?;
+        let gate = offer.gate.clone();
+        let permit = gate.lock().unwrap().permit.clone().unwrap();
+        if revoke {
+            drop(offer);
+        } else {
+            gate.lock().unwrap().expires = Some(now());
+        }
+        assert!(permit.submit(&gate, &body).is_err());
+        assert!(submit(&mut bridge, &body).await.is_err());
+    }
+    assert!(link.library.lock().unwrap().results(&id)?.is_empty());
+    Ok(())
+}
 
 fn context() -> Context {
     Context {

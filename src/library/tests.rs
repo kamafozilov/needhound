@@ -1,6 +1,71 @@
 use super::*;
 
 #[test]
+fn upgrading_v2_preserves_links_and_records_only_committed_results() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut library = Library::open(dir.path())?;
+    let project = library.link_folder("first", &dir.path().join("first"), &["README.md"])?;
+    let other = library.link_folder("other", &dir.path().join("other"), &["README.md"])?;
+    library.seed_sample()?;
+    let sample = library.ideas(Scope::Sample)?.pop().unwrap();
+    library
+        .db
+        .execute_batch("DROP TABLE local_results; PRAGMA user_version = 2")?;
+    drop(library);
+    let mut library = Library::open(dir.path())?;
+    let outcome = || Outcome::Recommendation {
+        recommendation: demo::sample().unwrap(),
+    };
+    let insufficient = || Outcome::InsufficientEvidence {
+        reason: "No measurements".into(),
+    };
+    let key = [1; 32];
+    assert!(
+        library
+            .record_result(&sample.project.id, &key, outcome(), || Ok(()))
+            .is_err()
+    );
+    assert!(
+        library
+            .record_result(&project, &key, outcome(), || -> Result<()> {
+                anyhow::bail!("expired")
+            })
+            .is_err()
+    );
+    assert!(library.ideas(Scope::Personal)?.is_empty());
+    assert!(library.results(&project)?.is_empty());
+    let first = library
+        .record_result(&project, &key, outcome(), || Ok(()))?
+        .unwrap();
+    let id = first.idea_id.as_ref().unwrap();
+    assert_eq!(
+        library.idea(Scope::Personal, id)?.unwrap().project.id,
+        project
+    );
+    drop(library);
+    let mut library = Library::open(dir.path())?;
+    let retry = library
+        .record_result(&project, &key, outcome(), || Ok(()))?
+        .unwrap();
+    assert_eq!(first, retry);
+    assert!(
+        library
+            .record_result(&project, &key, insufficient(), || Ok(()))?
+            .is_none()
+    );
+    assert!(library.results(&other)?.is_empty());
+    let missing = library
+        .record_result(&other, &key, insufficient(), || Ok(()))?
+        .unwrap();
+    assert!(missing.idea_id.is_none());
+    assert_eq!(library.results(&project)?, [first]);
+    assert_eq!(library.results(&other)?, [missing]);
+    assert_eq!(library.ideas(Scope::Personal)?.len(), 1);
+    assert_eq!(library.ideas(Scope::Sample)?, [sample]);
+    Ok(())
+}
+
+#[test]
 fn folder_links_upgrade_an_existing_library_and_preserve_decisions() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut library = Library::open(dir.path())?;
@@ -8,9 +73,9 @@ fn folder_links_upgrade_an_existing_library_and_preserve_decisions() -> Result<(
     let mut sample = library.ideas(Scope::Sample)?.pop().unwrap();
     library.set_saved(Scope::Sample, &sample.id, 1, true)?;
     sample.saved = true;
-    library
-        .db
-        .execute_batch("DROP TABLE local_links; PRAGMA user_version = 1")?;
+    library.db.execute_batch(
+        "DROP TABLE local_results; DROP TABLE local_links; PRAGMA user_version = 1",
+    )?;
     drop(library);
     let mut library = Library::open(dir.path())?;
     let path = dir.path().join("Rivet");
@@ -161,7 +226,8 @@ fn failed_writes_do_not_leave_partial_samples_or_change_a_decision() -> Result<(
 #[test]
 fn unsupported_or_damaged_libraries_are_not_reinitialized() -> Result<()> {
     for change in [
-        "PRAGMA user_version = 3",
+        "PRAGMA user_version = 4",
+        "DROP TABLE local_results",
         "PRAGMA user_version = 1",
         "PRAGMA user_version = -1",
         "PRAGMA application_id = 0",

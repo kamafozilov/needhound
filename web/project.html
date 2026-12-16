@@ -73,26 +73,67 @@
           <div id="destinations">
             <button id="codex">Review for Codex</button>
             <button id="cli">Review for CLI</button>
+            <button id="report">Codex with return tool</button>
           </div>
+          <p>The return tool needs a second approval to save one result. Keep each observation you want to cite on its own unchanged line.</p>
           <p id="invalid" role="alert" hidden></p>
         </section>
       </div>
       <div id="pair" hidden>
-        <h2 id="recipient"></h2>
-        <p id="instructions"></p>
-        <code id="command"></code>
-        <section>
+        <div id="setup">
+          <h2 id="recipient"></h2>
+          <p id="instructions"></p>
+          <code id="command"></code>
+        </div>
+        <section id="check">
           <h3>Verify the connection</h3>
           <p id="verify"></p>
           <code id="processes">ps -C needhound,codex -o pid,ppid,comm</code>
-          <p id="connection" role="status"></p>
         </section>
-        <section>
+        <p id="connection" role="status"></p>
+        <section id="read">
           <h3>Read-only scope</h3>
           <p id="permission"></p>
           <p>No file access through this connection. Revoking access cannot recall data already released.</p>
         </section>
+        <section id="return" hidden>
+          <h3 id="return-title">Allow one result?</h3>
+          <p id="eligible"></p>
+          <p id="retention"></p>
+          <p>No access to other results, files or decisions. The original five-minute limit still applies.</p>
+          <button id="allow-return">Allow one result</button>
+        </section>
       </div>
+      <div id="archive" hidden>
+        <h2>Project results</h2>
+        <p>Stored locally. No folder read or agent connection.</p>
+        <div id="history"></div>
+        <button id="export">Review for CLI</button>
+      </div>
+      <div id="result" hidden>
+        <p id="recorded"></p>
+        <h2 id="title"></h2>
+        <p id="idea-id" hidden></p>
+        <section id="observations">
+          <h3>Reviewed observations</h3>
+          <div id="citations"></div>
+        </section>
+        <section>
+          <h3 id="claims"></h3>
+          <p id="trigger"></p>
+          <p id="suggestion"></p>
+        </section>
+        <section id="comparison">
+          <h3>Closest alternative · Agent claim</h3>
+          <p id="existing"></p>
+          <h3>Remaining gap · Agent claim</h3>
+          <p id="remaining"></p>
+        </section>
+      </div>
+      <section id="offline" hidden>
+        <h3>Reopen offline or share with CLI</h3>
+        <code id="reopen"></code>
+      </section>
     </div>
   </main>
   <aside hidden>

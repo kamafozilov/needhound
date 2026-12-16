@@ -22,18 +22,20 @@ mod project;
 #[cfg(test)]
 mod tests;
 
-pub fn serve(path: Option<&std::path::Path>) -> Result<()> {
+pub fn serve(path: Option<&std::path::Path>, results: Option<&str>) -> Result<()> {
     let home = env::home_dir().context("Cannot find your home directory")?;
     let directory = home.join(".needhound");
     let socket = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     socket.set_nonblocking(true)?;
     let host = socket.local_addr()?.to_string();
-    let app = match path {
+    let app = match (path, results) {
         #[cfg(target_os = "linux")]
-        Some(path) => project::router(&host, path, directory)?,
+        (Some(path), _) => project::router(&host, path, directory)?,
+        #[cfg(target_os = "linux")]
+        (_, Some(id)) => project::results(&host, id, directory)?,
         #[cfg(not(target_os = "linux"))]
-        Some(_) => anyhow::bail!("Local project review requires Linux"),
-        None => {
+        (Some(_), _) | (_, Some(_)) => anyhow::bail!("Local projects require Linux"),
+        (None, None) => {
             let mut library = Library::open(&directory)?;
             library.seed_sample()?;
             router(&host, library)?

@@ -1,6 +1,6 @@
 # NeedHound product spec
 
-This is the plan, not a list of shipped features. The [sample library](../README.md#open-the-sample-library) and [offline demo](../README.md#try-the-offline-demo) use fixed examples. The [Linux folder preview](../README.md#preview-one-local-project) supports optional read-only sharing, not recommendation intake.
+This is the plan, not a list of shipped features. The [sample library](../README.md#open-the-sample-library) and [offline demo](../README.md#try-the-offline-demo) use fixed examples. The Linux folder preview supports optional read-only sharing and a [separately approved result](../README.md#allow-one-result). Live recommendation quality is unverified.
 
 NeedHound helps a developer decide **what is worth building and why**. It runs on their computer and opens a desktop web app on localhost. Opening the app reads the local library. It does not scan projects, contact outside services or require an account with NeedHound.
 

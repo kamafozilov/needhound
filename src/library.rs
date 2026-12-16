@@ -6,6 +6,9 @@ use serde::Serialize;
 
 use crate::{Recommendation, demo};
 
+mod results;
+pub use results::{LocalResult, Outcome};
+
 #[cfg(test)]
 mod tests;
 
@@ -46,7 +49,7 @@ pub struct Library {
 }
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"NHND");
-const VERSION: i32 = 2;
+const VERSION: i32 = 3;
 const SCHEMA_V1: [&str; 3] = [
     "CREATE TABLE projects (
         id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
@@ -70,6 +73,15 @@ const LOCAL_LINKS: &str = "CREATE TABLE local_links (
         root TEXT NOT NULL,
         files TEXT NOT NULL CHECK (json_valid(files))
     ) STRICT";
+const LOCAL_RESULTS: &str = "CREATE TABLE local_results (
+        project_id TEXT NOT NULL REFERENCES local_links(project_id),
+        fingerprint BLOB NOT NULL,
+        recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        idea_id TEXT UNIQUE REFERENCES ideas(id),
+        reason TEXT,
+        CHECK ((idea_id IS NULL) != (reason IS NULL)),
+        PRIMARY KEY (project_id, fingerprint)
+    ) STRICT";
 
 fn initialize(db: &mut Connection) -> Result<()> {
     db.pragma_update(None, "foreign_keys", true)?;
@@ -88,13 +100,16 @@ fn initialize(db: &mut Connection) -> Result<()> {
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
     } else {
         ensure!(
-            matches!(version, 1 | VERSION),
+            (1..=VERSION).contains(&version),
             "Unsupported library version: {version}"
         );
         ensure!(app == APPLICATION_ID, "Not a NeedHound library");
         let mut schema = SCHEMA_V1.to_vec();
-        if version == VERSION {
+        if version >= 2 {
             schema.push(LOCAL_LINKS);
+        }
+        if version >= 3 {
+            schema.push(LOCAL_RESULTS);
         }
         let definitions = tx
             .prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")?
@@ -106,8 +121,11 @@ fn initialize(db: &mut Connection) -> Result<()> {
             "Invalid library schema"
         );
     }
-    if version < VERSION {
+    if version < 2 {
         tx.execute_batch(LOCAL_LINKS)?;
+    }
+    if version < 3 {
+        tx.execute_batch(LOCAL_RESULTS)?;
         tx.pragma_update(None, "user_version", VERSION)?;
     }
     tx.commit()?;

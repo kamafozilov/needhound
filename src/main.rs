@@ -25,7 +25,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Serve the desktop app on this computer
-    #[command(group(clap::ArgGroup::new("source").required(true).args(["sample", "project"])))]
+    #[command(group(clap::ArgGroup::new("source").required(true).args(["sample", "project", "results"])))]
     Serve {
         /// Load the fictional example in the local application library
         #[arg(long)]
@@ -33,13 +33,24 @@ enum Command {
         /// Review one absolute project folder in your browser (Linux only)
         #[arg(long)]
         project: Option<std::path::PathBuf>,
+        /// Open recorded results for a project ID without reading the folder (Linux only)
+        #[arg(long, value_name = "PROJECT_ID")]
+        results: Option<String>,
     },
-    /// Run the read-only stdio MCP bridge for a local review
+    /// Run the stdio MCP bridge for a local review
     #[cfg(target_os = "linux")]
-    Mcp { channel: u64 },
+    Mcp {
+        channel: u64,
+        /// Offer a return tool. Saving a result still requires separate browser approval.
+        #[arg(long)]
+        report: bool,
+    },
     /// Wait for browser approval and print the reviewed JSON once
     #[cfg(target_os = "linux")]
     Context { channel: u64 },
+    /// Print one stored result after browser approval
+    #[cfg(target_os = "linux")]
+    Result { channel: u64 },
     /// Create an isolated library in the current directory
     Init {
         /// Use synthetic issues, alternative documentation and model replies
@@ -61,11 +72,22 @@ fn main() -> Result<()> {
         println!("Offline demo: all reports, links and model replies are fictional.");
     }
     match cli.command {
-        Command::Serve { project, .. } => web::serve(project.as_deref())?,
+        Command::Serve {
+            project, results, ..
+        } => web::serve(project.as_deref(), results.as_deref())?,
         #[cfg(target_os = "linux")]
-        Command::Mcp { channel } => agent::run(channel, agent::Recipient::Codex)?,
+        Command::Mcp { channel, report } => agent::run(
+            channel,
+            if report {
+                agent::Recipient::Report
+            } else {
+                agent::Recipient::Codex
+            },
+        )?,
         #[cfg(target_os = "linux")]
         Command::Context { channel } => agent::run(channel, agent::Recipient::Cli)?,
+        #[cfg(target_os = "linux")]
+        Command::Result { channel } => agent::run(channel, agent::Recipient::Result)?,
         Command::Init { .. } => {
             fs::create_dir(DIRECTORY).with_context(|| {
                 format!("Cannot create {DIRECTORY}. If it exists, run needhound scan or use a clean directory")

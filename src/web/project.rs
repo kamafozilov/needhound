@@ -6,23 +6,26 @@ use std::{
 };
 
 use anyhow::ensure;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
 
 use super::{
     ApiResult, Arc, FAILURE, Json, Library, Mutex, Result, Router, State, StatusCode, application,
     get, task,
 };
 use crate::{
-    agent::{Approval, Context, Offer, Recipient, Status},
+    agent::{Approval, Context, Link, Offer, Recipient, ReturnApproval, Status},
     local::{Review, Snapshot},
 };
 
 struct Project {
     review: Mutex<Option<Review>>,
     directory: PathBuf,
-    link: Mutex<Option<String>>,
-    offer: Mutex<Option<Offer>>,
+    link: Mutex<Option<Link>>,
+    offer: Slot<Context>,
 }
+
+type Slot<T> = Arc<Mutex<Option<Offer<T>>>>;
 
 fn private_library(directory: &Path) -> Result<Library> {
     let owner = rustix::process::geteuid().as_raw();
@@ -57,22 +60,69 @@ pub(super) fn router(host: &str, path: &Path, directory: PathBuf) -> Result<Rout
         review: Mutex::new(Some(Review::prepare(path)?)),
         directory,
         link: Mutex::new(None),
-        offer: Mutex::new(None),
+        offer: Slot::default(),
     };
+    let slot = project.offer.clone();
     let api = Router::new()
         .route("/project", get(scope).post(approve).delete(cancel))
         .route(
+            "/return",
+            axum::routing::put(allow_return).layer(axum::extract::DefaultBodyLimit::max(16384)),
+        )
+        .route(
             "/share",
-            get(status)
-                .post(prepare)
-                .put(release)
-                .delete(revoke)
-                .layer(axum::extract::DefaultBodyLimit::max(16384)),
+            axum::routing::post(prepare).layer(axum::extract::DefaultBodyLimit::max(16384)),
         )
         .with_state(Arc::new(project));
+    page(host, api, slot)
+}
+
+pub(super) fn results(host: &str, id: &str, directory: PathBuf) -> Result<Router> {
+    ensure!(
+        id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()),
+        "Invalid project ID"
+    );
+    let results = private_library(&directory)?.results(id)?;
+    ensure!(!results.is_empty(), "No recorded results for this project");
+    let results = Arc::new(
+        results
+            .iter()
+            .map(needhound::LocalResult::view)
+            .collect::<Vec<_>>(),
+    );
+    let slot = Slot::default();
+    let api = Router::new()
+        .route(
+            "/project",
+            get({
+                let results = results.clone();
+                async move || Json(serde_json::json!({"results": *results}))
+            }),
+        )
+        .route(
+            "/share",
+            axum::routing::post(export).layer(axum::extract::DefaultBodyLimit::max(16384)),
+        )
+        .with_state((results, slot.clone()));
+    page(host, api, slot)
+}
+
+fn page<T>(host: &str, api: Router, slot: Slot<T>) -> Result<Router>
+where
+    T: DeserializeOwned + Serialize + PartialEq + Send + 'static,
+{
+    let sharing = Router::new()
+        .route(
+            "/share",
+            get(status::<T>)
+                .put(release::<T>)
+                .delete(revoke::<T>)
+                .layer(axum::extract::DefaultBodyLimit::max(16384)),
+        )
+        .with_state(slot);
     application(
         host,
-        api,
+        api.merge(sharing),
         include_str!("../../web/project.html"),
         include_str!("../../web/project.js"),
     )
@@ -129,13 +179,16 @@ async fn approve(
             None
         } else {
             let mut library = private_library(&project.directory).map_err(|_| FAILURE)?;
-            Some(
-                library
-                    .link_folder(&snapshot.identity, &snapshot.root, &snapshot.used)
-                    .map_err(|_| FAILURE)?,
-            )
+            let id = library
+                .link_folder(&snapshot.identity, &snapshot.root, &snapshot.used)
+                .map_err(|_| FAILURE)?;
+            *project.link.lock().map_err(|_| FAILURE)? = Some(Link {
+                id: id.clone(),
+                facts: snapshot.facts.clone(),
+                library: Arc::new(Mutex::new(library)),
+            });
+            Some(id)
         };
-        *project.link.lock().map_err(|_| FAILURE)? = project_id.clone();
         Ok(Json(Preview {
             project_id,
             snapshot,
@@ -147,21 +200,45 @@ async fn approve(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Proposal {
+struct Proposal<T> {
     recipient: Recipient,
-    context: Context,
+    context: T,
 }
 
 async fn prepare(
     State(project): State<Arc<Project>>,
-    Json(proposal): Json<Proposal>,
+    Json(proposal): Json<Proposal<Context>>,
 ) -> ApiResult<Json<Status>> {
-    if project.link.lock().map_err(|_| FAILURE)?.as_ref() != Some(&proposal.context.project_id)
+    if project
+        .link
+        .lock()
+        .map_err(|_| FAILURE)?
+        .as_ref()
+        .map(|link| &link.id)
+        != Some(&proposal.context.project_id)
+        || proposal.recipient == Recipient::Result
         || !proposal.context.valid()
     {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let mut slot = project.offer.lock().map_err(|_| FAILURE)?;
+    start(&project.offer, proposal)
+}
+
+async fn export(
+    State((results, slot)): State<(Arc<Vec<Value>>, Slot<Value>)>,
+    Json(proposal): Json<Proposal<Value>>,
+) -> ApiResult<Json<Status>> {
+    if proposal.recipient != Recipient::Result || !results.contains(&proposal.context) {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    start(&slot, proposal)
+}
+
+fn start<T: Serialize + PartialEq>(
+    slot: &Slot<T>,
+    proposal: Proposal<T>,
+) -> ApiResult<Json<Status>> {
+    let mut slot = slot.lock().map_err(|_| FAILURE)?;
     if slot.is_some() {
         return Err(StatusCode::CONFLICT);
     }
@@ -171,20 +248,33 @@ async fn prepare(
     Ok(Json(status))
 }
 
-async fn status(State(project): State<Arc<Project>>) -> ApiResult<Json<Status>> {
-    let slot = project.offer.lock().map_err(|_| FAILURE)?;
+async fn status<T: Serialize + PartialEq>(State(slot): State<Slot<T>>) -> ApiResult<Json<Status>> {
+    let slot = slot.lock().map_err(|_| FAILURE)?;
     Ok(Json(slot.as_ref().ok_or(StatusCode::GONE)?.status()))
 }
 
-async fn release(
-    State(project): State<Arc<Project>>,
-    Json(approval): Json<Approval>,
+async fn release<T: Serialize + PartialEq>(
+    State(slot): State<Slot<T>>,
+    Json(approval): Json<Approval<T>>,
 ) -> ApiResult<Json<Status>> {
-    let slot = project.offer.lock().map_err(|_| FAILURE)?;
+    let slot = slot.lock().map_err(|_| FAILURE)?;
     let offer = slot.as_ref().ok_or(StatusCode::GONE)?;
     if !offer.release(approval) {
         return Err(StatusCode::CONFLICT);
     }
+    Ok(Json(offer.status()))
+}
+
+async fn allow_return(
+    State(project): State<Arc<Project>>,
+    Json(request): Json<ReturnApproval>,
+) -> ApiResult<Json<Status>> {
+    let link = project.link.lock().map_err(|_| FAILURE)?;
+    let slot = project.offer.lock().map_err(|_| FAILURE)?;
+    let offer = slot.as_ref().ok_or(StatusCode::GONE)?;
+    offer
+        .allow_return(request, link.as_ref().ok_or(StatusCode::GONE)?)
+        .map_err(|_| StatusCode::CONFLICT)?;
     Ok(Json(offer.status()))
 }
 
@@ -194,11 +284,11 @@ struct Revocation {
     channel: String,
 }
 
-async fn revoke(
-    State(project): State<Arc<Project>>,
+async fn revoke<T: Serialize + PartialEq>(
+    State(slot): State<Slot<T>>,
     Json(request): Json<Revocation>,
 ) -> ApiResult<StatusCode> {
-    let mut slot = project.offer.lock().map_err(|_| FAILURE)?;
+    let mut slot = slot.lock().map_err(|_| FAILURE)?;
     if slot.as_ref().ok_or(StatusCode::GONE)?.status().channel != request.channel {
         return Err(StatusCode::CONFLICT);
     }
