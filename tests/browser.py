@@ -321,9 +321,9 @@ def verify_return(browser, output, width, height):
         idea = dict(kind="recommendation", title="Compare <b>cache</b> inputs",
                     trigger="CI cache misses may be difficult to diagnose.",
                     proposal="Compare keys between runs.", alternative="Build logs",
-                    existing_capability="Logs show a miss.", gap="No comparison of inputs.",
+                    existing_capability="Logs show a miss.", gap="입력값 비교가 없습니다.",
                     evidence_ids=["README.md"])
-        missing = dict(kind="insufficient_evidence", reason="The draft needs a measured baseline.")
+        missing = dict(kind="insufficient_evidence", reason="O‘lchovlar yetarli emas.")
         for launch in range(3):
             with app(*args, "--project", root) as (page, url):
                 page.goto(url)
@@ -373,11 +373,15 @@ def verify_return(browser, output, width, height):
                     for bad in [dict(idea, evidence_ids=ids) for ids in
                                 [[], ["package.json"], ["README.md", "README.md"], ["unknown"]]]:
                         send(key, bad)
-                    for bad in [dict(idea, gap=" "), dict(idea, status="closed"), dict(idea, project_id=project),
+                    for bad in [dict(idea, gap=" "), dict(idea, gap="\u2800"), dict(missing, reason="\u3164"),
+                                dict(idea, status="closed"), dict(idea, project_id=project),
                                 dict(idea, title="a" * 161), dict(idea, alternative=""),
                                 dict(missing, reason="\U000e0100"), dict(missing, reason="\x1b[1m"),
                                 dict(missing, path="README.md"), {"kind": "insufficient_evidence"}]:
                         send(key, bad)
+                    with sqlite3.connect(db) as con:
+                        for table in ["local_results", "ideas"]:
+                            assert con.execute(f"SELECT count(*) FROM {table}").fetchone() == (int(launch > 0),)
                     if launch == 1:
                         send(key, dict(idea, title="Replacement"))
                         expect(page.locator("#return-title")).to_have_text("Different result rejected")
@@ -392,6 +396,7 @@ def verify_return(browser, output, width, height):
                         send(key, idea, True)
                         send(key, missing)
                         expect(page.locator("#title")).to_have_text(idea["title"])
+                        expect(page.locator("#remaining")).to_have_text(idea["gap"])
                         assert not page.locator("#title b").count()
                         expect(page.locator("#citations")).to_have_text(fact)
                         current = page.locator("#idea-id").text_content()

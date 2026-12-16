@@ -105,14 +105,32 @@ enum Reply {
     },
 }
 
+fn visible_content(c: char) -> bool {
+    use GeneralCategory::*;
+    let filler = matches!(
+        c,
+        '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}'
+    );
+    !filler
+        && matches!(
+            get_general_category(c),
+            UppercaseLetter
+                | LowercaseLetter
+                | TitlecaseLetter
+                | ModifierLetter
+                | OtherLetter
+                | DecimalNumber
+                | LetterNumber
+                | OtherNumber
+                | OtherSymbol
+                | MathSymbol
+        )
+}
+
 fn text(value: String, limit: usize) -> Result<String> {
     ensure!(
         value.len() <= limit
-            && value.chars().any(|c| c.is_alphanumeric()
-                || matches!(
-                    get_general_category(c),
-                    GeneralCategory::OtherSymbol | GeneralCategory::MathSymbol
-                ))
+            && value.chars().any(visible_content)
             && !value
                 .chars()
                 .any(|c| matches!(c, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}'))

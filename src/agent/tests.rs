@@ -39,6 +39,8 @@ async fn only_a_complete_cited_reply_can_create_an_idea() -> Result<()> {
         ("evidence_ids", json!(["other"])),
         ("evidence_ids", json!([])),
         ("alternative", json!(" ")),
+        ("gap", json!("\u{2800}")),
+        ("title", json!(" \u{115f}\u{1160}\u{3164}\u{ffa0}\u{2800} ")),
         ("gap", json!("\u{e0100}")),
         ("existing_capability", json!("\u{202e}hidden")),
         ("proposal", json!("a".repeat(1025))),
@@ -53,7 +55,23 @@ async fn only_a_complete_cited_reply_can_create_an_idea() -> Result<()> {
                 .is_none()
         );
     }
+    let blank_reason = json!({
+        "review_id":grant["review_id"],
+        "result":{"kind":"insufficient_evidence","reason":"\u{3164}"}
+    });
+    assert!(
+        submit(&mut bridge, &serde_json::to_vec(&blank_reason)?)
+            .await?
+            .is_none()
+    );
     assert!(link.library.lock().unwrap().results(&id)?.is_empty());
+    assert!(
+        link.library
+            .lock()
+            .unwrap()
+            .ideas(needhound::Scope::Personal)?
+            .is_empty()
+    );
     for _ in 0..2 {
         assert_eq!(
             submit(&mut bridge, &serde_json::to_vec(&reply)?)
