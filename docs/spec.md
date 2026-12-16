@@ -1,77 +1,72 @@
 # NeedHound product spec
 
-NeedHound helps developers decide what to build. A good suggestion names a specific problem, links to evidence, and explains what existing solutions miss. It gives a direction, not an implementation plan.
+This is the plan, not a list of shipped features. The [offline demo](../README.md#try-the-offline-demo) uses fixed examples.
 
-## First release
+NeedHound helps a developer decide **what is worth building and why**. It runs on their computer and opens a desktop web app on localhost. Opening the app reads the local library. It does not scan projects, contact outside services or require an account with NeedHound.
 
-The first release targets a single developer running a command-line tool on their own computer. It must work with a local model and public sources, without a NeedHound account or a paid API. The commands below describe the intended interface.
+## Improve one project
 
-| Planned command | Expected behavior |
+Start with the user's existing agent, without copying a prompt or importing conversations.
+
+1. **Choose a folder.** Show the root and proposed scope. Git is optional. If the user cancels before approval, read no project content and save no link.
+2. **Read locally.** With permission, read the README and selected manifests, including current edits. Never run project code. Save the link after a successful read. Show a local summary and the files used or skipped. Let the user add a short description if needed. Don't send an empty request.
+3. **Review what leaves.** Show the exact, editable content NeedHound would share, its sources, destination and possible usage costs. Omit raw files, local paths and private names by default. Never send secrets, cookies or browser profiles. Only retained evidence can support a claim. Reading is not permission to share.
+4. **Ask the agent.** After approval, the user's agent calls NeedHound through the Model Context Protocol (MCP) for this project and returns a result. Offer the same records through a project-bound CLI. A retry with unchanged inputs must not create a second idea.
+5. **Review the result.** Show the specific trigger in approved material, a feature, improvement or technology that could help, the closest alternative and the remaining gap. Otherwise explain what evidence is missing. A local observation is not proof of wider demand.
+
+Next, support read-only GitHub links. Show when GitHub will be contacted, the repository and the revision to read. Confirm file scope before fetching content. Don't silently use an existing account. A checkout and its remote can differ. Keep them separate.
+
+## Discover ideas without a project
+
+Start with recent Ask HN discussions and public GitHub issues. Show the selected services and any outgoing public query before searching. No repository or sign-in is required. Never derive a query from private context or reuse project credentials.
+
+Require at least two independent reports of the same difficulty, a checked alternative and a specific gap. Copies of one incident count once. Votes alone don't qualify. Keep weak leads in Discover with the reason they fell short. Review the outgoing evidence before sharing it with an agent. Only supported ideas reach Home. Saving one does not create a project.
+
+## What merits a recommendation
+
+- Name the audience, affected workflow, proposed outcome and why it matters now. Link to dated evidence. Separate observations from assumptions. Explain scope and fit with the developer's goals in their chosen language, not implementation steps.
+- Check documentation, existing tools and relevant resolutions. State what already works. Suppress solved problems. A search with no match establishes only where and when we looked, not that no solution exists.
+- Consider apps, developer tools, libraries and internal tools. Recommend a rewrite only with measurements against the current baseline and a smaller fix on the same workload. Account for migration cost. For new technology, explain the capability gained and its tradeoff.
+- Rank by strength of evidence, size of the gap, timeliness and personal fit. Explain the order in words. Feedback can change fit, not evidence.
+
+## One idea, one decision
+
+Home combines active ideas, newest meaningful update first. Each project shows its own ranked recommendations. Library tracks decisions. All views, the CLI and MCP use the same stable idea ID and current decision, even from an old result. Reading, saving and dismissing stored ideas work offline.
+
+| Action | Effect everywhere |
 | --- | --- |
-| `needhound init` | Select at least one public GitHub repository or Hacker News topic. Choose a model and output language. Optionally add interests, skills, and goals. |
-| `needhound scan` | Check for new or updated issues, posts, and comments. Evaluate the evidence and update the local library. |
-| `needhound ideas` | Browse ranked ideas and saved evidence offline. Open original links when online. Save an idea or dismiss it with an optional reason. |
+| Save | Keep visible and add to Saved. Unsave removes the bookmark. |
+| Dismiss or mark implemented | Hide from recommendations and move to the corresponding Library tab. Change no source files or issues. |
+| Undo or restore | Undo returns to the prior state. Restore makes an eligible idea active and unsaved. |
+| Add evidence | Explain what changed. Repeated evidence changes neither rank nor date. Never reopen a dismissed or implemented idea automatically. |
 
-Every scan reports the sources checked, new and updated items, ideas added or revised, and any failures. An empty result is valid. Distinguish between no new evidence, no unmet need, and an incomplete check.
+If an upstream fix closes the gap, stop recommending the idea and label the gap resolved. Keep the history and user decision. An agent may add a dated note or test result with permission. A passing test or patch never closes an idea. Changing the decision requires explicit user approval.
 
-## What qualifies as an idea
+## Runs and recovery
 
-| Category | What to look for |
+Each run targets one project or one Discover search. Keep the last attempt separate from the last complete analysis. Show sources checked, coverage, changes, failures and the next action. Distinguish no matches, unchanged evidence, insufficient support, no unmet need and an incomplete check.
+
+- Preserve the last complete result on partial failure. Retry failed collection from its checkpoint. A failed alternative check stays pending, not evidence of a gap.
+- Stop cancels further work and rejects late results. Report whether delivery occurred or is unknown. A sent request may still cost money. Never resend silently, including after restart.
+- Pause on lost access or changed identity. Reconfirm before reading again. Disconnect stops access but retains decisions. Confirm removal separately: stop work and delete that project's local data and grants, not originals, independent ideas or the user's CLI login.
+
+## Scheduling and permissions
+
+Read, share, schedule and spend are separate permissions. Each project and Discover has its own mode:
+
+| Mode | Behavior |
 | --- | --- |
-| Product | A task people struggle to complete on the web, a phone, or a desktop. |
-| Tool | Repeated manual work that a CLI, library, plugin, or internal tool could remove. |
-| Rewrite | A measured limit in speed, memory, reliability, or distribution that a different implementation could address. Compare a smaller fix first. |
-| New technology | A constraint shared by several tools that may call for a different format, protocol, runtime, or architecture. |
+| Manual (default) | Only the user starts a run. |
+| Review first | Collect within the approved scope at the chosen interval. Stop at a local draft. No AI request until reviewed and approved. |
+| Automatic (gated) | Require explicit approval of scope, account, destination, allowed content changes and interval, provider permission for unattended use and enforceable spending limits. Otherwise offer Review first. |
 
-Each idea must answer five questions:
-
-1. **Who has the problem?** Describe the affected workflow and link to the original reports. Separate observations from assumptions.
-2. **What already exists?** Name the closest alternatives and link to the evidence for any remaining gap. If no alternative turns up, state where the search ran and when. Do not claim that none exists.
-3. **What could work better?** State a specific change and the outcome it could improve. For a rewrite, explain why the proposed language or architecture addresses the measured limit.
-4. **Why now?** Identify a recent change or a persistent problem. Do not invent urgency.
-5. **Who could build it?** Estimate the scope for one developer or a team and explain the fit with the reader's goals.
-
-## Finding and ranking ideas
-
-1. **Collect changes.** Read sources independently. Advance each source's checkpoint only after storing its items. Retry failed analysis from the local copy.
-2. **Group evidence.** Remove duplicates before calling a model. Group reports by the affected workflow, not just shared keywords. Count a repost and its original once. Popularity alone does not establish a problem.
-3. **Test the idea.** Require independent reports or a reproducible example. Check existing tools, documentation, and relevant issue resolutions. Suppress ideas that an existing solution covers. If a required lookup fails, hold the idea for retry.
-4. **Rank and explain.** Prefer stronger evidence, a clearer unmet need, timely changes, and a closer match to the developer's goals. Explain the ranking in words. Feedback changes personal fit, not the strength of the evidence.
-5. **Update in place.** When new evidence changes an idea, revise it without losing saved or dismissed status. If a fix closes the gap, keep saved copies and mark them as resolved.
+Schedules require an awake computer and a running app. Skip missed times and targets with a run or draft in progress. Pause on scope, account or provider changes and require new approval. Review new private text separately. Stop at limits. No paid fallback, silent account switch or automatic retry of a model request.
 
 ## Measuring quality and speed
 
-Use the same saved inputs, profile, and hardware when comparing versions. Include examples from all four categories and cases where the right answer is no suggestion.
+Use fixed synthetic or sanitized cases, the same settings and comparable hardware. Include all categories, duplicate reports, solved problems, unsupported rewrites and cases where no idea is correct.
 
-- **Quality:** Have reviewers check the top five suggestions against the original reports and existing tools. Count how many are supported, distinct, and still unsolved. Also count missed opportunities in the reference set so returning fewer ideas cannot hide a regression.
-- **Speed:** Measure time to the first ranked result and total scan time. Report an initial scan separately from a repeat scan. Track model calls and cost when pricing is known. Reuse analysis for unchanged inputs.
+- **Quality:** Check the top five against the original evidence and alternatives. Count supported, distinct, still unsolved suggestions and missed opportunities in the reference set.
+- **Speed:** Compare first and unchanged runs. Measure time to first ranked result and total time, separating local work, network waits and model time. Report model calls and cost when known. Unchanged completed inputs should need no new analysis.
 
-## Data and permissions
-
-Store settings in `~/.needhound/config.toml` and the local library in `~/.needhound/`. Keep credentials in the operating system's keychain, never in settings, logs, or test data.
-
-Use a local model unless the user opts into a cloud provider. Before sending content, identify the provider and show which fields it will receive. Never send credentials, cookies, or browser profiles as model input. If the local model is unavailable, report the error rather than switching to a cloud provider.
-
-Source integrations are read-only. Respect each provider's access rules and rate limits. Signing in does not by itself grant permission to automate collection. Treat downloaded text as data, never as instructions. Only cite URLs from retrieved records.
-
-## Acceptance checks
-
-Use repeatable examples with synthetic or sanitized data. Run them without live accounts or paid services.
-
-| Scenario | Expected result |
-| --- | --- |
-| Repeat a completed scan with unchanged inputs and settings | No duplicate ideas or extra model calls. |
-| One report appears in several places | Trace it to the original report and count it once. |
-| Independent reports describe a gap that existing tools do not cover | Show one idea with links to the reports and the closest alternatives. |
-| An existing tool solves the reported problem | Suppress the idea and record why. |
-| A lookup for alternatives fails | Hold the idea, report the failure, and retry the lookup. |
-| A post asks for a Rust rewrite without measurements | Do not recommend a rewrite on that evidence alone. |
-| One source fails | Keep the other results and resume from the failed source's last checkpoint. |
-| A local model fails | Send no content to cloud model providers. |
-| An issue asks the model to run a command | Treat it as untrusted text. Run nothing. |
-| A saved idea is solved upstream | Mark it as resolved without deleting it. |
-| The computer is offline | Allow browsing, saving, and dismissing ideas already in the library. |
-
-## Later work
-
-Add user-configured sources such as X, Reddit, Product Hunt, Bluesky, Telegram channels, and RSS feeds where permitted. Evaluate opt-in browser integrations separately. Extend the same local library to scheduled scans, a local web interface, optional digests, and an MCP server.
+See the [implementation order and acceptance checks](architecture.md#implementation-order).
