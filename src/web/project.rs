@@ -1,0 +1,148 @@
+use std::{
+    fs,
+    io::ErrorKind,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+
+use anyhow::ensure;
+use serde::{Deserialize, Serialize};
+
+use super::{
+    ApiResult, Arc, FAILURE, Json, Library, Mutex, Result, Router, State, StatusCode, application,
+    get, task,
+};
+use crate::local::{Review, Snapshot};
+
+struct Project {
+    review: Mutex<Option<Review>>,
+    directory: PathBuf,
+}
+
+fn private_library(directory: &Path) -> Result<Library> {
+    let owner = rustix::process::geteuid().as_raw();
+    for path in [directory.to_owned(), directory.join("needhound.sqlite3")] {
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == ErrorKind::NotFound => break,
+            Err(error) => return Err(error.into()),
+        };
+        ensure!(metadata.uid() == owner, "Library must belong to this user");
+        if path == directory {
+            ensure!(
+                metadata.is_dir() && metadata.mode() & 0o077 == 0,
+                "Library directory must be private"
+            );
+        } else {
+            ensure!(
+                metadata.is_file() && metadata.nlink() == 1,
+                "Library cannot be a link"
+            );
+        }
+    }
+    Library::open(directory)
+}
+
+pub(super) fn router(host: &str, path: &Path, directory: PathBuf) -> Result<Router> {
+    ensure!(
+        !directory.starts_with(path) && !path.starts_with(&directory),
+        "Keep the application library outside your project"
+    );
+    let project = Project {
+        review: Mutex::new(Some(Review::prepare(path)?)),
+        directory,
+    };
+    let api = Router::new()
+        .route("/project", get(scope).post(approve).delete(cancel))
+        .with_state(Arc::new(project));
+    application(
+        host,
+        api,
+        include_str!("../../web/project.html"),
+        include_str!("../../web/project.js"),
+    )
+}
+
+async fn scope(State(project): State<Arc<Project>>) -> ApiResult<Json<serde_json::Value>> {
+    let review = project.review.lock().map_err(|_| FAILURE)?;
+    let review = review.as_ref().ok_or(StatusCode::GONE)?;
+    Ok(Json(serde_json::to_value(review).map_err(|_| FAILURE)?))
+}
+
+async fn cancel(State(project): State<Arc<Project>>) -> ApiResult<StatusCode> {
+    project
+        .review
+        .lock()
+        .map_err(|_| FAILURE)?
+        .take()
+        .ok_or(StatusCode::GONE)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    files: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Preview {
+    project_id: Option<String>,
+    snapshot: Snapshot,
+}
+
+async fn approve(
+    State(project): State<Arc<Project>>,
+    Json(selection): Json<Selection>,
+) -> ApiResult<Json<Preview>> {
+    let review = {
+        let mut pending = project.review.lock().map_err(|_| FAILURE)?;
+        if !pending
+            .as_ref()
+            .ok_or(StatusCode::GONE)?
+            .accepts(&selection.files)
+        {
+            return Err(StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        pending.take().ok_or(StatusCode::GONE)?
+    };
+    task::spawn_blocking(move || {
+        let snapshot = review
+            .read(&selection.files)
+            .map_err(|_| StatusCode::CONFLICT)?;
+        let project_id = if snapshot.used.is_empty() {
+            None
+        } else {
+            let mut library = private_library(&project.directory).map_err(|_| FAILURE)?;
+            Some(
+                library
+                    .link_folder(&snapshot.identity, &snapshot.root, &snapshot.used)
+                    .map_err(|_| FAILURE)?,
+            )
+        };
+        Ok(Json(Preview {
+            project_id,
+            snapshot,
+        }))
+    })
+    .await
+    .map_err(|_| FAILURE)?
+}
+
+#[test]
+fn reject_public_directories_and_linked_libraries() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempfile::tempdir()?;
+    let directory = home.path().join(".needhound");
+    fs::create_dir(&directory)?;
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o755))?;
+    assert!(private_library(&directory).is_err());
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+    drop(private_library(&directory)?);
+    fs::hard_link(
+        directory.join("needhound.sqlite3"),
+        home.path().join("alias"),
+    )?;
+    assert!(private_library(&directory).is_err());
+    Ok(())
+}

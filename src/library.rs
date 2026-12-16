@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 
 use anyhow::{Context, Result, ensure};
-use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::Serialize;
 
 use crate::{Recommendation, demo};
@@ -46,7 +46,7 @@ pub struct Library {
 }
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"NHND");
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 const SCHEMA_V1: [&str; 3] = [
     "CREATE TABLE projects (
         id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
@@ -64,6 +64,12 @@ const SCHEMA_V1: [&str; 3] = [
         saved INTEGER NOT NULL CHECK (saved IN (0, 1))
     ) STRICT",
 ];
+const LOCAL_LINKS: &str = "CREATE TABLE local_links (
+        identity TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL UNIQUE REFERENCES projects(id),
+        root TEXT NOT NULL,
+        files TEXT NOT NULL CHECK (json_valid(files))
+    ) STRICT";
 
 fn initialize(db: &mut Connection) -> Result<()> {
     db.pragma_update(None, "foreign_keys", true)?;
@@ -80,21 +86,29 @@ fn initialize(db: &mut Connection) -> Result<()> {
             tx.execute_batch(sql)?;
         }
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-        tx.pragma_update(None, "user_version", VERSION)?;
     } else {
-        ensure!(version == VERSION, "Unsupported library version: {version}");
+        ensure!(
+            matches!(version, 1 | VERSION),
+            "Unsupported library version: {version}"
+        );
         ensure!(app == APPLICATION_ID, "Not a NeedHound library");
+        let mut schema = SCHEMA_V1.to_vec();
+        if version == VERSION {
+            schema.push(LOCAL_LINKS);
+        }
         let definitions = tx
             .prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")?
             .query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         ensure!(
-            definitions.len() == SCHEMA_V1.len()
-                && definitions
-                    .iter()
-                    .all(|sql| SCHEMA_V1.contains(&sql.as_str())),
+            definitions.len() == schema.len()
+                && definitions.iter().all(|sql| schema.contains(&sql.as_str())),
             "Invalid library schema"
         );
+    }
+    if version < VERSION {
+        tx.execute_batch(LOCAL_LINKS)?;
+        tx.pragma_update(None, "user_version", VERSION)?;
     }
     tx.commit()?;
     Ok(())
@@ -141,6 +155,50 @@ impl Library {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn link_folder(&mut self, identity: &str, root: &Path, files: &[&str]) -> Result<String> {
+        ensure!(
+            root.is_absolute() && !identity.is_empty() && !files.is_empty(),
+            "Invalid link"
+        );
+        let name = root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .context("Invalid project name")?;
+        let path = root.to_str().context("Invalid project path")?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing: Option<String> = tx
+            .query_row(
+                "SELECT project_id FROM local_links WHERE identity = ?1",
+                [identity],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let id = match existing {
+            Some(id) => {
+                let changed = tx.execute(
+                    "UPDATE projects SET name = ?1 WHERE id = ?2 AND scope = 'personal'",
+                    params![name, id],
+                )?;
+                ensure!(changed == 1, "Invalid project scope");
+                id
+            }
+            None => tx.query_row(
+                "INSERT INTO projects (scope, name) VALUES ('personal', ?1) RETURNING id",
+                [name],
+                |row| row.get(0),
+            )?,
+        };
+        tx.execute(
+            "INSERT INTO local_links (identity, project_id, root, files) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(identity) DO UPDATE SET root = excluded.root, files = excluded.files",
+            params![identity, id, path, serde_json::to_string(files)?],
+        )?;
+        tx.commit()?;
+        Ok(id)
     }
 
     pub fn ideas(&self, scope: Scope) -> Result<Vec<Idea>> {

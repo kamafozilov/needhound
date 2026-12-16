@@ -1,6 +1,66 @@
 use super::*;
 
 #[test]
+fn folder_links_upgrade_an_existing_library_and_preserve_decisions() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut library = Library::open(dir.path())?;
+    library.seed_sample()?;
+    let mut sample = library.ideas(Scope::Sample)?.pop().unwrap();
+    library.set_saved(Scope::Sample, &sample.id, 1, true)?;
+    sample.saved = true;
+    library
+        .db
+        .execute_batch("DROP TABLE local_links; PRAGMA user_version = 1")?;
+    drop(library);
+    let mut library = Library::open(dir.path())?;
+    let path = dir.path().join("Rivet");
+    let id = library.link_folder("first", &path, &["README.md"])?;
+    assert_ne!(sample.project.id, id);
+    drop(library);
+    let mut library = Library::open(dir.path())?;
+    let moved = dir.path().join("Renamed");
+    assert_eq!(id, library.link_folder("first", &moved, &["package.json"])?);
+    assert_ne!(id, library.link_folder("second", &path, &["README.md"])?);
+    let row: (String, String, String) = library.db.query_row(
+        "SELECT name, root, files FROM local_links JOIN projects ON projects.id = project_id
+         WHERE project_id = ?1 AND scope = 'personal'",
+        [id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    assert_eq!(
+        row,
+        (
+            "Renamed".into(),
+            moved.display().to_string(),
+            r#"["package.json"]"#.into()
+        )
+    );
+    assert_eq!(library.ideas(Scope::Sample)?, [sample]);
+    assert!(library.ideas(Scope::Personal)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn failed_links_leave_no_project() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut library = Library::open(dir.path())?;
+    library.db.execute_batch(
+        "CREATE TEMP TRIGGER fail_insert BEFORE INSERT ON local_links
+         BEGIN SELECT RAISE(ABORT, 'interrupted'); END;",
+    )?;
+    assert!(
+        library
+            .link_folder("folder", dir.path(), &["README.md"])
+            .is_err()
+    );
+    let count: i64 = library
+        .db
+        .query_row("SELECT count(*) FROM projects", [], |r| r.get(0))?;
+    assert_eq!(count, 0);
+    Ok(())
+}
+
+#[test]
 fn sample_and_personal_projects_can_share_names_and_citation_ids() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut library = Library::open(dir.path())?;
@@ -101,7 +161,8 @@ fn failed_writes_do_not_leave_partial_samples_or_change_a_decision() -> Result<(
 #[test]
 fn unsupported_or_damaged_libraries_are_not_reinitialized() -> Result<()> {
     for change in [
-        "PRAGMA user_version = 2",
+        "PRAGMA user_version = 3",
+        "PRAGMA user_version = 1",
         "PRAGMA user_version = -1",
         "PRAGMA application_id = 0",
         "DROP TABLE decisions",

@@ -58,6 +58,197 @@ fn list(app: &Router, token: &str) -> Value {
     serde_json::from_str(&send(app, request, "", StatusCode::OK)).unwrap()
 }
 
+#[cfg(target_os = "linux")]
+mod local {
+    use std::{fs, mem::MaybeUninit};
+
+    use rustix::{fs::inotify, io::Errno};
+
+    use super::*;
+
+    const PROJECT: &str = "/api/project";
+    const APPROVE: &str = r#"{"files":["README.md"]}"#;
+
+    fn post() -> request::Builder {
+        Request::post(PROJECT)
+            .header("host", HOST)
+            .header("content-type", "application/json")
+    }
+
+    #[test]
+    fn other_origins_invalid_choices_and_cancel_never_read_or_link() -> Result<()> {
+        let dir = tempdir()?;
+        let root = dir.path().join("repo");
+        let data = dir.path().join("data");
+        fs::create_dir(&root)?;
+        fs::write(root.join("README.md"), "private")?;
+        fs::write(root.join(".gitignore"), "*.tmp")?;
+        let watch = inotify::init(inotify::CreateFlags::NONBLOCK)?;
+        inotify::add_watch(&watch, &root, inotify::WatchFlags::ACCESS)?;
+        let app = project::router(HOST, &root, data.clone())?;
+        let session = token(&app);
+        let foreign = "http://127.0.0.1:48902";
+        let delete = || {
+            Request::delete(PROJECT)
+                .header("host", HOST)
+                .header(SESSION, &session)
+        };
+        for request in [
+            get(PROJECT),
+            get(PROJECT)
+                .header(SESSION, &session)
+                .header("origin", foreign),
+            post().header("origin", ORIGIN),
+            post().header(SESSION, &session),
+            post().header(SESSION, &session).header("origin", foreign),
+            delete().header("origin", foreign),
+        ] {
+            send(&app, request, APPROVE, StatusCode::FORBIDDEN);
+        }
+        for path in ["/api/ideas", "/api/project/README.md", "/.env"] {
+            send(
+                &app,
+                get(path).header(SESSION, &session),
+                "",
+                StatusCode::NOT_FOUND,
+            );
+        }
+        let valid = || post().header(SESSION, &session).header("origin", ORIGIN);
+        for body in [
+            r#"{"files":[]}"#,
+            r#"{"files":["README.md","README.md"]}"#,
+            r#"{"files":["README.md"],"root":"/tmp"}"#,
+            r#"{"files":["../README.md"]}"#,
+            r#"{"files":[".env"]}"#,
+            r#"{"files":["Cargo.toml"]}"#,
+        ] {
+            send(&app, valid(), body, StatusCode::UNPROCESSABLE_ENTITY);
+        }
+        let scope = send(
+            &app,
+            get(PROJECT).header(SESSION, &session),
+            "",
+            StatusCode::OK,
+        );
+        assert!(scope.contains("README.md") && !scope.contains("private"));
+        send(
+            &app,
+            delete().header("origin", ORIGIN),
+            "",
+            StatusCode::NO_CONTENT,
+        );
+        send(&app, valid(), APPROVE, StatusCode::GONE);
+        let mut buf = [MaybeUninit::uninit(); 512];
+        assert!(matches!(
+            inotify::Reader::new(watch, &mut buf).next(),
+            Err(Errno::WOULDBLOCK)
+        ));
+        assert!(!data.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn project_exclusions_cover_case_sensitive_and_folded_matches_before_reading() -> Result<()> {
+        for (rule, name, ignored) in [
+            ("[!a-z]*.md", "README.md", true),
+            ("[!r]EADME.md", "README.md", true),
+            ("[!A-Z]*.json", "package.json", true),
+            ("readme.md", "README.md", true),
+            ("*.json", "README.md", false),
+        ] {
+            let dir = tempdir()?;
+            let root = dir.path().join("repo");
+            let data = dir.path().join("data");
+            fs::create_dir(&root)?;
+            fs::write(root.join(".gitignore"), rule)?;
+            fs::write(root.join(name), r#"{"name":"private"}"#)?;
+            let watch = inotify::init(inotify::CreateFlags::NONBLOCK)?;
+            inotify::add_watch(&watch, root.join(name), inotify::WatchFlags::ACCESS)?;
+            let app = project::router(HOST, &root, data.clone())?;
+            let request = post().header(SESSION, token(&app)).header("origin", ORIGIN);
+            let body = serde_json::json!({"files":[name]}).to_string();
+            let result: Value = serde_json::from_str(&send(&app, request, &body, StatusCode::OK))?;
+            let snapshot = &result["snapshot"];
+            let mut buf = [MaybeUninit::uninit(); 512];
+            let mut events = inotify::Reader::new(watch, &mut buf);
+            if ignored {
+                assert!(matches!(events.next(), Err(Errno::WOULDBLOCK)), "{rule}");
+                assert_eq!(
+                    snapshot["skipped"],
+                    serde_json::json!([format!("{name}: ignored")])
+                );
+                assert_eq!(snapshot["used"], serde_json::json!([]));
+                assert_eq!(snapshot["facts"], serde_json::json!([]));
+                assert_eq!(snapshot["draft"], "");
+                assert!(result["project_id"].is_null() && !data.exists());
+            } else {
+                assert!(events.next()?.events().contains(inotify::ReadFlags::ACCESS));
+                assert_eq!(snapshot["used"], serde_json::json!([name]));
+                assert_eq!(
+                    snapshot["facts"],
+                    serde_json::json!(["README.md: word count 1."])
+                );
+                assert!(
+                    snapshot["draft"]
+                        .as_str()
+                        .unwrap()
+                        .contains("word count 1.")
+                );
+                assert!(
+                    result["project_id"].is_string() && data.join("needhound.sqlite3").exists()
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn consent_is_single_use_and_only_success_creates_a_link() -> Result<()> {
+        let dir = tempdir()?;
+        let root = dir.path().join("repo");
+        let data = dir.path().join("data");
+        fs::create_dir(&root)?;
+        let readme = root.join("README.md");
+        fs::write(&readme, "first")?;
+        let launch = || project::router(HOST, &root, data.clone());
+        let approve = |app: &Router, expected| {
+            let request = post().header(SESSION, token(app)).header("origin", ORIGIN);
+            send(app, request, APPROVE, expected)
+        };
+        let stale = launch()?;
+        fs::write(&readme, "")?;
+        approve(&stale, StatusCode::CONFLICT);
+        approve(&stale, StatusCode::GONE);
+        let empty: Value = serde_json::from_str(&approve(&launch()?, StatusCode::OK))?;
+        assert!(empty["project_id"].is_null());
+        assert!(!data.exists());
+        fs::write(&readme, "## Usage\nprivate")?;
+        let app = launch()?;
+        let result = approve(&app, StatusCode::OK);
+        assert!(!result.contains("private"));
+        let preview: Value = serde_json::from_str(&result)?;
+        assert!(preview["project_id"].is_string());
+        assert!(
+            preview["snapshot"]["draft"]
+                .as_str()
+                .unwrap()
+                .contains("Usage")
+        );
+        approve(&app, StatusCode::GONE);
+        let mut library = Library::open(&data)?;
+        assert!(library.ideas(Scope::Sample)?.is_empty());
+        library.seed_sample()?;
+        let sample = router(HOST, library)?;
+        send(
+            &sample,
+            get(PROJECT).header(SESSION, token(&sample)),
+            "",
+            StatusCode::NOT_FOUND,
+        );
+        Ok(())
+    }
+}
+
 #[test]
 fn browser_boundary_applies_to_pages_and_api_calls() -> Result<()> {
     let dir = tempdir()?;
