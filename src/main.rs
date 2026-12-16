@@ -22,7 +22,7 @@ const CONFIG: &str = ".needhound-demo/config.toml";
 const DATABASE: &str = ".needhound-demo/library.sqlite3";
 
 #[derive(Parser)]
-#[command(about = "Open NeedHound locally or try the offline demo")]
+#[command(version, about = "Open NeedHound locally or try the offline demo")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
