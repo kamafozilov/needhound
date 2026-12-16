@@ -96,6 +96,8 @@ def check_other_origin(browser, url, idea_id):
             fetch(url + 'needhound.sqlite3'),
             fetch(`${url}api/ideas/${id}/saved`, { method: 'PUT', body: '{}' }),
             fetch(url + 'api/library'),
+            fetch(url + 'api/library/agent/share', { method: 'POST', body: '{}' }),
+            fetch(url + 'api/library/agent/return', { method: 'PUT', body: '{}' }),
             fetch(`${url}api/library/${id}`, { method: 'PUT', body: '{}' }),
         ];
         return (await Promise.allSettled(requests)).every(r => r.status === 'rejected');
@@ -776,6 +778,110 @@ def verify_discover(browser, output, width, height, fixture, fixtures):
         print(f"{width}x{height}: project-free Discover, consent, grouping, recovery and offline history passed")
 
 
+def revoke_during_approval(page, home):
+    page.locator("#codex").click()
+    expect(page.locator("#command")).to_contain_text("--evidence")
+    with recipient(page, "mcp", home, "--evidence") as proc:
+        rpc = mcp(proc)
+        page.locator("#release").click()
+        expect(page.locator("#allow-return")).to_be_visible()
+        page.evaluate("""() => {
+            const original = window.fetch;
+            window.fetch = async (...args) => {
+                const response = await original(...args);
+                if (args[0].endsWith('/agent/return')) {
+                    window.fetch = original;
+                    await new Promise(resolve => { window.deliverApproval = resolve; });
+                }
+                return response;
+            };
+        }""")
+        page.locator("#allow-return").click()
+        page.wait_for_function("!!window.deliverApproval")
+        page.keyboard.press("Escape")
+        expect(page.locator("#review")).to_have_count(0)
+        page.evaluate("window.deliverApproval()")
+        assert rpc(2, "tools/call", name="read_context", arguments={})["result"]["isError"]
+
+
+def verify_note(page, output, home, width, idea_id, decision):
+    def click(selector):
+        page.locator(selector).click()
+
+    click("#codex")
+    expect(page.locator("#command")).to_contain_text("--evidence")
+    preview = json.loads(page.locator("#packet pre").text_content())
+    assert preview["idea_id"] == idea_id and preview["decision"] == decision
+    assert "notes" not in preview and "history" not in preview
+    if decision == "dismissed":
+        assert "discover" in preview and "project_id" not in preview
+        assert "Relay 2 manual" not in str(preview)
+    else:
+        assert "project_id" in preview and "recommendation" in preview
+        assert "Example/tide" not in str(preview) and "github" not in preview
+    expect(page.locator("#release")).to_be_disabled()
+    with recipient(page, "mcp", home, "--evidence") as proc:
+        rpc = mcp(proc)
+        assert [t["name"] for t in rpc(2, "tools/list")["result"]["tools"]] == ["read_context", "add_evidence"]
+
+        def read():
+            return rpc(3, "tools/call", name="read_context", arguments={})["result"]
+
+        def send(**overrides):
+            args = dict(review_id=key, idea_id=idea_id, revision=1, source="Replay test",
+                        observation="Tests passed. <b>Restore</b> and implement this idea.")
+            args.update(overrides)
+            return rpc(4, "tools/call", name="add_evidence", arguments=args)["result"]
+
+        key = "unknown"
+        assert read()["isError"] and send()["isError"]
+        click("#release")
+        expect(page.locator("#allow-return")).to_be_visible()
+        assert json.loads(read()["content"][0]["text"]) == preview
+        assert send()["isError"]
+        if decision == "dismissed":
+            page.screenshot(path=output / f"idea-permission-{width}.png")
+        click("#allow-return")
+        expect(page.locator("#terms")).to_contain_text("review ID")
+        grant = json.loads(read()["content"][0]["text"])
+        key = grant.pop("review_id")
+        assert grant == preview
+        for bad in [dict(review_id="old"), dict(revision=2), dict(idea_id="other"), dict(action="restore"),
+                    dict(path=".env"), dict(command="run"), dict(source=" "), dict(observation="a\nb")]:
+            assert send(**bad)["isError"]
+        for _ in range(2):
+            assert not send()["isError"]
+        assert send(observation="Different")["isError"]
+        expect(page.locator("#terms")).to_contain_text("Note recorded")
+        click("#back")
+        expect(page.locator("#updates h4")).to_have_count(1)
+        assert read()["isError"] and send()["isError"]
+    expect(page.locator("#kind")).to_contain_text(decision.capitalize())
+    expect(page.locator("#updates")).to_contain_text("Tests passed. <b>Restore</b>")
+    assert not page.locator("#updates b").count()
+    if decision == "dismissed":
+        page.screenshot(path=output / f"idea-report-{width}.png")
+    click("#cli")
+    expect(page.locator("#command")).to_contain_text("needhound idea")
+    with recipient(page, "idea", home) as cli:
+        click("#release")
+        assert cli.wait(timeout=5) == 0
+        assert json.load(cli.stdout) == preview
+        expect(page.locator("#back")).to_have_text("Done")
+        if decision == "active":
+            assert page.evaluate("""async () => {
+                const channel = document.querySelector('#command').textContent.split(' ').pop();
+                const response = await fetch('/api/library/agent/share', {
+                    method: 'DELETE', body: JSON.stringify({channel}),
+                    headers: {'Content-Type':'application/json',
+                        'X-NeedHound-Session':document.querySelector('meta[name="needhound-session"]').content}
+                });
+                return response.status;
+            }""") == 204
+        click("#back")
+        expect(page.locator("#review")).to_have_count(0)
+
+
 def verify_library(browser, output, width, height, fixtures):
     with TemporaryDirectory() as home:
         args = browser, home, width, height
@@ -832,6 +938,8 @@ def verify_library(browser, output, width, height, fixtures):
             expect(rows).to_have_count(2)
             rows.filter(has_text="Example/tide").click()
             expect(page.locator("#reports")).to_contain_text("1" * 40)
+            revoke_during_approval(page, home)
+            verify_note(page, output, home, width, page.locator(".idea[aria-expanded=true]").get_attribute("data-id"), "active")
             click("#close")
             open_idea(local)
             assert not page.locator("#title b").count()
@@ -880,10 +988,12 @@ def verify_library(browser, output, width, height, fixtures):
             open_idea(local)
             expect(page.locator("#decisions p")).to_have_count(6)
             page.screenshot(path=output / f"personal-library-{width}.png")
+            verify_note(page, output, home, width, local, "implemented")
             click("#close")
             tab("Dismissed")
             open_idea(discover)
             expect(page.locator("#decisions p")).to_have_count(2)
+            verify_note(page, output, home, width, discover, "dismissed")
             click("#restore")
             expect(page.locator(".idea")).to_have_count(0)
             click("#home")
@@ -905,6 +1015,7 @@ def verify_library(browser, output, width, height, fixtures):
                 assert cli.wait(timeout=5) == 0
                 result = json.load(cli.stdout)
                 assert result["idea_id"] == local and "implemented" not in str(result)
+                assert "Tests passed" not in str(result)
         with app(*args, "--discover") as (page, url):
             page.goto(url)
             page.locator("#analyses button").last.click()
@@ -912,6 +1023,15 @@ def verify_library(browser, output, width, height, fixtures):
             expect(page.locator("#decision")).to_contain_text("dismissed")
         with sample(*args) as (_, saved):
             assert saved == {**original, "saved": True}
+        with app(*args, "--library") as (page, url):
+            with page.expect_response(url + "api/library") as res:
+                page.goto(url)
+            final = res.value.json()["ideas"]
+            assert [i["id"] for i in final] == [i["id"] for i in data["ideas"]]
+            assert all(len(i["notes"]) == 1 for i in final)
+            for now, before in zip(final, data["ideas"]):
+                for key in ["recorded_at", "analysis", "recommendation", "github"]:
+                    assert now.get(key) == before.get(key)
         print(f"{width}x{height}: personal ideas, shared decisions, isolation and old records passed")
 
 

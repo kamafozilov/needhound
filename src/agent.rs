@@ -1,6 +1,7 @@
 use std::{
     io,
-    sync::{Arc, Mutex},
+    os::fd::{AsFd, OwnedFd},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 
@@ -37,6 +38,8 @@ pub enum Recipient {
     Report,
     Discover,
     Result,
+    Evidence,
+    Idea,
 }
 
 impl Recipient {
@@ -47,6 +50,8 @@ impl Recipient {
             Self::Report => b'A',
             Self::Discover => b'D',
             Self::Result => b'J',
+            Self::Evidence => b'E',
+            Self::Idea => b'I',
         }
     }
 }
@@ -113,6 +118,7 @@ trait Permit: Send + Sync {
 
 struct Gate {
     pid: Option<i32>,
+    peer: Weak<OwnedFd>,
     expires: Option<Duration>,
     permit: Option<Arc<dyn Permit>>,
     result: Option<serde_json::Value>,
@@ -144,6 +150,7 @@ impl<T: Serialize + PartialEq> Offer<T> {
         let listener = UnixListener::bind(address(channel))?;
         let gate = Arc::new(Mutex::new(Gate {
             pid: None,
+            peer: Weak::new(),
             expires: None,
             permit: None,
             result: None,
@@ -211,7 +218,12 @@ async fn serve(
         }
     };
     drop(listener);
-    gate.lock().unwrap().pid = Some(pid);
+    let peer = Arc::new(socket.as_fd().try_clone_to_owned()?);
+    {
+        let mut gate = gate.lock().unwrap();
+        gate.pid = Some(pid);
+        gate.peer = Arc::downgrade(&peer);
+    }
     loop {
         let op = socket.read_u8().await?;
         if op == b'R'
@@ -234,12 +246,19 @@ async fn serve(
                 let bytes = permit.as_ref().map_or(payload.as_slice(), |p| p.payload());
                 socket.write_u32(bytes.len() as u32).await?;
                 socket.write_all(bytes).await?;
-                if matches!(recipient, Recipient::Cli | Recipient::Result) {
+                if matches!(
+                    recipient,
+                    Recipient::Cli | Recipient::Result | Recipient::Idea
+                ) {
                     break;
                 }
             }
             b'R' => socket.write_u32(0).await?,
-            b'W' if matches!(recipient, Recipient::Report | Recipient::Discover) => {
+            b'W' if matches!(
+                recipient,
+                Recipient::Report | Recipient::Discover | Recipient::Evidence
+            ) =>
+            {
                 let bytes = frame(&mut socket).await?;
                 let accepted = if let Some(permit) = permit {
                     let gate = gate.clone();
@@ -294,10 +313,11 @@ pub fn run(channel: u64, recipient: Recipient) -> Result<()> {
             local_peer(&socket)?;
             socket.write_u8(recipient.marker()).await?;
             match recipient {
-                Recipient::Codex | Recipient::Report | Recipient::Discover => {
-                    mcp::run(socket, recipient).await
-                }
-                Recipient::Cli | Recipient::Result => {
+                Recipient::Codex
+                | Recipient::Report
+                | Recipient::Discover
+                | Recipient::Evidence => mcp::run(socket, recipient).await,
+                Recipient::Cli | Recipient::Result | Recipient::Idea => {
                     eprintln!(
                         "Check PID {} in NeedHound before release.",
                         std::process::id()

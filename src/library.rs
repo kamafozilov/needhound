@@ -8,9 +8,11 @@ use crate::{Recommendation, demo};
 
 mod decisions;
 pub mod discover;
+mod evidence;
 mod results;
 mod text;
 pub use decisions::Change;
+pub use evidence::{EvidenceNote, IdeaReview, IdeaTarget};
 pub use results::{LocalResult, Outcome};
 pub use text::validate_text;
 
@@ -65,7 +67,7 @@ pub struct GitHubRevision {
 }
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"NHND");
-const VERSION: i32 = 7;
+const VERSION: i32 = 8;
 const ANALYSES: &str = "CREATE TABLE discover_analyses (
         reference TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
         topic TEXT NOT NULL,
@@ -178,6 +180,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
             schema.remove(2);
             schema.extend(decisions::SCHEMA);
         }
+        if version >= 8 {
+            schema.push(evidence::SCHEMA);
+        }
         let definitions = tx
             .prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")?
             .query_map([], |r| r.get::<_, String>(0))?
@@ -214,6 +219,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if version < 7 {
         decisions::migrate(&tx)?;
+    }
+    if version < 8 {
+        tx.execute_batch(evidence::SCHEMA)?;
         tx.pragma_update(None, "user_version", VERSION)?;
     }
     tx.commit()?;

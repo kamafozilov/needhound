@@ -18,7 +18,16 @@ Open the loopback address printed in the terminal. After the first build, run `t
 
 - **Home** combines project recommendations and [Discover ideas you confirmed](#review-a-possible-idea), newest records first. **Projects** narrows the list to one project. Open an idea to compare its original evidence, alternative and remaining gap.
 - **Save idea** keeps it active and adds it to **Library**. **Dismiss** and **Mark implemented** hide it from recommendations everywhere. Neither changes files or issues. **Undo** returns to the previous decision. **Restore as unsaved** returns a hidden idea to Home.
-- Nothing yet? Start a separate [folder](#preview-one-local-project), [GitHub](#preview-a-public-github-repository) or [Discover](#discover-public-reports) review. Refresh the library after recording a result. Older results in `--results` and `--discover` have a **Check current decision** button. Decisions are not shared with the agent or included in CLI exports.
+- Nothing yet? Start a separate [folder](#preview-one-local-project), [GitHub](#preview-a-public-github-repository) or [Discover](#discover-public-reports) review. Refresh the library after recording a result. Older results in `--results` and `--discover` have a **Check current decision** button. Those reviews and exports do not share decisions.
+
+### Share one idea or add a note
+
+1. Open a specific idea in Home, a project or Library. Choose **Review for Codex**. Read the full JSON preview, including the idea ID, **current decision** and original recommendation or Discover candidate. Your check notes, decision history and later agent reports stay local. **Codex may send the text to its provider. Costs and limits are unknown.**
+2. With `needhound` on your `PATH`, run the displayed command in an empty folder. Use a dedicated session. Check the bridge PID and its Codex parent before choosing **Allow read for 5 minutes**. The agent can call `read_context` for this snapshot only.
+3. Optionally choose **Allow one note**. Ask Codex to call `read_context` again, then `add_evidence` with the review ID, idea ID, revision, source and what changed. No new deadline, file access, execution or decision rights. **Revoke access** ends both grants. Closing a tab does not. Reload to end a previous connection or stop the service.
+4. **What changed** shows the dated, unverified report separately from the original evidence. Identical retries keep the first date. Even a passing test leaves the order and your decision unchanged.
+
+To print the same preview once, choose **Review for CLI** instead. Run the displayed `needhound idea` command, match its PID and choose **Release to CLI**. This needs its own approval and cannot add notes.
 
 ## Open the sample library
 

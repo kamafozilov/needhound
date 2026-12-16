@@ -7,9 +7,9 @@ const labels = { active: "Active", saved: "Saved", dismissed: "Dismissed", imple
 let projects = [], ideas = [], visible = [];
 let view = "home", tab = "all", selected;
 
-async function request(path = "", body) {
+async function request(path = "", body, method = body ? "PUT" : "GET") {
   const response = await fetch(`/api/library${path}`, {
-    method: body ? "PUT" : "GET", mode: "same-origin",
+    method, mode: "same-origin",
     headers: {
       "X-NeedHound-Session": $('meta[name="needhound-session"]').content,
       "Content-Type": "application/json",
@@ -17,7 +17,7 @@ async function request(path = "", body) {
     body: JSON.stringify(body),
   });
   if (!response.ok) throw new Error(String(response.status));
-  return response.json();
+  return response.status === 204 ? null : response.json();
 }
 
 function element(tag, text) {
@@ -113,6 +113,15 @@ function evidence(idea) {
     record.append(element("p", `Project ID: ${idea.project_id}`));
   }
   record.append(element("p", `Idea ID: ${idea.id}`));
+  $("#updates").hidden = !idea.notes.length;
+  $("#updates div").replaceChildren(...idea.notes.flatMap(note => [
+    element("h4", `Unverified agent report · ${note.received} UTC`),
+    element("p", note.observation),
+    element("small", `Source reported: ${note.source}`),
+    element("small", `Local MCP · Bridge PID ${note.bridge_pid} · Revision ${note.revision}`),
+  ]));
+  $("#codex").onclick = () => share(idea, "evidence");
+  $("#cli").onclick = () => share(idea, "idea");
   $("#decisions div").replaceChildren(...idea.history.map(d =>
     element("p", `${labels[d.state]} · ${d.decided_at ? `${d.decided_at} UTC` : "Original bookmark setting"}`)));
   $("#decisions").hidden = !idea.history.length;
@@ -243,9 +252,121 @@ function notify(message, undo) {
 }
 
 function busy(value) {
-  for (const node of document.querySelectorAll("nav, main, dialog header, footer, #open-project, #undo")) {
+  for (const node of document.querySelectorAll("nav, main, #details header, #details footer, #open-project, #undo, .evidence-title")) {
     node.inert = value;
   }
+}
+
+const sharing = "/agent/share";
+
+async function share(idea, recipient) {
+  busy(true);
+  notice.hidden = true;
+  try {
+    const target = {
+      idea_id: idea.id, revision: idea.revision, project_id: idea.project_id,
+      decision_version: idea.history[0]?.version ?? 0,
+    };
+    const { offer, context } = await request(sharing, { target, recipient }, "POST");
+    review(offer, context);
+  } catch {
+    notify("Could not start sharing. Reload to check for an existing connection or a changed idea.");
+  } finally {
+    busy(false);
+  }
+}
+
+function review(offer, context) {
+  document.body.append($("#sharing").content.cloneNode(true));
+  const dialog = $("#review"), back = $("#back"), release = $("#release"), allow = $("#allow-return");
+  const { channel, recipient } = offer;
+  const agent = recipient === "evidence";
+  const name = agent ? "Codex" : "CLI";
+  let timer, generation = 0;
+  $("#destination").textContent = context ? `Share one idea with ${name}` : `Existing ${name} connection`;
+  $("#privacy").textContent = agent ?
+    "Includes your current decision. Codex may retain this text or send it to a provider. Charges are unknown. Closing this tab does not revoke access." :
+    "One print of this idea, including your decision. Use a private terminal. No updates allowed.";
+  $("#packet").hidden = !context;
+  $("#packet pre").textContent = JSON.stringify(context, null, 2);
+  $("#instructions").textContent = agent ?
+    "Run in an empty folder. Verify the bridge PID and its Codex parent before sharing." :
+    "Run this command and verify its PID before sharing.";
+  $("#command").textContent = agent ?
+    `codex -c 'mcp_servers.needhound={command="needhound",args=["mcp","--evidence","${channel}"]}'` :
+    `needhound idea ${channel}`;
+  release.textContent = agent ? "Allow read for 5 minutes" : "Release to CLI";
+
+  function show(status) {
+    offer = status;
+    const { pid, ended, released, returning, result } = status;
+    $("#connection").textContent = pid ? `${name} bridge · PID ${pid}` : "Waiting for a connection";
+    release.hidden = !context || ended || released;
+    release.disabled = !pid;
+    allow.hidden = !agent || !context || !released || ended || returning;
+    allow.disabled = false;
+    back.textContent = ended ? "Done" : released ? "Revoke access" : "Cancel";
+    $("#terms").textContent = result ? (result.inserted ? "Note recorded. Your decision is unchanged." :
+      "Already recorded. No changes.") :
+      ended ? "Connection ended." :
+      !context ? "End this connection before starting a new review." :
+      returning ? "One note allowed. Ask Codex to call read_context again for a review ID, then add_evidence." :
+      released && agent ? "Read only. You can also let this connection add one unverified note before the same deadline. It cannot change your decision." :
+      released ? "Waiting for delivery." : "Nothing shared yet.";
+    if (!ended) timer = setTimeout(poll, 500);
+  }
+
+  function failed() {
+    release.disabled = allow.disabled = true;
+    $("#share-error").textContent = "Could not confirm access. Reload to check or stop the service in your terminal.";
+  }
+
+  async function poll() {
+    const current = generation;
+    try {
+      const status = await request(sharing);
+      if (current !== generation) return;
+      if (status?.channel === channel) show(status);
+      else finish();
+    } catch {
+      if (current === generation) failed();
+    }
+  }
+
+  function finish() {
+    clearTimeout(timer);
+    dialog.close();
+    dialog.remove();
+    $("#refresh").click();
+  }
+
+  async function act(action) {
+    const current = ++generation;
+    release.disabled = allow.disabled = true;
+    clearTimeout(timer);
+    try {
+      if (action === "end") {
+        back.disabled = true;
+        await request(sharing, { channel }, "DELETE");
+        finish();
+      } else {
+        const approval = { channel, recipient, pid: offer.pid, context };
+        const status = await request(action === "read" ? sharing : "/agent/return", approval);
+        if (current === generation) show(status);
+      }
+    } catch (error) {
+      if (current !== generation) return;
+      if (action === "end" && ["409", "410"].includes(error.message)) return finish();
+      back.disabled = false;
+      failed();
+    }
+  }
+  back.onclick = () => act("end");
+  dialog.oncancel = event => { event.preventDefault(); back.click(); };
+  release.onclick = () => act("read");
+  allow.onclick = () => act("note");
+  show(offer);
+  dialog.showModal();
 }
 
 async function decide(idea, action) {
@@ -296,7 +417,7 @@ $("#close").onclick = () => {
   row?.focus();
 };
 document.onkeydown = event => {
-  if (event.key === "Escape" && panel.open) {
+  if (event.key === "Escape" && panel.open && !$("#review")) {
     event.preventDefault();
     $("#close").click();
   }
@@ -320,3 +441,6 @@ $("#refresh").onclick = async () => {
   }
 };
 $("#refresh").click();
+request(sharing).then(offer => {
+  if (offer && !$("#review")) review(offer);
+}).catch(() => notify("Could not check sharing. Stop the service to end any active access."));

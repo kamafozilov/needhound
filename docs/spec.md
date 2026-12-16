@@ -42,7 +42,7 @@ Home combines active ideas, newest meaningful update first. Each project shows i
 | Undo or restore | Undo returns to the prior state. Restore makes an eligible idea active and unsaved. |
 | Add evidence | Explain what changed. Repeated evidence changes neither rank nor date. Never reopen a dismissed or implemented idea automatically. |
 
-If an upstream fix closes the gap, stop recommending the idea and label the gap resolved. Keep the history and user decision. An agent may add a dated note or test result with permission. A passing test or patch never closes an idea. Changing the decision requires explicit user approval.
+If an upstream fix closes the gap, stop recommending the idea and label the gap resolved. Keep the history and user decision. An agent may [add a dated note or test result with permission](../README.md#share-one-idea-or-add-a-note). A passing test or patch never closes an idea. Changing the decision requires explicit user approval.
 
 ## Runs and recovery
 
