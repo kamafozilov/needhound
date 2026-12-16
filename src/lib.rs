@@ -4,5 +4,6 @@ mod scan;
 mod store;
 
 pub use library::discover;
+pub use library::validate_text;
 pub use library::{GitHubRevision, Idea, Library, LocalResult, Outcome, Project, Scope};
 pub use scan::{Idea as Recommendation, Record, Summary};

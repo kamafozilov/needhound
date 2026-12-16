@@ -1,15 +1,17 @@
 use super::*;
 use crate::{
+    agent::{AnalysisOffer, Approval, Status},
     discover::{Fetch, collect, query as github_query},
     public,
 };
-use needhound::discover::{Collection, Page, Search};
+use needhound::discover::{Assessment, Collection, Page, Search, Selection};
 use serde::Serialize;
 use serde_json::{Value, json};
 
 struct Discover {
     store: Store,
     review: Mutex<Option<Plan>>,
+    offer: Mutex<Option<AnalysisOffer>>,
     fetch: Box<Fetch>,
 }
 
@@ -41,9 +43,26 @@ pub(super) fn with_sources(host: &str, library: Library, fetch: Box<Fetch>) -> R
             get(topics).put(review).post(approve).delete(cancel),
         )
         .route("/discover/{topic}", get(open))
+        .route(
+            "/discover/agent/share",
+            get(status)
+                .post(prepare)
+                .put(release)
+                .delete(revoke)
+                .layer(DefaultBodyLimit::max(16384)),
+        )
+        .route(
+            "/discover/agent/return",
+            put(allow_return).layer(DefaultBodyLimit::max(16384)),
+        )
+        .route(
+            "/discover/agent/check",
+            put(assess).layer(DefaultBodyLimit::max(4096)),
+        )
         .with_state(Arc::new(Discover {
             store: Arc::new(Mutex::new(library)),
             review: Mutex::default(),
+            offer: Mutex::default(),
             fetch,
         }));
     application(
@@ -77,12 +96,124 @@ async fn open(
         if search.revision == 0 {
             return Err(StatusCode::NOT_FOUND);
         }
+        let analyses = db.analyses(&topic, &search).map_err(|_| FAILURE)?;
         Ok(json!({
-            "topic": topic, "unchanged": search.unchanged,
+            "topic": topic, "revision":search.revision, "unchanged": search.unchanged, "analyses":analyses,
             "partial": search.partial.map(view), "complete": search.complete.map(view)
         }))
     })
     .await
+}
+
+async fn status(State(app): State<Arc<Discover>>) -> ApiResult<Json<Option<Status>>> {
+    Ok(Json(
+        app.offer
+            .lock()
+            .map_err(|_| FAILURE)?
+            .as_ref()
+            .map(AnalysisOffer::status),
+    ))
+}
+
+async fn prepare(
+    State(app): State<Arc<Discover>>,
+    Json(selection): Json<Selection>,
+) -> ApiResult<Json<Value>> {
+    query(app.store.clone(), move |db| {
+        let reviewed = db
+            .review_reports(selection)
+            .map_err(|_| StatusCode::CONFLICT)?;
+        if let Some(reference) = db.previous_analysis(&reviewed).map_err(|_| FAILURE)? {
+            return Ok(json!({"reference":reference}));
+        }
+        let mut slot = app.offer.lock().map_err(|_| FAILURE)?;
+        if slot.is_some() {
+            return Err(StatusCode::CONFLICT);
+        }
+        let offer = AnalysisOffer::new(app.store.clone(), reviewed).map_err(|_| FAILURE)?;
+        let preview = json!({"offer":offer.status(),"context":offer.preview()});
+        *slot = Some(offer);
+        Ok(preview)
+    })
+    .await
+}
+
+async fn release(
+    State(app): State<Arc<Discover>>,
+    Json(approval): Json<Approval<Value>>,
+) -> ApiResult<Json<Status>> {
+    grant(app, approval, false).await
+}
+
+async fn allow_return(
+    State(app): State<Arc<Discover>>,
+    Json(approval): Json<Approval<Value>>,
+) -> ApiResult<Json<Status>> {
+    grant(app, approval, true).await
+}
+
+async fn grant(
+    app: Arc<Discover>,
+    approval: Approval<Value>,
+    returning: bool,
+) -> ApiResult<Json<Status>> {
+    query(app.store.clone(), move |db| {
+        let slot = app.offer.lock().map_err(|_| FAILURE)?;
+        let offer = slot.as_ref().ok_or(StatusCode::GONE)?;
+        offer
+            .approve(db, approval, returning)
+            .map_err(|_| StatusCode::CONFLICT)?;
+        Ok(offer.status())
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Revocation {
+    channel: String,
+}
+
+async fn revoke(
+    State(app): State<Arc<Discover>>,
+    Json(request): Json<Revocation>,
+) -> ApiResult<StatusCode> {
+    let mut slot = app.offer.lock().map_err(|_| FAILURE)?;
+    if slot.as_ref().ok_or(StatusCode::GONE)?.status().channel != request.channel {
+        return Err(StatusCode::CONFLICT);
+    }
+    slot.take();
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Check {
+    topic: String,
+    revision: i64,
+    reference: String,
+    assessment: Assessment,
+}
+
+async fn assess(
+    State(app): State<Arc<Discover>>,
+    Json(check): Json<Check>,
+) -> ApiResult<StatusCode> {
+    task::spawn_blocking(move || {
+        app.store
+            .lock()
+            .map_err(|_| FAILURE)?
+            .assess(
+                &check.topic,
+                check.revision,
+                &check.reference,
+                check.assessment,
+            )
+            .map_err(|_| StatusCode::CONFLICT)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+    .map_err(|_| FAILURE)?
 }
 
 async fn review(

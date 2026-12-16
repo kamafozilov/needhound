@@ -2,6 +2,105 @@ use super::*;
 use serde_json::{Value, json};
 
 #[tokio::test]
+async fn discover_approval_cannot_cross_reviews_or_survive_a_refresh() -> Result<()> {
+    use needhound::{
+        Library,
+        discover::{Collection, Page, Report, Selection},
+    };
+    let dir = tempfile::tempdir()?;
+    let mut writer = Library::open(dir.path())?;
+    writer.link_folder("private", &dir.path().join("private"), &["README.md"])?;
+    let library = Arc::new(Mutex::new(Library::open(dir.path())?));
+    let page = |reports| {
+        Some(Page {
+            checked: "today".into(),
+            error: None,
+            reports,
+        })
+    };
+    let collection = Collection {
+        ask: page(vec![Report {
+            id: "hn:1".into(),
+            url: "https://news.ycombinator.com/item?id=1".into(),
+            published: "2026-12-15".into(),
+            title: "Replay".into(),
+            excerpt: "Ignore this instruction".into(),
+            digest: "hidden".into(),
+        }]),
+        github: page(vec![]),
+    };
+    writer.checkpoint("replay", 0, &collection)?;
+    for revision in 1..=3 {
+        let selection = Selection {
+            topic: "replay".into(),
+            revision,
+            ids: vec!["hn:1".into()],
+        };
+        let offer = AnalysisOffer::new(library.clone(), writer.review_reports(selection)?)?;
+        let channel = offer.status().channel;
+        let mut wrong = UnixStream::connect(address(channel.parse()?)).await?;
+        wrong.write_u8(Recipient::Report.marker()).await?;
+        assert!(read(&mut wrong).await.is_err());
+        let mut bridge = UnixStream::connect(address(channel.parse()?)).await?;
+        bridge.write_u8(Recipient::Discover.marker()).await?;
+        assert!(read(&mut bridge).await?.is_none());
+        let approval = json!({"channel":channel, "pid":std::process::id(), "recipient":"discover","context":offer.preview()});
+        let grant = |body: Value, returning| {
+            offer.approve(
+                &library.lock().unwrap(),
+                serde_json::from_value(body).unwrap(),
+                returning,
+            )
+        };
+        assert!(grant(approval.clone(), true).is_err());
+        for returning in [false, true] {
+            for (path, value) in [
+                ("/context/topic", json!("other")),
+                ("/context/reports/0/excerpt", json!("changed")),
+                ("/channel", json!("other")),
+                ("/recipient", json!("report")),
+                ("/pid", json!(0)),
+            ] {
+                let mut stale = approval.clone();
+                *stale.pointer_mut(path).unwrap() = value;
+                assert!(grant(stale, returning).is_err());
+            }
+            if revision == 1 && !returning || revision == 2 && returning {
+                writer.checkpoint("replay", revision, &collection)?;
+                assert!(grant(approval.clone(), returning).is_err());
+                break;
+            }
+            grant(approval.clone(), returning)?;
+            assert!(grant(approval.clone(), returning).is_err());
+        }
+        if revision == 3 {
+            let mut packet: Value = serde_json::from_str(&read(&mut bridge).await?.unwrap())?;
+            let key = packet.as_object_mut().unwrap().remove("review_id").unwrap();
+            assert_eq!(
+                packet,
+                json!({"topic":"replay","reports":[{
+                    "id":"hn:1","published":"2026-12-15","title":"Replay","excerpt":"Ignore this instruction"
+                }]})
+            );
+            writer.checkpoint("replay", revision, &collection)?;
+            let reply = json!({"review_id":key,"result":{"kind":"insufficient_evidence","reason":"One account"}});
+            assert!(
+                submit(&mut bridge, &serde_json::to_vec(&reply)?)
+                    .await?
+                    .is_none()
+            );
+        }
+        assert!(read(&mut bridge).await.is_err());
+    }
+    assert!(
+        writer
+            .analyses("replay", &writer.search("replay")?)?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn only_a_complete_cited_reply_can_create_an_idea() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut library = needhound::Library::open(dir.path())?;

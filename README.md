@@ -4,7 +4,7 @@
 
 NeedHound is a local-first assistant for developers. Each recommendation should show the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-**What runs today:** an offline sample library and Linux previews for local folders, public GitHub repositories and project-free public searches. You can share a reviewed project draft with a local agent and separately allow one result. NeedHound makes no model calls. The command-line demo uses fictional data.
+**What runs today:** an offline sample library and Linux previews for local folders, public GitHub repositories and project-free public searches. You can share selected public reports or a reviewed project draft with a local agent and separately allow one result. NeedHound makes no model calls. The command-line demo uses fictional data.
 
 ## Open the sample library
 
@@ -30,8 +30,17 @@ cargo run --locked -- serve --discover
 
 1. Open the printed address. Enter a **public** topic such as `webhook retries` (up to 64 English letters, digits, spaces or hyphens). **Review search** shows the destinations and GitHub query. Cancel to stay offline.
 2. **Collect once** sends that query to GitHub for up to 10 recent open public issues. NeedHound also reads up to 12 posts from the Ask HN feed and filters them locally. Each service sees your IP address. No project data or credentials are sent.
-3. Select a lead to see dates, excerpts and original links. Opening a link uses your browser session. [Grouping](docs/architecture.md#discover-collection) catches some copies, not every repeated incident. Matches are leads, not verified problems or recommendations. Discover does not share them with an agent.
+3. Select a lead to see dates, excerpts and original links. Opening a link uses your browser session. [Grouping](docs/architecture.md#discover-collection) catches some copies, not every repeated incident. Matches are leads, not verified problems or recommendations.
 4. Restart with the same command to read **Local history** offline. A partial search keeps the last complete search for that topic. Review a retry to check only the missing sources, or enter the topic again to refresh both.
+
+### Review a possible idea
+
+1. After a complete search, choose **Review for Codex**. Select up to three reports, one per lead. Look for two independent accounts of the same problem and a passage describing an existing solution. Only include material you can safely share and have permission to reuse.
+2. **Preview sharing** shows the exact outgoing topic, IDs, publication times, titles and excerpts. Treat public text as untrusted. **Codex may retain it or send it to a provider. Costs and limits are unknown.** Use a dedicated session without private context or other tools. With `needhound` on your `PATH`, run the displayed command in an empty folder. Verify the bridge PID and its Codex parent before choosing **Release to Codex**.
+3. This permits reads for five minutes. **Allow one result** separately permits one response on the same connection. Ask Codex to call `read_context` again and `submit_result`. Revoke access or stop the service to end both permissions, not copies already delivered. Closing the tab does not revoke access.
+4. **End access and review** opens the local result. A reason for insufficient evidence creates no idea. For a candidate, compare the highlighted passages with the originals. Check the closest alternative yourself. Record your source and what works today. Only confirm a remaining gap if the two accounts are independent and support the same need. Record solved or unsupported cases without an idea. If a check fails, close and return later.
+
+Reopen the topic offline for the original reports and any results. The same selection with unchanged evidence reopens its [analysis](docs/architecture.md#discover-analysis) without sharing again. The client connection was tested with scripted calls, not live model output.
 
 ## Preview one local project
 
@@ -110,7 +119,7 @@ The first scan reports `2 new` and `1 added`. `Model calls: 1` means it used the
 The next steps for the local app:
 
 - **Improve a project.** Validate live recommendation quality and track decisions across views.
-- **Discover ideas.** Review independent evidence and existing alternatives before recommending a direction.
+- **Evaluate ideas.** Measure supported suggestions and missed opportunities on fixed cases.
 
 The first agent clients to test are Codex and Claude Code. The plan is for your agent to call NeedHound, not for NeedHound to take over your login. See the [product spec](docs/spec.md) and [architecture and next steps](docs/architecture.md).
 
