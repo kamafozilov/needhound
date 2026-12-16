@@ -903,7 +903,7 @@ def revoke_during_approval(page, home):
             };
         }""")
         page.locator("#allow-return").click()
-        page.wait_for_function("!!window.deliverApproval")
+        page.wait_for_function("() => !!window.deliverApproval")
         page.keyboard.press("Escape")
         expect(page.locator("#review")).to_have_count(0)
         page.evaluate("window.deliverApproval()")
