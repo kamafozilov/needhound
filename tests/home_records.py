@@ -51,11 +51,10 @@ def discover(db, key, day, topic, accounts, proposal, alternative, capability, g
         check = dict(kind=finding, reason="Both accounts describe incident C17.")
     else:
         check["observation"] = "Portal 2 now includes this exact export."
-    db.execute("INSERT INTO discover_analyses VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
-               (key, topic, key.encode(), json.dumps(reviewed), json.dumps(reply),
-                date(day), json.dumps(check), date(day)))
-    if finding == "supported":
-        db.execute("UPDATE discover_analyses SET idea_id=? WHERE reference=?", (key, key))
+    db.execute("INSERT INTO discover_analyses VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL)",
+               (key, topic, key.encode(), json.dumps(reviewed), json.dumps(reply), date(day)))
+    db.execute("UPDATE discover_analyses SET assessment=?, assessed=?, idea_id=? WHERE reference=?",
+               (json.dumps(check), date(day), key if finding == "supported" else None, key))
 
 
 def quiet(db):

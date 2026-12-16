@@ -1,5 +1,6 @@
 """Measure Home's first five rendered rows, not a sort of the reference set."""
 
+import json
 import shutil
 import sqlite3
 from contextlib import closing
@@ -13,7 +14,7 @@ from browser import app
 from home_reference import ABSENT, CREDIT, NEEDS, REJECT
 
 
-def home(browser, directory):
+def home(browser, directory, db):
     with app(browser, directory, 1440, 900, "--library") as (page, url):
         with page.expect_response(url + "api/library") as response:
             page.goto(url)
@@ -26,9 +27,15 @@ def home(browser, directory):
         for key, title in rows:
             idea = ideas[key]
             if "analysis" in idea:
-                assert idea["analysis"]["current"]
-                assert title == idea["analysis"]["reply"]["title"]
+                analysis = idea["analysis"]
+                assert analysis["current"] and title == analysis["reply"]["title"]
+                record = db.execute("SELECT reviewed, reply, assessment FROM discover_analyses WHERE idea_id=?",
+                                    (key,)).fetchone()
+                assert [analysis[k] for k in ("reviewed", "reply", "assessment")] == list(map(json.loads, record))
             else:
+                snapshot = "current" if key == "delta" else key
+                project, record = db.execute("SELECT project_id, snapshot FROM ideas WHERE id=?", (snapshot,)).fetchone()
+                assert idea["project_id"] == project and idea["recommendation"] == json.loads(record)
                 assert title == idea["recommendation"]["summary"]["title"]
         return [key for key, _ in rows], data
 
@@ -48,7 +55,7 @@ def score(case, rows):
         print(f"  {rank}. {key}: {reason}")
     for need in sorted(expected.keys() - hits):
         position = next((i for i, key in enumerate(rows, 1) if CREDIT.get(key) == need), None)
-        why = f"below cutoff at {position} (older update)" if position else f"absent: {ABSENT[need]}"
+        why = f"below cutoff at {position} (older update)" if position else f"absent: {ABSENT.get(need, 'unexpected')}"
         print(f"  missed {need}: {why}")
     shown = len(rows[:5])
     print(f"  hits/shown {len(hits)}/{shown}, hits/needs {len(hits)}/{len(expected)}, "
@@ -65,8 +72,10 @@ def check(browser, seed, order, expected_hits):
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
             seed(db)
-        rows, data = home(browser, directory)
-        assert home(browser, directory) == (rows, data), "Home changed after restart"
+        with closing(sqlite3.connect(path)) as db:
+            rows, data = home(browser, directory, db)
+            assert home(browser, directory, db) == (rows, data), "Home changed after restart"
+        hits = score(seed.__name__, rows)
         assert rows == order, rows
         if seed is home_records.busy:
             assert [i["snapshot"] for i in data["pending"]] == ["pending"]
@@ -74,7 +83,6 @@ def check(browser, seed, order, expected_hits):
             assert delta["revision"] == 2 and delta["recorded_at"] == home_records.date(8)
             assert delta["updates"][0]["changes"][0]["before"].endswith("8.")
             assert delta["recommendation"]["reports"][0]["text"].endswith("19.")
-        hits = score(seed.__name__, rows)
         assert hits == expected_hits, hits
         return len(hits), len(rows[:5]), len(NEEDS[seed.__name__])
 
