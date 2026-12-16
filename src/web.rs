@@ -223,6 +223,12 @@ fn library_router(host: &str, library: Library) -> Result<Router> {
             }),
         )
         .route(
+            "/library/activity",
+            get(async |State(store): State<Store>| {
+                query(store, |db| db.activity().map_err(|_| FAILURE)).await
+            }),
+        )
+        .route(
             "/library/check-gap",
             axum::routing::post(
                 async |State(store): State<Store>, Json(check): Json<needhound::GapCheck>| {

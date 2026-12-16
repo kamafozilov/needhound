@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn downgrade_to_v8(db: &Connection) -> Result<()> {
     db.execute_batch(
-        "DROP VIEW idea_versions; DROP TABLE idea_links; DROP TABLE project_observations;
+        "DROP TABLE project_reads; DROP VIEW idea_versions; DROP TABLE idea_links; DROP TABLE project_observations;
          DROP TABLE gap_checks; PRAGMA user_version=8",
     )?;
     Ok(())
@@ -19,6 +19,52 @@ fn downgrade_to_v6(db: &Connection) -> Result<()> {
         "INSERT INTO decisions SELECT idea_id, state='saved' FROM events;
          DROP TABLE events; DROP TABLE idea_ids; PRAGMA user_version=6",
     )?;
+    Ok(())
+}
+
+#[test]
+fn v9_activity_never_invents_reads_or_loses_results_on_interruption() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Library::open(dir.path())?;
+    db.seed_sample()?;
+    let root = dir.path().join("private-marker").join("tide");
+    let project = db.link_folder("identity", &root, &["README.md"])?;
+    db.link_folder("empty", &dir.path().join("unused"), &["README.md"])?;
+    let outcome = Outcome::Recommendation {
+        recommendation: demo::sample()?,
+    };
+    let result = db
+        .record_result(&project, &[1; 32], outcome, || Ok(()))?
+        .unwrap();
+    let id = result.idea_id.as_ref().unwrap();
+    assert!(db.decide(id, change(0, "save"))?);
+    let before = db.personal()?;
+    db.db
+        .execute_batch("DROP TABLE project_reads; PRAGMA user_version=9")?;
+    drop(db);
+
+    let db = Library::open(dir.path())?;
+    let entries = db.activity()?;
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0]["read"].is_null());
+    assert_eq!(entries[0]["analysis"]["idea_id"], *id);
+    assert!(!entries[0].to_string().contains("private-marker"));
+    let source = ReadSource::Folder("identity", &root);
+    let stale = db.begin_read(source)?.unwrap();
+    let attempt = db.begin_read(source)?.unwrap();
+    drop(db);
+
+    let mut db = Library::open(dir.path())?;
+    db.end_without_link(stale, None)?;
+    assert!(
+        db.link(source, &["Cargo.toml"], Some((Some(stale), 0)))
+            .is_err()
+    );
+    assert_eq!(db.activity()?[0]["read"]["status"], "incomplete");
+    db.end_without_link(attempt, Some(1))?;
+    assert_eq!(db.activity()?[0]["read"]["status"], "skipped");
+    assert_eq!(db.personal()?, before);
+    assert_eq!(db.results(&project)?, [result]);
     Ok(())
 }
 
@@ -737,7 +783,9 @@ fn failed_writes_do_not_leave_partial_samples_or_change_a_decision() -> Result<(
 #[test]
 fn unsupported_or_damaged_libraries_are_not_reinitialized() -> Result<()> {
     for change in [
-        "PRAGMA user_version = 10",
+        "PRAGMA user_version = 11",
+        "PRAGMA user_version = 9",
+        "DROP TABLE project_reads",
         "PRAGMA user_version = 8",
         "DROP VIEW idea_versions",
         "DROP TABLE idea_links",

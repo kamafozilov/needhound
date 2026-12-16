@@ -46,6 +46,10 @@
       <span class="brand">NeedHound</span>
       <h1>Home</h1>
       <span class="accent">Offline</span>
+      <button id="activity" class="accent" aria-haspopup="dialog">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>
+        Activity
+      </button>
       <button id="pending" class="accent" hidden></button>
       <button id="refresh" aria-label="Refresh library" title="Refresh library">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 9a8.5 8.5 0 1 0 .4 5M20 4v5h-5"/></svg>
@@ -77,6 +81,20 @@
       </button>
     </template>
   </main>
+  <template id="activity-panel">
+    <dialog id="activity-log" aria-labelledby="activity-title">
+      <header>
+        <span id="activity-title">Activity</span>
+        <button aria-label="Close activity"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </header>
+      <div class="context">
+        <select aria-label="Filter activity by target"><option value="">All targets</option></select>
+        <span>Latest records · Local time</span>
+      </div>
+      <div id="activity-list" aria-live="polite">Loading activity...</div>
+      <p>Reads and analyses are separate. Activity can’t confirm agent delivery. Check the original session before sharing again.</p>
+    </dialog>
+  </template>
   <dialog id="details" aria-labelledby="title">
     <header>
       <span id="kind">Idea details</span>

@@ -80,7 +80,7 @@ function show(complete) {
   if (partial) {
     const failed = [["Ask HN", partial.ask], ["GitHub", partial.github]].filter(([, p]) => !p || p.error);
     $("#failure").textContent = failed.map(([name, p]) =>
-      `${name}: ${p ? `${p.error} · ${timestamp(p)}` : "Not checked"}`).join(" · ");
+      `${name}: ${p ? `${p.error} · ${timestamp(p)}` : "No saved response"}`).join(" · ");
     $("#retry").textContent = `Review retry: ${failed.map(([name]) => name).join(" and ")}`;
     $("#switch").hidden = !search.complete;
     $("#switch").textContent = complete ? "View partial search" : "View last complete search";

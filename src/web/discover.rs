@@ -203,6 +203,16 @@ async fn approve(
             Collection::default()
         };
         let mut revision = plan.revision;
+        if plan.query.is_some() {
+            pages.github = None;
+        }
+        if plan.ask {
+            pages.ask = None;
+        }
+        store()?
+            .checkpoint(&plan.topic, revision, &pages)
+            .map_err(|_| StatusCode::CONFLICT)?;
+        revision += 1;
         for github in [true, false] {
             let page = if github {
                 &mut pages.github

@@ -6,12 +6,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Recommendation, demo};
 
+mod activity;
 mod decisions;
 pub mod discover;
 mod evidence;
 mod identity;
 mod results;
 mod text;
+pub use activity::ReadSource;
 pub use decisions::Change;
 pub use evidence::{EvidenceNote, IdeaReview, IdeaTarget};
 pub use identity::{GapCheck, Placement};
@@ -69,7 +71,7 @@ pub struct GitHubRevision {
 }
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"NHND");
-const VERSION: i32 = 9;
+const VERSION: i32 = 10;
 const ANALYSES: &str = "CREATE TABLE discover_analyses (
         reference TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
         topic TEXT NOT NULL,
@@ -188,6 +190,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
         if version >= 9 {
             schema.extend(identity::SCHEMA);
         }
+        if version >= 10 {
+            schema.push(activity::SCHEMA);
+        }
         let definitions = tx
             .prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")?
             .query_map([], |r| r.get::<_, String>(0))?
@@ -232,6 +237,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
         for sql in identity::SCHEMA {
             tx.execute_batch(sql)?;
         }
+    }
+    if version < 10 {
+        tx.execute_batch(activity::SCHEMA)?;
         tx.pragma_update(None, "user_version", VERSION)?;
     }
     tx.commit()?;
@@ -282,56 +290,54 @@ impl Library {
     }
 
     pub fn link_folder(&mut self, identity: &str, root: &Path, files: &[&str]) -> Result<String> {
-        ensure!(
-            root.is_absolute() && !identity.is_empty() && !files.is_empty(),
-            "Invalid link"
-        );
-        let name = root
-            .file_name()
-            .and_then(|s| s.to_str())
-            .context("Invalid project name")?;
-        let path = root.to_str().context("Invalid project path")?;
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing: Option<String> = tx
-            .query_row(
-                "SELECT project_id FROM local_links WHERE identity = ?1",
-                [identity],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let id = personal_project(&tx, existing, name)?;
-        tx.execute(
-            "INSERT INTO local_links (identity, project_id, root, files) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(identity) DO UPDATE SET root = excluded.root, files = excluded.files",
-            params![identity, id, path, serde_json::to_string(files)?],
-        )?;
-        tx.commit()?;
-        Ok(id)
+        self.link(ReadSource::Folder(identity, root), files, None)
     }
 
     pub fn link_github(&mut self, source: &GitHubRevision, files: &[&str]) -> Result<String> {
-        ensure!(
-            source.repository_id > 0 && !files.is_empty(),
-            "Invalid repository link"
-        );
+        self.link(ReadSource::GitHub(source), files, None)
+    }
+
+    pub fn link(
+        &mut self,
+        source: ReadSource<'_>,
+        files: &[&str],
+        read: Option<(Option<i64>, usize)>,
+    ) -> Result<String> {
+        ensure!(!files.is_empty(), "Invalid link");
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing = tx
-            .query_row(
-                "SELECT project_id FROM github_links WHERE repository_id = ?1",
-                [source.repository_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let id = personal_project(&tx, existing, &source.repository)?;
-        tx.execute(
-            "INSERT INTO github_links (repository_id, project_id, revision, files) VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(repository_id) DO UPDATE SET revision = excluded.revision, files = excluded.files",
-            params![source.repository_id, id, source.commit, serde_json::to_string(files)?],
-        )?;
+        let existing = source.project(&tx)?;
+        let id = match source {
+            ReadSource::Folder(identity, root) => {
+                ensure!(root.is_absolute() && !identity.is_empty(), "Invalid link");
+                let name = root
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .context("Invalid project name")?;
+                let path = root.to_str().context("Invalid project path")?;
+                let id = personal_project(&tx, existing, name)?;
+                tx.execute(
+                    "INSERT INTO local_links (identity, project_id, root, files) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(identity) DO UPDATE SET root = excluded.root, files = excluded.files",
+                    params![identity, id, path, serde_json::to_string(files)?],
+                )?;
+                id
+            }
+            ReadSource::GitHub(source) => {
+                ensure!(source.repository_id > 0, "Invalid repository link");
+                let id = personal_project(&tx, existing, &source.repository)?;
+                tx.execute(
+                    "INSERT INTO github_links (repository_id, project_id, revision, files) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(repository_id) DO UPDATE SET revision = excluded.revision, files = excluded.files",
+                    params![source.repository_id, id, source.commit, serde_json::to_string(files)?],
+                )?;
+                id
+            }
+        };
+        if let Some((attempt, skipped)) = read {
+            activity::complete(&tx, &id, attempt, files.len(), skipped)?;
+        }
         tx.commit()?;
         Ok(id)
     }
