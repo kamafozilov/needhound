@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Recommendation, demo};
 
+pub mod discover;
 mod results;
 pub use results::{LocalResult, Outcome};
 
@@ -56,7 +57,15 @@ pub struct GitHubRevision {
 }
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"NHND");
-const VERSION: i32 = 4;
+const VERSION: i32 = 5;
+const DISCOVER: &str = "CREATE TABLE discover (
+        topic TEXT PRIMARY KEY,
+        revision INTEGER NOT NULL,
+        partial TEXT CHECK (partial IS NULL OR json_valid(partial)),
+        complete TEXT CHECK (complete IS NULL OR json_valid(complete)),
+        unchanged INTEGER NOT NULL CHECK (unchanged IN (0, 1)),
+        CHECK (partial IS NOT NULL OR complete IS NOT NULL)
+    ) STRICT";
 const SCHEMA_V1: [&str; 3] = [
     "CREATE TABLE projects (
         id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
@@ -137,6 +146,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
         } else if version >= 4 {
             schema.extend([GITHUB_LINKS, LOCAL_RESULTS]);
         }
+        if version >= 5 {
+            schema.push(DISCOVER);
+        }
         let definitions = tx
             .prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")?
             .query_map([], |r| r.get::<_, String>(0))?
@@ -164,6 +176,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
                  DROP TABLE previous_results",
             )?;
         }
+    }
+    if version < 5 {
+        tx.execute_batch(DISCOVER)?;
         tx.pragma_update(None, "user_version", VERSION)?;
     }
     tx.commit()?;

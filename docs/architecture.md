@@ -12,7 +12,7 @@ Keep one Rust package. Run one process on demand and bind it to loopback only. T
 
 Loopback is not authentication. Check the exact Host and port. Require an unpredictable per-launch token for browser API calls. Check Origin on writes and protect against cross-site requests. Reject foreign origins, including other localhost ports. No permissive CORS, state-changing GETs or arbitrary file routes. Serve a restrictive content security policy. Render evidence and agent output as untrusted text, never HTML or instructions.
 
-The service binds `127.0.0.1` on a port chosen by the OS. The page passes a random session value to the API in a request header, not in a URL or cookie. Each launch serves only the sample API, a project review or one project's recorded results. These checks keep other websites out. They do not protect against untrusted programs running on the same computer.
+The service binds `127.0.0.1` on a port chosen by the OS. The page passes a random session value to the API in a request header, not in a URL or cookie. Each launch serves only the sample API, a project review, one project's recorded results or Discover. These checks keep other websites out. They do not protect against untrusted programs running on the same computer.
 
 ## One library
 
@@ -70,6 +70,16 @@ For GitHub, changes outside the approved draft and observations do not create a 
 3. Bind each agent grant to an approved project identity, host and allowed actions. Check on every call, including after revocation. A folder name or model-supplied project ID is not proof of access. Reject ambiguous copies and cross-project requests. A client with independent filesystem rights is outside this boundary.
 4. Validate structured results against the approved evidence. Reject unknown or repeated citations. Resolve links from stored records, never generated URLs. A valid ID alone does not prove a claim. Store insufficient evidence as an outcome, not a recommendation. Verify any approval to change a decision outside the model, for the current idea and revision.
 
+## Discover collection
+
+On Linux, [Discover](../src/web/discover.rs) has no project or sharing routes. `GET /api/discover` lists local topics. `PUT` prepares a one-use review for a typed topic or a missing-source retry. Only a matching `POST` starts collection. The [anonymous reader](../src/public.rs) uses fixed HTTPS hosts, no proxies, cookies, credentials or redirects and a ten-second timeout per request.
+
+- **GitHub:** one `api.github.com/search/issues` page, newest first, up to 10 open public issues and 512 KiB. Quote the topic and restrict search to titles and bodies. Reject incomplete pages. Skip pull requests and closed issues. Require matching repository, API and issue URLs. No comments.
+- **Ask HN:** `hacker-news.firebaseio.com/v0/askstories.json` and at most the first 12 item IDs, 64 KiB per response. No topic in these requests. Keep live `Ask HN:` stories only. This is a feed sample, not a full search or an edit cursor.
+- **Evidence:** match the phrase locally in the title or body, ignoring ASCII case and requiring word boundaries. Store a source ID, canonical link, publication date, up to 200 title and 400 excerpt characters plus truncation marks, and a digest of the normalized body (title if absent). No author profiles. Count repeated IDs once. Group matching links, matching digests and direct references in excerpts. This can group unrelated posts or miss paraphrases. The number of leads is not a count of independent incidents.
+
+Version 5 adds a [Discover table](../src/library/discover.rs) keyed by topic. Each source page commits separately with its check time or error. An interrupted or failed attempt cannot replace the last complete collection. Retrying reuses successful pages, which may be older. A new search refreshes both sources. Compare retained reports without collection times to flag unchanged evidence. A complete collection covers only the bounded sample. It is **not** an analysis, a recommendation or a sharing grant.
+
 ## Collection and retry
 
 Read sources independently over HTTPS, respecting access rules, pagination and retry limits. For [GitHub issues](https://docs.github.com/en/rest/issues/issues), exclude pull requests and their comments. Track comments separately. Overlap update boundaries and deduplicate by source and ID. Recheck cited [Hacker News items](https://github.com/HackerNews/API) for edits or deletions. Creation time is not an edit cursor.
@@ -84,7 +94,7 @@ Use isolated fixtures in automated checks. No personal accounts, paid services o
 2. **First browser workflow.** The [HTTP tests](../src/web/tests.rs) check request boundaries, rejected writes and session renewal. The [browser check](../tests/browser.py) opens the sample at 1440 × 900 (inline details) and 1024 × 768 (overlay). It checks evidence, a second website on a different port, and the same ID and decision after restarting with a fresh browser profile.
 3. **Link one folder.** [File tests](../src/local/tests.rs) check access events, links, special files, ignore rules, changed inputs and fixed-vocabulary summaries. HTTP tests check cancellation, origin and scope enforcement. Chromium checks the editable text against the local draft, then verifies stable identity after restart.
 4. **First recommendation path.** Codex CLI 0.178.0 read a synthetic draft and returned a scripted result via the [app-server](https://learn.chatgpt.com/docs/app-server) `mcpServer/tool/call` interface in a disposable, signed-out profile. This checks client transport, not the interactive UI, live inference or quality.
-5. **Extend coverage.** [GitHub tests](../src/github/tests.rs) check fixed endpoints, public visibility, tree modes and content integrity. [HTTP tests](../src/web/tests/github.rs) cover cancellation and partial failure. Next add independent Discover, then complete shared decisions, agent evidence updates and [quality checks](spec.md#measuring-quality-and-speed). Before public preview, add activity, settings, recovery, Manual and Review first schedules. Test installation, upgrade and removal on supported desktops. Publish tested client versions and limits.
+5. **Extend coverage.** [GitHub tests](../src/github/tests.rs) check fixed endpoints, public visibility, tree modes and content integrity. [HTTP tests](../src/web/tests/github.rs) cover cancellation and partial failure. [Discover tests](../src/web/tests/discover.rs) cover public queries, copies and recovery. Next add separately approved Discover analysis, then shared decisions, agent evidence updates and [quality checks](spec.md#measuring-quality-and-speed). Before public preview, add activity, settings, recovery, Manual and Review first schedules. Test installation, upgrade and removal on supported desktops. Publish tested client versions and limits.
 
 To repeat the optional browser check on Linux, install `uv` and Chromium (`chromium` on `PATH`). From the repository root:
 
@@ -93,7 +103,7 @@ cargo build --locked
 uv run --with playwright==1.66.0 tests/browser.py target/screenshots
 ```
 
-Only the test needs Playwright. It uses temporary homes and projects, blocks external page requests and writes PNGs. It builds a test-only GitHub fixture with `cargo +stable` and runs it on loopback without contacting GitHub. Its scripted MCP client and CLI check read-only sharing, return approval, citation failures, retries across restarts, insufficient evidence, offline ID parity and provenance after a failed refresh. It does not run Codex.
+Only the test needs Playwright. It uses temporary homes and projects, blocks external page requests and writes PNGs. It builds GitHub and Discover fixtures with `cargo +stable` and runs them on loopback without contacting either public source. Its scripted MCP client and CLI check read-only sharing, return approval, citation failures, retries across restarts, insufficient evidence, offline ID parity and provenance after a failed refresh. It does not run Codex.
 
 ## Integration limits and later work
 

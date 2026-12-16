@@ -776,6 +776,8 @@ dependencies = [
  "clap",
  "getrandom 0.4.4",
  "ignore",
+ "jiff",
+ "percent-encoding",
  "rmcp",
  "rusqlite",
  "rustix",

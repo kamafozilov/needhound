@@ -8,9 +8,13 @@ use rusqlite::{Connection, OpenFlags};
 #[cfg(target_os = "linux")]
 mod agent;
 #[cfg(target_os = "linux")]
+mod discover;
+#[cfg(target_os = "linux")]
 mod github;
 #[cfg(target_os = "linux")]
 mod local;
+#[cfg(target_os = "linux")]
+mod public;
 mod web;
 
 const DIRECTORY: &str = ".needhound-demo";
@@ -27,11 +31,14 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Serve the desktop app on this computer
-    #[command(group(clap::ArgGroup::new("source").required(true).args(["sample", "project", "github", "results"])))]
+    #[command(group(clap::ArgGroup::new("source").required(true).args(["sample", "project", "github", "results", "discover"])))]
     Serve {
         /// Load the fictional example in the local application library
         #[arg(long)]
         sample: bool,
+        /// Find public reports without a project (Linux only)
+        #[arg(long)]
+        discover: bool,
         /// Review one absolute project folder in your browser (Linux only)
         #[arg(long)]
         project: Option<std::path::PathBuf>,
@@ -81,8 +88,14 @@ fn main() -> Result<()> {
             project,
             github,
             results,
+            discover,
             ..
-        } => web::serve(project.as_deref(), github.as_deref(), results.as_deref())?,
+        } => web::serve(
+            project.as_deref(),
+            github.as_deref(),
+            results.as_deref(),
+            discover,
+        )?,
         #[cfg(target_os = "linux")]
         Command::Mcp { channel, report } => agent::run(
             channel,

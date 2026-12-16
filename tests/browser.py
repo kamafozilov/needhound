@@ -16,12 +16,13 @@ from playwright.sync_api import expect, sync_playwright
 
 
 @contextmanager
-def app(browser, home, width, height, *args, fixture=None, fail=False):
+def app(browser, home, width, height, *args, fixture=None, fail=False, discover=None):
     command = [Path("target/debug/needhound").resolve(), "serve", *args]
     environment = {**os.environ, "HOME": home}
     if fixture:
-        command = [fixture, "--ignored", "--exact", "web::tests::github::serve_fixture", "--nocapture"]
-        environment = {"HOME": home, "NEEDHOUND_BROWSER_FIXTURE": "limited" if fail else "complete"}
+        mode = "discover" if discover else "github"
+        command = [fixture, "--ignored", "--exact", f"web::tests::{mode}::serve_fixture", "--nocapture"]
+        environment = {"HOME": home, "NEEDHOUND_BROWSER_FIXTURE": discover or ("limited" if fail else "complete")}
     server = subprocess.Popen(
         command,
         env=environment,
@@ -79,6 +80,8 @@ def check_other_origin(browser, url, idea_id):
         const requests = [
             fetch(url),
             fetch(url + 'api/ideas'),
+            fetch(url + 'api/discover'),
+            fetch(url + 'api/discover', { method: 'POST', body: '{}' }),
             fetch(url + 'api/project'),
             fetch(url + 'api/project', { method: 'PUT' }),
             fetch(url + 'api/project', { method: 'POST', body: '{"files":["README.md"]}' }),
@@ -545,6 +548,106 @@ def verify_github(browser, output, width, height, fixture):
         print(f"{width}x{height}: offline GitHub fixture, consent, exact retry, partial failure and provenance passed")
 
 
+def verify_discover(browser, output, width, height, fixture):
+    with TemporaryDirectory() as home:
+        args = browser, home, width, height
+        db = Path(home) / ".needhound" / "needhound.sqlite3"
+        log = Path(home) / "requests"
+        topic = "webhook retries"
+        query = '"webhook retries" is:issue is:open is:public in:title,body'
+
+        def review(value=topic):
+            page.locator("#topic").fill(value)
+            page.locator("form button").click()
+            expect(page.locator("#review")).to_be_visible()
+
+        def approve():
+            with page.expect_response(lambda r: r.url == url + "api/discover" and r.request.method == "POST") as post:
+                page.locator("#approve").click()
+            assert post.value.status == 204
+            expect(page.locator("#topic")).to_be_enabled()
+
+        with app(*args, fixture=fixture, discover="complete") as (page, url):
+            page.goto(url)
+            expect(page.locator("#status")).to_contain_text("Nothing has been sent")
+            check_other_origin(browser, url, "none")
+            review()
+            expect(page.locator("#query")).to_have_text(query)
+            expect(page.locator("#ask")).to_contain_text("hacker-news.firebaseio.com")
+            page.screenshot(path=output / f"discover-review-{width}.png")
+            page.locator("#cancel").click()
+            assert not log.exists()
+            review()
+            assert not log.exists()
+            approve()
+            assert len(log.read_text().splitlines()) == 13
+            expect(page.locator(".lead")).to_have_count(5)
+            expect(page.locator("#details")).to_have_count(1)
+            assert page.locator("#details").is_visible() == (width == 1440)
+            assert page.locator("nav").evaluate("n => n.classList.contains('rail')") == (width == 1024)
+            assert page.evaluate("document.querySelector('main').scrollWidth <= document.querySelector('main').clientWidth")
+            page.screenshot(path=output / f"discover-{width}.png")
+            page.locator(".lead").filter(has_text="3 posts grouped").click()
+            expect(page.locator("#evidence a")).to_have_count(3)
+            assert set(page.locator("#evidence a").evaluate_all("links => links.map(a => a.href)")) == {
+                "https://github.com/example/relay/issues/19", "https://news.ycombinator.com/item?id=5",
+                "https://news.ycombinator.com/item?id=11"}
+            expect(page.locator("#grouping")).to_contain_text("one lead")
+            page.screenshot(path=output / f"discover-group-{width}.png")
+            page.locator("#close").click()
+            page.locator(".lead").filter(has_text="drop custom headers").click()
+            expect(page.locator("#evidence")).to_contain_text("<img")
+            expect(page.locator("img")).to_have_count(0)
+            page.locator("#close").click()
+            review("unrelated")
+            approve()
+            expect(page.locator("#empty")).to_contain_text("No matching reports")
+            review()
+            approve()
+            expect(page.locator("#freshness")).to_contain_text("unchanged")
+            assert len(log.read_text().splitlines()) == 39
+            with sqlite3.connect(db) as conn:
+                for table in ["projects", "ideas", "local_results", "decisions"]:
+                    assert conn.execute(f"select count(*) from {table}").fetchone() == (0,)
+                assert conn.execute("select count(*) from discover").fetchone() == (2,)
+
+        for failure, missing, count in [("limited", "GitHub", 3), ("offline", "Ask HN", 4)]:
+            with app(*args, fixture=fixture, discover=failure) as (page, url):
+                page.goto(url)
+                expect(page.locator("#topic")).to_have_value("")
+                expect(page.locator(".lead")).to_have_count(5)
+                review()
+                approve()
+                expect(page.locator(".lead")).to_have_count(count)
+                expect(page.locator("#failure")).to_contain_text(missing)
+                page.screenshot(path=output / f"discover-{failure}-{width}.png")
+            calls = log.read_text().splitlines()
+            with app(*args, fixture=fixture, discover="complete") as (page, url):
+                page.goto(url)
+                expect(page.locator("#failure")).to_contain_text(missing)
+                page.locator("#switch").click()
+                expect(page.locator(".lead")).to_have_count(5)
+                page.locator("#retry").click()
+                expect(page.locator("#review")).to_be_visible()
+                assert page.locator("#ask").is_visible() == (missing == "Ask HN")
+                assert page.locator("#github").is_visible() == (missing == "GitHub")
+                assert log.read_text().splitlines() == calls
+                approve()
+                expect(page.locator("#partial")).to_be_hidden()
+                expect(page.locator("#freshness")).to_contain_text("unchanged")
+                retry = log.read_text().splitlines()[len(calls):]
+                assert len(retry) == (1 if missing == "GitHub" else 12)
+                assert all(path.startswith("/search/" if missing == "GitHub" else "/v0/") for path in retry)
+        with app(*args, "--discover") as (page, url):
+            page.goto(url)
+            expect(page.locator(".lead")).to_have_count(5)
+            page.locator("#topics").select_option("unrelated")
+            expect(page.locator("#empty")).to_contain_text("No matching reports")
+            page.locator("#topics").select_option(topic)
+            expect(page.locator(".lead")).to_have_count(5)
+        print(f"{width}x{height}: project-free Discover, consent, grouping, recovery and offline history passed")
+
+
 if __name__ == "__main__":
     output = Path(sys.argv[1])
     output.mkdir(parents=True, exist_ok=True)
@@ -563,4 +666,6 @@ if __name__ == "__main__":
         verify_return(browser, output, 1024, 768)
         verify_github(browser, output, 1440, 900, fixture)
         verify_github(browser, output, 1024, 768, fixture)
+        verify_discover(browser, output, 1440, 900, fixture)
+        verify_discover(browser, output, 1024, 768, fixture)
         browser.close()

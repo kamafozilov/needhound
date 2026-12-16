@@ -9,6 +9,8 @@ use tower::ServiceExt;
 use super::*;
 
 #[cfg(target_os = "linux")]
+mod discover;
+#[cfg(target_os = "linux")]
 mod github;
 
 const HOST: &str = "127.0.0.1:48901";

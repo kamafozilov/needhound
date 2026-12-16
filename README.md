@@ -4,7 +4,7 @@
 
 NeedHound is a local-first assistant for developers. Each recommendation should show the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-**What runs today:** an offline sample library and Linux previews for local folders and public GitHub repositories. You can share a reviewed draft with a local agent and separately allow one result. NeedHound makes no model calls. The command-line demo uses fictional data.
+**What runs today:** an offline sample library and Linux previews for local folders, public GitHub repositories and project-free public searches. You can share a reviewed project draft with a local agent and separately allow one result. NeedHound makes no model calls. The command-line demo uses fictional data.
 
 ## Open the sample library
 
@@ -19,6 +19,19 @@ Open the `http://127.0.0.1:…/` address printed in the terminal on the same com
 Press Ctrl+C to stop. Run the same command and open the newly printed address. The same idea stays saved until you choose **Unsave**. The first build needs network access unless dependencies are cached. After that, you can run the built `target/debug/needhound serve --sample` directly offline. No frontend tools or account are required.
 
 `--sample` loads the example once in a separate sample scope in `~/.needhound/needhound.sqlite3`. The browser does not store the library. Keep the service on this computer. Do not forward its port.
+
+## Discover public reports
+
+On Linux, start without a project or account:
+
+```sh
+cargo run --locked -- serve --discover
+```
+
+1. Open the printed address. Enter a **public** topic such as `webhook retries` (up to 64 English letters, digits, spaces or hyphens). **Review search** shows the destinations and GitHub query. Cancel to stay offline.
+2. **Collect once** sends that query to GitHub for up to 10 recent open public issues. NeedHound also reads up to 12 posts from the Ask HN feed and filters them locally. Each service sees your IP address. No project data or credentials are sent.
+3. Select a lead to see dates, excerpts and original links. Opening a link uses your browser session. [Grouping](docs/architecture.md#discover-collection) catches some copies, not every repeated incident. Matches are leads, not verified problems or recommendations. Discover does not share them with an agent.
+4. Restart with the same command to read **Local history** offline. A partial search keeps the last complete search for that topic. Review a retry to check only the missing sources, or enter the topic again to refresh both.
 
 ## Preview one local project
 
@@ -97,7 +110,7 @@ The first scan reports `2 new` and `1 added`. `Model calls: 1` means it used the
 The next steps for the local app:
 
 - **Improve a project.** Validate live recommendation quality and track decisions across views.
-- **Discover ideas.** Look for recurring problems in Ask HN and public GitHub issues without linking a project or sharing project data.
+- **Discover ideas.** Review independent evidence and existing alternatives before recommending a direction.
 
 The first agent clients to test are Codex and Claude Code. The plan is for your agent to call NeedHound, not for NeedHound to take over your login. See the [product spec](docs/spec.md) and [architecture and next steps](docs/architecture.md).
 
