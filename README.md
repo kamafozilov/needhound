@@ -1,14 +1,14 @@
 # NeedHound
 
-**Find your next project in the problems people keep reporting.**
+**Decide what to improve in a project or what to build next.**
 
-NeedHound is a local-first assistant for developers. It will look for recurring problems in the repositories and communities you follow, check what other tools already solve, and suggest projects that fill the gaps.
+NeedHound is a local-first assistant for developers. Each recommendation should show the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-**Status:** The CLI runs an offline demo from source. It does not connect to GitHub, Hacker News or a model. See the [first release specification](docs/spec.md) and [technical design](docs/architecture.md) for the plan.
+**What runs today:** an offline command-line demo built from source. It uses fictional data, not your projects, live sources or an AI service. There is no web app or agent integration yet.
 
 ## Try the offline demo
 
-Use a recent stable Rust toolchain with Cargo and a C compiler for bundled SQLite. Run these commands from the repository root in a POSIX shell. The first build needs network access to download dependencies.
+Use stable Rust with Cargo and a C compiler for bundled SQLite. Start at the repository root in a POSIX shell with Cargo's default target directory. The first build needs network access unless the dependencies are cached. The demo itself runs offline.
 
 ```sh
 cargo build --locked
@@ -20,19 +20,20 @@ cd "$(mktemp -d)"
 "$bin" scan
 ```
 
-The demo uses [fictional issues, documentation and a fixed model reply](demo/). The first scan adds one idea: **explain build cache misses between CI runs**. `ideas` reads the saved reports, example links and comparison with KeyWatch from SQLite alone. The links are placeholders. The second scan makes zero model calls and leaves the idea unchanged.
+The first scan reports `2 new` and `1 added`. `Model calls: 1` means it used the [fixed reply bundled with the sample issues and documentation](demo/). No request leaves your computer.
 
-Run each command in the same directory. `init --demo` creates `.needhound-demo/config.toml` and `.needhound-demo/library.sqlite3` there. It refuses to overwrite an existing directory. Use a new directory to start over. The demo covers one workflow only. Ranking, saving and dismissing ideas are not implemented.
+`ideas` reads **Explain build cache misses between CI runs**, both reports and the comparison with KeyWatch from SQLite alone. The links are placeholders. The second scan reports `Model calls: 0. Ideas: unchanged.`
 
-## How the first release will work
+`init --demo` creates `.needhound-demo/config.toml` and `.needhound-demo/library.sqlite3` in the temporary directory. It refuses to overwrite an existing directory. Stay there to repeat a scan or use a fresh directory to start over. Scans store results automatically. You can't rank, bookmark or dismiss ideas yet.
 
-Real suggestions must link to the original reports and explain what existing alternatives miss. An idea can be an app, an internal tool, a library, a rewrite backed by measurements, or a new technology. The goal is to explain **what is worth building and why**, not to prescribe implementation steps.
+## Where we're headed
 
-1. Choose public GitHub repositories or Hacker News topics to follow. Pick a model and an output language.
-2. Run a scan on your computer. NeedHound will group related reports and check for existing solutions.
-3. Review the ranked ideas, follow the evidence, and save or dismiss suggestions.
+A desktop web app on localhost, with an offline library and no NeedHound account:
 
-Your library stays on your computer. You will not need a NeedHound account. Use a local model or opt into a cloud provider. Fetching public reports still requires a network connection.
+- **Improve a project.** Start with one local folder. Approve selected files, then review exactly what your agent could receive. Ask it for a recommendation or an explanation of what's missing. Read-only GitHub links will follow.
+- **Discover ideas.** Look for recurring problems in Ask HN and public GitHub issues without linking a project or sharing project data.
+
+The first agent clients to test are Codex and Claude Code. The plan is for your agent to call NeedHound, not for NeedHound to take over your login. See the [product spec](docs/spec.md) and [architecture and next steps](docs/architecture.md).
 
 ## Contributing
 

@@ -1,47 +1,51 @@
-# How NeedHound will work
+# NeedHound architecture
 
-The [first release](spec.md) is a Rust command-line program with an embedded SQLite database. It runs when you invoke it. There is no background service, hosted account, or separate database to manage.
+The [offline demo](../README.md#try-the-offline-demo) is a Rust CLI. This design is for the [planned desktop web app](spec.md). The library must remain usable when every source and agent is offline.
 
-The main design constraint is that **reading your library must work even when every source and model is offline**. Only a scan needs external services.
+## One local service
 
-## What runs where
+Keep one Rust package. Run one process on demand, bind it to loopback only and open the user's browser. No hosted backend, always-on daemon, separate database server or additional runtime to install.
 
-| Component | Responsibility |
-| --- | --- |
-| CLI | Parse commands with `clap`. Read preferences from `~/.needhound/config.toml`. Show progress, results, and actionable errors. |
-| Source adapters | Fetch public records over HTTPS with `reqwest`. Convert each record to a source name, stable ID, canonical link, timestamps, and text. |
-| Local store | Use `rusqlite` with [bundled SQLite](https://github.com/rusqlite/rusqlite#notes-on-building-rusqlite-and-libsqlite3-sys). Store reports, checkpoints, analysis results, evidence links, and user decisions in `~/.needhound/`. |
-| Analysis | Group related reports, compare existing solutions, and ask the selected model for a structured suggestion. Verify its references before saving it. |
-| Library | Read ideas and evidence from SQLite. Save, dismiss, or restore an idea without contacting a model or source. |
+- **Web:** Use Axum on Tokio for HTTP routing, request limits and shared authentication checks. Embed HTML, CSS and small JavaScript modules in the binary. Native controls and same-origin JSON requests are enough for lists, detail panels and forms. No frontend build chain or remote assets.
+- **Application:** Rust owns project identity, permissions, evidence checks, decisions and jobs. Keep routes thin. Later, a local MCP bridge over standard input/output and a CLI will call the same service with their own scoped credentials. Neither opens the database or inherits the browser session.
+- **Storage:** Keep `rusqlite` with bundled SQLite. Run blocking database work off the async request loop. Use short transactions and never hold one open while waiting for a source or agent. Bundling needs a C compiler at build time, not on the installed desktop.
 
-Start with modules in one Rust package. Keep the source and model interfaces separate so tests can substitute recorded responses. The first release does not need a plugin runtime, a vector database, or a job server.
+Loopback is not authentication. Check the exact Host and port. Require an unpredictable per-launch token for browser API calls. Check Origin on writes and protect against cross-site requests. Reject foreign origins, including other localhost ports. No permissive CORS, state-changing GETs or arbitrary file routes. Serve a restrictive content security policy. Render evidence and agent output as untrusted text, never HTML or instructions.
 
-## One scan
+## One library
 
-1. **Collect changes.** Fetch a bounded page at a time. In one SQLite transaction, store the records and advance that source's checkpoint. If the transaction fails, retry the page. Never keep a write transaction open during a network or model call.
-2. **Find work.** Match records by source and ID. Hash the fields used in analysis to skip unchanged content. Group copies by original link and normalized text before looking for related problems. A repeated link is not an independent report.
-3. **Check alternatives.** Compare each candidate with existing projects, documented features, and issue resolutions. Record the query, date, and sources checked. A failed lookup leaves the candidate pending. A successful search with no match only establishes what that search found.
-4. **Evaluate the gap.** Give the model selected excerpts and record IDs. Require a structured response that separates observations from hypotheses. Reject unknown IDs. Resolve links from stored records, not from generated URLs. A valid ID proves that a record exists, not that it supports the claim.
-5. **Update the library.** Revise an existing idea in place. Keep saved and dismissed states separate from generated text. Recompute personal fit locally when feedback changes. Report source failures and pending checks even if the scan found other ideas.
+Keep one versioned, per-user SQLite database outside project folders. Separate project IDs from display names and paths. Give each idea a stable ID, a target, a revision and linked evidence. Store decisions separately from generated text. Browser state is a view, never a second library.
 
-A checkpoint records what was **collected**, not what was **analyzed**. If inference fails after a page is saved, the next scan resumes from the stored records. Cache analysis by evidence content, relevant settings, model, and prompt version. Recheck an existing solution when its evidence changes.
+Match by target, audience, problem and outcome, not title. Discover searches share one independent pool. Never pool project evidence across targets. Deduplicate writes by request ID, reject conflicting retries and stale revisions, and check authorization again before committing a result.
 
-## First integrations
+**Reuse the demo's patterns, not its database.** [Collection](../src/store.rs) commits records and a checkpoint together. [Analysis](../src/scan.rs) fingerprints inputs, checks citation IDs and saves a complete snapshot only on success. Keep the [fixtures](../demo/) and interruption tests. The single demo topic, fixed source, two-report rule and canned reply are not a project schema or a live integration. Leave `.needhound-demo` untouched. Show sample records through the application store in an isolated sample scope, never as real project evidence.
 
-- **GitHub:** Read [issues](https://docs.github.com/en/rest/issues/issues) and issue comments separately. Exclude pull requests and their comments. Follow pagination, use conditional requests where available, and respect retry headers. Overlap timestamp boundaries and deduplicate by ID so tied updates are not lost.
-- **Hacker News:** Use [HN Search](https://hn.algolia.com/api) to discover posts and comments by topic and date. Keep the original Hacker News item links. A creation time is not an edit cursor. Revisit cited items through the [official API](https://github.com/HackerNews/API) when refreshing evidence.
-- **Local inference:** Start with [Ollama](https://docs.ollama.com/api/introduction) and a model the user has already downloaded. Request [structured output](https://docs.ollama.com/capabilities/structured-outputs) and validate it in Rust. Ollama is a separate install, not part of the NeedHound binary.
+## Read and share boundaries
 
-A loopback address alone is not a privacy guarantee: Ollama can route requests to cloud models. In local mode, connect only to the user's local Ollama server, disable redirects, and require [local-only mode](https://docs.ollama.com/faq). Before sending evidence, check that the server reports cloud features disabled. Treat the status API as version-dependent. If the check fails, explain how to configure the server and keep the analysis pending. Never switch to cloud inference without explicit consent.
+1. The local process confirms the chosen root and identity. Check that each file is still inside the root when opening it. Limit reads to approved regular files with a size cap. Skip links, junctions, nested repositories, ignored files, dependencies, credentials and `.env*` files. Run no hooks, scripts or project commands.
+2. Build the preview locally. Bind one-time approval to the target, source revision, exact reviewed content and recipient. If these change, require review again. Release only the approved snapshot, not a fresh read or filesystem access. Keep provider credentials in the OS credential store, not logs, browser storage, fixtures or prompts.
+3. Bind each agent grant to an approved project identity, host and allowed actions. Check on every call, including after revocation. A folder name or model-supplied project ID is not proof of access. Reject ambiguous copies and cross-project requests. A client with independent filesystem rights is outside this boundary.
+4. Validate structured results against the approved evidence. Reject unknown or repeated citations. Resolve links from stored records, never generated URLs. A valid ID alone does not prove a claim. Store insufficient evidence as an outcome, not a recommendation. Verify any approval to change a decision outside the model, for the current idea and revision.
 
-## Why Rust
+## Collection and retry
 
-The CLI should start quickly, use little memory, and ship without requiring a language runtime on the user's machine. Rust with bundled SQLite fits those goals. The tradeoff is a more involved build: SQLite needs a C compiler on the build machine. Build and test release binaries on each supported operating system.
+Read sources independently over HTTPS, respecting access rules, pagination and retry limits. For [GitHub issues](https://docs.github.com/en/rest/issues/issues), exclude pull requests and their comments. Track comments separately. Overlap update boundaries and deduplicate by source and ID. Recheck cited [Hacker News items](https://github.com/HackerNews/API) for edits or deletions. Creation time is not an edit cursor.
 
-Go with [pure Go SQLite](https://pkg.go.dev/modernc.org/sqlite) is a good alternative if cross-compilation becomes the main constraint. TypeScript has [first-party Playwright support](https://playwright.dev/docs/languages) for browser integrations, but the first two sources need only HTTPS. If browser support becomes necessary, keep it optional rather than adding a browser to every installation.
+Commit each bounded page with its source checkpoint. That means **collected**, not **analyzed**. Group copies by origin and normalized content before analysis. Record alternative checks with query, sources and date. Reuse completed analysis only when target, evidence, alternatives, settings, model and prompt version match. After interruption, resume from saved inputs without resending a request. Keep partial results separate from the last complete snapshot.
 
-## First implementation milestone
+## Implementation order
 
-Prove one complete path before adding more sources. Use fixed GitHub and model responses to produce a single idea with evidence. Run the same scan again and expect no extra model calls. Interrupt a scan after collection and verify that it resumes. Then disconnect the network and confirm that the saved idea and its evidence still open.
+Use isolated fixtures in automated checks. No personal accounts, paid services or live inference. A scripted MCP exchange is not a real client test.
 
-Measure local processing, network waits, and model time separately. Use the [quality and speed checks](spec.md#measuring-quality-and-speed) to judge the full product. Faster database writes alone do not make better suggestions.
+1. **Local foundation, next PR.** Define the Rust application boundary and versioned SQLite records. Create a clean library, load samples twice and check for duplicates. Reopen it and verify stable project and idea IDs and a saved decision. Test that sample and real records stay separate. Keep the demo tests green. Run formatting, lint and tests in CI.
+2. **First browser workflow, following PR.** Start one loopback service with a clean data directory. Browse the sample library, open a recommendation, inspect evidence, save it and restart offline. Verify the same ID and Saved state at 1440 × 900 (inline details) and 1024 × 768 (details closed until opened over the list). Test that a second website cannot read data, access files or change decisions.
+3. **Link one folder.** Verify cancellation reads nothing, excluded files stay private and the outgoing preview matches what can be shared. No agent needed yet.
+4. **First real recommendation.** Test one real client with a disposable profile and synthetic project first. Then verify the reviewed request and result through MCP, CLI and browser with one ID, no duplicate on retry and no cross-project access. Also test insufficient evidence.
+5. **Extend coverage.** Add read-only GitHub linking and independent Discover. Then complete shared decisions, agent evidence updates and [quality checks](spec.md#measuring-quality-and-speed). Before public preview, add activity, settings, recovery, Manual and Review first schedules. Test installation, upgrade and removal on supported desktops. Publish tested client versions and limits.
+
+## Integration limits and later work
+
+- **Agents:** Prioritize Codex and Claude Code as clients, then consider OpenCode and Pi. Tool results can reach the client's provider and consume its plan or credits. A CLI login grants NeedHound neither provider access nor guaranteed quota. Never borrow login credentials. Direct requests need a supported app grant, user consent and cost controls. No provider is assumed eligible for Automatic mode.
+- **History:** Start with explicit summaries of decisions and failed attempts. Import is optional and requires separate consent, project matching, redaction, deletion and revocation checks per client.
+- **Execution:** Reading and reporting never authorize a launch. A worktree shares Git metadata and is not strict isolation. For a no-touch guarantee, use a disposable copy at a known revision without the original mount, shared metadata, inherited secrets, production access or unrestricted network. Verify the original is unchanged. Applying a patch, closing an idea and merging each require separate approval.
+- **More sources:** Evaluate X, Reddit and Product Hunt separately for access, permitted use and cost.
