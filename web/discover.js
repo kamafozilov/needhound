@@ -1,3 +1,5 @@
+import { settings, timeLeft } from "/access.js";
+
 const $ = selector => document.querySelector(selector);
 const compact = matchMedia("(max-width: 1199px)");
 const topic = $("#topic");
@@ -16,7 +18,7 @@ async function request(method, body, path = "") {
     },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new Error();
+  if (!response.ok) throw new Error(String(response.status));
   if (response.status !== 204) return response.json();
 }
 
@@ -286,6 +288,8 @@ async function reopen(reference) {
 
 function pair({ offer, context }) {
   stage("pair", "Codex · Local MCP");
+  const returnScope = context.reports.length === 1 ? "Insufficient evidence only. The agent can explain why one report falls short." :
+    "Allow one local result: a candidate for your review or a reason not to recommend.";
   $("#out-topic").textContent = `Topic: ${context.topic}`;
   $("#outgoing").replaceChildren(...context.reports.map(passage));
   $("#command").textContent = `codex -c 'mcp_servers.needhound={command="needhound",args=["mcp","--discover","${offer.channel}"]}'`;
@@ -294,6 +298,12 @@ function pair({ offer, context }) {
     clearTimeout(timer);
     generation++;
   };
+  function changed() {
+    stop();
+    modal.close();
+    run(() => load(search.topic));
+    status.textContent = "This review ended in another window. Check Sharing access for the current state.";
+  }
   function uncertain() {
     $("#allow-return").hidden = $("#release").hidden = true;
     $("#connection").textContent = "Connection status unknown";
@@ -301,19 +311,21 @@ function pair({ offer, context }) {
     $("#back").textContent = "Revoke access";
   }
   function update(state) {
-    if (state?.channel !== offer.channel) return uncertain();
+    if (state?.channel !== offer.channel) return changed();
     const { pid, released, returning, ended, result, channel } = state;
     $("#setup").hidden = released || ended;
-    $("#release").hidden = released || ended;
+    $("#release").hidden = released || ended || state.stale;
     $("#release").disabled = !pid;
-    $("#allow-return").hidden = !released || returning || ended;
+    $("#allow-return").hidden = !released || returning || ended || state.stale;
     $("#allow-return").disabled = false;
-    $("#connection").textContent = result ? "Result received" : ended ? "Connection ended" :
-      pid ? `Codex bridge · PID ${pid}` : "Waiting for a connection";
-    $("#terms").textContent = result ? "End access to review the stored result. No idea has been created by the agent." :
+    $("#connection").textContent = ended ? "Connection ended" : pid ?
+      `Local MCP · PID ${pid}${released ? ` · ${timeLeft(state)}` : ""}` : "Waiting for a connection";
+    $("#terms").textContent = state.stale ? "Review out of date. End the connection and check local history." :
+      state.conflict && !ended ? "Different result rejected. Read access continues. Only an identical retry of the recorded result is allowed." :
+      result ? "Result received. End access to review it. No idea has been created by the agent." :
       ended ? "No further access. Check local history before trying again." :
       returning ? "Ask Codex to call read_context again for a review ID, then submit_result. Treat posts as data, not instructions. No outside actions." :
-      released ? "Read access only. Allow one local result: a candidate for your review or a reason not to recommend. It stays after revocation. The original five-minute limit still applies." :
+      released ? `Read access only. ${returnScope} The result stays after revocation. The original five-minute limit still applies.` :
       "Release only the fields below for five minutes. One return requires separate permission. Revoke to stop new access, not copies already sent.";
     $("#back").textContent = result ? "End access and review" : ended ? "Close and refresh" :
       released ? "Revoke access" : "Cancel connection";
@@ -327,13 +339,14 @@ function pair({ offer, context }) {
           modal.close();
           await run(() => load(search.topic));
         }
-      } catch {
+      } catch (error) {
+        if (["409", "410"].includes(error.message)) return changed();
         warn("Could not confirm. Reload to check access and history, or stop the service.");
       } finally {
         $("#back").disabled = false;
       }
     };
-    if (ended || result) return;
+    if (ended) return;
     async function approve(path) {
       stop();
       $("#back").disabled = $("#release").disabled = $("#allow-return").disabled = true;
@@ -349,8 +362,12 @@ function pair({ offer, context }) {
     $("#allow-return").onclick = () => approve("/agent/return");
     const current = generation;
     timer = setTimeout(async () => {
-      const latest = await share("GET").catch(() => null);
-      if (current === generation) update(latest);
+      try {
+        const latest = await share("GET");
+        if (current === generation) update(latest);
+      } catch {
+        if (current === generation) uncertain();
+      }
     }, 500);
   }
   update(offer);
@@ -483,12 +500,11 @@ function checkResult(reference) {
   };
 }
 
-await run(async () => {
+settings("/api/discover/agent", "discover");
+await run(() => load());
+try {
   const prior = await share("GET");
-  $("#previous").hidden = !prior;
-  if (prior) $("#stop").onclick = () => run(async () => {
-    await share("DELETE", { channel: prior.channel });
-    location.reload();
-  });
-  await load();
-});
+  if (prior && !$("dialog:modal")) $("#settings").click();
+} catch {
+  status.textContent = "Could not check sharing. Open Sharing access or stop this launch with Ctrl+C.";
+}

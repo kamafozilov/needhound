@@ -21,6 +21,12 @@ Open the loopback address printed in the terminal. After the first build, run `t
 - **Activity** shows the latest recorded read or collection separately from the last analysis for each target. Reopen it to refresh. After an interruption, follow the terminal instructions to review missing Discover sources or start a fresh project review. Opening Activity never retries or shares anything.
 - Nothing yet? Start a separate [folder](#preview-one-local-project), [GitHub](#preview-a-public-github-repository) or [Discover](#discover-public-reports) review. Refresh the library after recording a result. Older results in `--results` and `--discover` have a **Check current decision** button. Those reviews and exports do not share decisions.
 
+### Check or stop sharing
+
+Open **Settings** in the personal library or **Sharing access** in a project, results or Discover window. Use the address printed by the original command, even after closing a tab. Check the local process ID, reviewed content, return permission and time left. Cancel a pending review or **Revoke access** to stop new reads and returns. The CLI can print once. A return never extends the five-minute limit.
+
+With no open review, **Block sharing** prevents new CLI and agent reviews in all tabs of this library launch until restart. Closing a tab does not end access. If unsure, press Ctrl+C in that command’s terminal. These controls don’t affect other launches, sign you out, remove records or recall data already released.
+
 ### Review updates
 
 The first recommendation for a project and the first supported Discover idea appear immediately. Later results wait under **Review updates** in Home. Compare within the same project or across Discover topics. Identical retries skip this step.

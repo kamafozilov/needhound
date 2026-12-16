@@ -1,7 +1,7 @@
 use super::*;
 use needhound::{
     EvidenceNote, IdeaReview, Library,
-    discover::{Reply, Reviewed},
+    discover::{ConflictingReply, Reply, Reviewed},
 };
 use rustix::event::{PollFd, PollFlags, poll};
 use serde_json::{Value, json};
@@ -84,6 +84,12 @@ impl AnalysisOffer {
 
     pub fn status(&self) -> Status {
         self.offer.status()
+    }
+
+    pub fn checked_status(&self, db: &Library) -> Status {
+        let mut status = self.status();
+        status.stale = !status.ended && !self.source.reviewed.active(db);
+        status
     }
 
     pub fn preview(&self) -> &Value {
@@ -171,7 +177,13 @@ impl Permit for Return {
             Review::Discover(review) => {
                 let submission: Submission = serde_json::from_slice(bytes)?;
                 ensure!(submission.review_id == self.review_id, "Wrong review");
-                let reference = db.receive_analysis(review, submission.result, authorize)?;
+                let reference = db
+                    .receive_analysis(review, submission.result, authorize)
+                    .inspect_err(|error| {
+                        if error.is::<ConflictingReply>() {
+                            gate.lock().unwrap().conflict = true;
+                        }
+                    })?;
                 json!({"reference":reference})
             }
             Review::Idea(review) => {
@@ -198,7 +210,9 @@ impl Permit for Return {
                 json!({"note":submitted,"inserted":inserted})
             }
         };
-        gate.lock().unwrap().result.get_or_insert(result);
+        let mut guard = gate.lock().unwrap();
+        guard.conflict = false;
+        guard.result.get_or_insert(result);
         Ok(())
     }
 }

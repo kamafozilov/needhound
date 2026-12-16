@@ -141,6 +141,15 @@ fn application(
             get(async move || ([(header::CONTENT_TYPE, "text/javascript")], script)),
         )
         .route(
+            "/access.js",
+            get(async || {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript")],
+                    include_str!("../web/access.js"),
+                )
+            }),
+        )
+        .route(
             "/inter-latin.woff2",
             get(async || {
                 (
@@ -157,7 +166,12 @@ fn application(
 }
 
 async fn index(State(session): State<Arc<Session>>) -> Html<String> {
-    Html(session.page.replace("{{session}}", &session.token))
+    Html(
+        session
+            .page
+            .replace("{{session}}", &session.token)
+            .replace("{{access}}", include_str!("../web/access.html")),
+    )
 }
 
 fn exact(headers: &HeaderMap, name: &str, value: &str) -> bool {

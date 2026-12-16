@@ -191,6 +191,10 @@ impl super::Permit for Permit {
         &self.payload
     }
 
+    fn evidence_ids(&self) -> Option<Vec<String>> {
+        Some(self.evidence.iter().map(|r| r.id.clone()).collect())
+    }
+
     fn submit(&self, gate: &Mutex<Gate>, bytes: &[u8]) -> Result<()> {
         let submission: Submission = serde_json::from_slice(bytes)?;
         ensure!(submission.review_id == self.review_id, "Wrong review");

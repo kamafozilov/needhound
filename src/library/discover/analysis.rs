@@ -270,6 +270,15 @@ pub struct Analysis {
     pub(in crate::library) latest: bool,
 }
 
+#[derive(Debug)]
+pub struct ConflictingReply;
+
+impl std::fmt::Display for ConflictingReply {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Conflicting reply")
+    }
+}
+
 impl Library {
     pub fn discover_decision(&self, reference: &str) -> Result<Option<String>> {
         let id: Option<String> = self
@@ -358,7 +367,7 @@ impl Library {
         let reference = tx.query_row(
             "SELECT reference FROM discover_analyses WHERE topic=?1 AND fingerprint=?2 AND reply=?3",
             params![reviewed.selection.topic, fingerprint, response], |row| row.get(0),
-        ).context("Conflicting reply")?;
+        ).optional()?.context(ConflictingReply)?;
         let _grant = authorize()?;
         tx.commit()?;
         Ok(reference)

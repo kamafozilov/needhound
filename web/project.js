@@ -1,3 +1,5 @@
+import { settings, timeLeft } from "/access.js";
+
 const $ = selector => document.querySelector(selector);
 const compact = matchMedia("(max-width: 1199px)");
 const session = $('meta[name="needhound-session"]').content;
@@ -252,6 +254,9 @@ async function archive(results) {
   try {
     const prior = await share("GET");
     $("#export").textContent = prior.ended ? "Clear previous review" : "Revoke previous access";
+    afterEnd = channel => {
+      if (channel === prior.channel) location.reload();
+    };
     $("#export").onclick = () => stop(prior.channel, () => location.reload());
     for (const row of $("#history").children) row.disabled = true;
   } catch (error) {
@@ -360,7 +365,14 @@ function watch(offer, context, reset, evidence_ids) {
     clearTimeout(timer);
     stop(offer.channel, reset);
   };
-  function update({ channel, pid, released, ended, returning, result, conflict }) {
+  afterEnd = channel => {
+    if (channel !== offer.channel) return;
+    generation++;
+    clearTimeout(timer);
+    reset();
+  };
+  function update(state) {
+    const { channel, pid, released, ended, returning, result, conflict } = state;
     const report = offer.recipient === "report";
     const exporting = offer.recipient === "result";
     const approval = { channel, pid, recipient: offer.recipient, context };
@@ -368,7 +380,7 @@ function watch(offer, context, reset, evidence_ids) {
     $("#release").hidden = released || ended;
     $("#back").textContent = released && !ended ? "Revoke access" : exporting ? "Back to results" : "Back to edit";
     $("#connection").textContent = ended ? "Connection ended. No further access." :
-      released ? `Released to PID ${pid}.` : pid ? `Connected · PID ${pid}` : "Waiting for a connection...";
+      released ? `Released to PID ${pid} · ${timeLeft(state)}` : pid ? `Connected · PID ${pid}` : "Waiting for a connection...";
     if (report && released) {
       $("#setup").hidden = $("#check").hidden = $("#read").hidden = true;
       $("#return").hidden = ended || !!result;
@@ -389,17 +401,18 @@ function watch(offer, context, reset, evidence_ids) {
     }
     if (ended) return;
     async function approve(allow) {
-      generation++;
+      const current = ++generation;
       clearTimeout(timer);
       $("#release").disabled = $("#back").disabled = $("#allow-return").disabled = true;
       try {
         if (!exporting && $("#draft").value !== context.draft) throw new Error();
-        update(allow ? await request("PUT", JSON.stringify({ approval, evidence_ids }), "return") :
-          await share("PUT", approval));
+        const next = allow ? await request("PUT", JSON.stringify({ approval, evidence_ids }), "return") :
+          await share("PUT", approval);
+        if (current === generation) update(next);
       } catch {
-        uncertain();
+        if (current === generation) uncertain();
       } finally {
-        $("#back").disabled = $("#allow-return").disabled = false;
+        if (current === generation) $("#back").disabled = $("#allow-return").disabled = false;
       }
     }
     $("#release").onclick = () => approve(false);
@@ -410,8 +423,10 @@ function watch(offer, context, reset, evidence_ids) {
         const next = await share("GET");
         if (next.channel !== channel) throw new Error();
         if (current === generation) update(next);
-      } catch {
-        if (current === generation) uncertain();
+      } catch (error) {
+        if (current !== generation) return;
+        if (error.message === "410") reset();
+        else uncertain();
       }
     }, 1000);
   }
@@ -445,13 +460,16 @@ async function decide(approve, commit) {
 
 $("#approve").onclick = () => decide(true);
 $("#cancel").onclick = () => decide(false);
+let afterEnd;
+settings("/api", "folder", { ended: channel => afterEnd?.(channel) });
 try {
   const data = await request("GET");
   if (data.results) await archive(data.results);
   else if (data.repository) showRepository(data.repository);
   else showReview(data);
 } catch {
-  finish("This review is no longer available. Restart the command to review again.");
+  finish("This read has ended. Restart the command for another read.");
+  $("main .accent").textContent = "Review closed";
   try {
     const status = await share("GET");
     if (status.result) {
@@ -459,21 +477,8 @@ try {
       $("#review").hidden = $("#workspace .origin").hidden = true;
       showResult(status.result);
     }
-    if (!status.ended) {
-      $("#status").textContent = "A sharing session is still open. ";
-      const revoke = document.createElement("button");
-      revoke.textContent = "Revoke access";
-      revoke.onclick = async () => {
-        try {
-          await share("DELETE", { channel: status.channel });
-          finish("Access revoked. Restart the command to review again.");
-        } catch {
-          finish("Stop NeedHound in the terminal with Ctrl+C to end access.");
-        }
-      };
-      $("#status").append(revoke);
-    }
-  } catch {
-    finish("Review unavailable. Stop NeedHound with Ctrl+C to end any access.");
+    if (!$("#access")) $("#settings").click();
+  } catch (error) {
+    if (error.message !== "410") finish("Review unavailable. Stop NeedHound with Ctrl+C to end any access.");
   }
 }

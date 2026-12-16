@@ -83,6 +83,7 @@ def check_other_origin(browser, url, idea_id):
             fetch(url + 'api/discover'),
             fetch(url + 'api/discover', { method: 'POST', body: '{}' }),
             fetch(url + 'api/discover/agent/share'),
+            fetch(url + 'api/discover/agent/access'),
             fetch(url + 'api/discover/agent/return', { method: 'PUT', body: '{}' }),
             fetch(url + 'api/discover/agent/check', { method: 'PUT', body: '{}' }),
             fetch(url + 'api/project'),
@@ -90,6 +91,7 @@ def check_other_origin(browser, url, idea_id):
             fetch(url + 'api/project', { method: 'POST', body: '{"files":["README.md"]}' }),
             fetch(url + 'api/project', { method: 'DELETE' }),
             fetch(url + 'api/share'),
+            fetch(url + 'api/access'),
             fetch(url + 'api/share', { method: 'PUT', body: '{}' }),
             fetch(url + 'api/share', { method: 'DELETE' }),
             fetch(url + 'api/return', { method: 'PUT', body: '{}' }),
@@ -97,6 +99,8 @@ def check_other_origin(browser, url, idea_id):
             fetch(`${url}api/ideas/${id}/saved`, { method: 'PUT', body: '{}' }),
             fetch(url + 'api/library'),
             fetch(url + 'api/library/activity'),
+            fetch(url + 'api/library/agent/access'),
+            fetch(url + 'api/library/agent/access', { method: 'PUT', body: 'true' }),
             fetch(url + 'api/library/agent/share', { method: 'POST', body: '{}' }),
             fetch(url + 'api/library/agent/return', { method: 'PUT', body: '{}' }),
             fetch(`${url}api/library/${id}`, { method: 'PUT', body: '{}' }),
@@ -382,6 +386,14 @@ def verify_return(browser, output, width, height, fixtures):
                     expect(page.locator("#return-title")).to_have_text("Waiting for one result")
                     grant = read()
                     key = grant["review_id"]
+                    if not launch:
+                        page.locator("#settings").click()
+                        expect(page.locator("#permission-state")).to_have_text("Read + one result")
+                        page.locator("#read-scope summary").click()
+                        assert json.loads(page.locator("#access pre").text_content()) == {
+                            "project_id": project, "draft": draft, "evidence_ids": ["README.md"]}
+                        page.screenshot(path=output / f"project-access-{width}.png")
+                        page.keyboard.press("Escape")
                     assert grant == dict(project_id=project, draft=draft, review_id=key,
                                          evidence_ids=["README.md"] if launch < 2 else [])
                     if launch:
@@ -439,6 +451,11 @@ def verify_return(browser, output, width, height, fixtures):
             page.locator("#export").click()
             expect(page.locator("#command")).to_contain_text("needhound result")
             page.reload()
+            page.locator("#settings").click()
+            expect(page.locator("#launch")).to_contain_text("Project results")
+            expect(page.locator("#permission-state")).to_have_text("Pending approval")
+            assert json.loads(page.locator("#access pre").text_content()) == records[0]
+            page.keyboard.press("Escape")
             page.get_by_text("Revoke previous access").click()
             expect(page.locator("#export")).to_have_text("Review for CLI")
             for i, record in enumerate(records):
@@ -535,6 +552,12 @@ def verify_github(browser, output, width, height, fixture, fixtures):
                         expect(page.locator("#title")).to_have_text(idea["title"])
                         saved = page.locator("#idea-id").text_content().split()[-1]
                     expect(page.locator("#provenance")).to_contain_text("Example/tide")
+                    page.reload()
+                    expect(page.locator("#launch")).to_contain_text("Public GitHub repository")
+                    expect(page.locator("#permission-state")).to_contain_text("Return received")
+                    page.locator("#end-access").click()
+                    expect(page.locator("#permission-state")).to_have_text("No active access")
+                    assert submit(idea)["isError"]
         assert b"private-marker" not in db.read_bytes()
         with app(*args, "--library") as (page, url):
             page.goto(url)
@@ -634,6 +657,24 @@ def verify_analysis(page, home, db, output, width, update=False):
             assert call("read_context")["isError"] and submit(result)["isError"]
 
     ids = ["hn:5", "github:147"]
+    if not update:
+        packet = select(ids)["context"]
+        with recipient(page, "mcp", home, "--discover") as proc:
+            rpc = mcp(proc)
+            page.locator("#release").click()
+            page.locator("#allow-return").click()
+            expect(page.locator("#terms")).to_contain_text("review ID")
+            page.reload()
+            expect(page.locator("#permission-state")).to_have_text("Read + one result")
+            expect(page.locator("#launch")).to_contain_text("Discover")
+            assert json.loads(page.locator("#access pre").text_content()) == packet
+            page.locator("#end-access").click()
+            expect(page.locator("#permission-state")).to_have_text("No active access")
+            assert rpc(2, "tools/call", name="read_context", arguments={})["result"]["isError"]
+            page.keyboard.press("Escape")
+            expect(page.locator("#access")).to_have_count(0)
+            page.locator("#topics").select_option(packet["topic"])
+            expect(page.locator("#heading")).to_have_text(packet["topic"])
     if update:
         if update == "title":
             title_quote = dict(id="github:141", quote="Webhook retries drop custom headers")
@@ -741,6 +782,71 @@ def verify_match_conflict(args, output, width, idea):
         page.locator("#close").click()
         page.locator("#home").click()
         expect(page.locator(".idea")).to_have_count(0)
+
+
+def verify_discover_conflict(browser, output, width, height, fixture):
+    with TemporaryDirectory() as home:
+        args = browser, home, width, height
+        with app(*args, fixture=fixture, discover="complete") as (first, url):
+            first.goto(url)
+            first.locator("#topic").fill("webhook retries")
+            first.locator("form button").click()
+            first.locator("#approve").click()
+            expect(first.locator(".lead")).to_have_count(5)
+
+            @contextmanager
+            def review(page):
+                page.locator("#analyze").click()
+                page.locator('#options input[value="hn:5"]').check()
+                page.locator("#connect").click()
+                expect(page.locator("#command")).to_contain_text("--discover")
+                with recipient(page, "mcp", home, "--discover") as proc:
+                    rpc = mcp(proc)
+                    page.locator("#release").click()
+                    expect(page.locator("#allow-return")).to_be_visible()
+                    expect(page.locator("#terms")).to_contain_text("Insufficient evidence only")
+                    expect(page.locator("#terms")).not_to_contain_text("candidate")
+                    page.locator("#allow-return").click()
+                    expect(page.locator("#terms")).to_contain_text("review ID")
+
+                    def read():
+                        result = rpc(2, "tools/call", name="read_context", arguments={})["result"]
+                        return json.loads(result["content"][0]["text"])
+
+                    grant = read()
+
+                    def send(reason):
+                        result = dict(kind="insufficient_evidence", reason=reason)
+                        args = dict(review_id=grant["review_id"], result=result)
+                        return rpc(3, "tools/call", name="submit_result", arguments=args)["result"]
+
+                    yield send, read, grant
+
+            with app(*args, "--discover") as (second, other):
+                second.goto(other)
+                with review(first) as (record, _, _), review(second) as (send, read, grant):
+                    reason = "Only one account of a delayed webhook."
+                    assert not record(reason)["isError"]
+                    assert send(" ")["isError"]
+                    with second.expect_response("**/agent/share") as status:
+                        pass
+                    assert not status.value.json()["conflict"]
+                    assert send("The alternative has not been checked.")["isError"]
+                    expect(second.locator("#terms")).to_contain_text("Only an identical retry")
+                    with second.expect_response("**/agent/access") as access:
+                        second.reload()
+                    state = access.value.json()["offer"]
+                    assert state["conflict"] and "result" not in state and reason not in access.value.text()
+                    expect(second.locator("#permission-state")).to_have_text("Read access · Return rejected")
+                    expect(second.locator("#permission-detail")).to_contain_text("Only an identical retry")
+                    second.screenshot(path=output / f"discover-conflict-{width}.png")
+                    assert read() == grant
+                    assert not send(reason)["isError"]
+                    expect(second.locator("#permission-state")).to_contain_text("Return received")
+                    with sqlite3.connect(Path(home) / ".needhound" / "needhound.sqlite3") as db:
+                        assert db.execute("SELECT json_extract(reply, '$.reason') FROM discover_analyses").fetchall() == [(reason,)]
+            assert len((Path(home) / "requests").read_text().splitlines()) == 13
+        print(f"{width}x{height}: independent Discover launches, conflict status, reload and identical retry passed")
 
 
 def verify_discover(browser, output, width, height, fixture, fixtures):
@@ -1049,6 +1155,103 @@ def verify_note(page, output, home, width, idea_id, decision):
             }""") == 204
         click("#back")
         expect(page.locator("#review")).to_have_count(0)
+
+
+def verify_settings(browser, output, width, height, fixtures):
+    with TemporaryDirectory() as home:
+        args = browser, home, width, height, "--library"
+        with app(*args) as (page, url):
+            page.goto(url)
+            page.locator("#settings").click()
+            expect(page.locator("#permission-state")).to_have_text("No active access")
+        shutil.copy(fixtures / "local", Path(home) / ".needhound" / "needhound.sqlite3")
+        with app(*args) as (page, url), app(*args) as (other, separate_url):
+            page.goto(url)
+            page.locator(".idea").click()
+            page.locator("#save").click()
+            expect(page.locator("#save")).to_have_text("Unsave")
+            second = browser.new_page(viewport=page.viewport_size)
+            second.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url) else route.abort())
+            second.route("**/agent/access", lambda route: route.fulfill(json={"offer": None, "blocked": False})
+                         if route.request.method == "GET" else route.continue_())
+            second.goto(url)
+            second.locator("#settings").click()
+            expect(second.locator("#end-access")).to_have_text("Block sharing")
+            second.screenshot(path=output / f"settings-{width}.png")
+            page.locator("#codex").click()
+            expect(page.locator("#command")).to_contain_text("--evidence")
+            with second.expect_response(lambda r: r.request.method == "PUT") as conflict:
+                second.locator("#end-access").click()
+            assert conflict.value.status == 409
+            second.unroute("**/agent/access")
+            second.reload()
+            expect(second.locator("#permission-state")).to_have_text("Pending approval")
+            expect(second.locator("#end-access")).to_have_text("Cancel review")
+            with recipient(page, "mcp", home, "--evidence") as proc:
+                rpc = mcp(proc)
+                page.locator("#release").click()
+                expect(second.locator("#permission-state")).to_have_text("Read only")
+                expect(second.locator("#permission-time")).to_contain_text(f"PID {proc.pid}")
+                seconds = second.locator("#permission-time").text_content()
+                assert re.search(r"\d:\d\d left", seconds)
+                page.locator("#allow-return").click()
+                expect(page.locator("#terms")).to_contain_text("review ID")
+                page.reload()
+                expect(page.locator("#permission-state")).to_have_text("Read + one note")
+                page.locator("#read-scope summary").click()
+                packet = json.loads(rpc(2, "tools/call", name="read_context", arguments={})["result"]["content"][0]["text"])
+                key = packet.pop("review_id")
+                assert json.loads(page.locator("#access pre").text_content()) == packet
+                assert packet["decision"] == "saved" and not page.locator("#access pre b").count()
+                page.screenshot(path=output / f"idea-access-{width}.png")
+                other.goto(separate_url)
+                other.locator("#settings").click()
+                expect(other.locator("#permission-state")).to_have_text("No active access")
+                page.route("**/agent/share", lambda route: route.continue_(post_data='{"channel":"stale"}'), times=1)
+                with page.expect_response("**/agent/share") as conflict:
+                    page.locator("#end-access").click()
+                assert conflict.value.status == 409
+                expect(page.locator("#permission-state")).to_have_text("Access not confirmed")
+                page.locator("#check-access").click()
+                expect(page.locator("#permission-state")).to_have_text("Read + one note")
+                page.route("**/agent/share", lambda route: route.abort(), times=1)
+                page.locator("#end-access").click()
+                expect(page.locator("#permission-state")).to_have_text("Access not confirmed")
+                page.locator("#check-access").click()
+                expect(page.locator("#permission-state")).to_have_text("Read + one note")
+                page.locator("#end-access").click()
+                expect(page.locator("#permission-state")).to_have_text("No active access")
+                expect(second.locator("#permission-state")).to_have_text("Review ended")
+                note = dict(review_id=key, idea_id=packet["idea_id"], revision=packet["revision"],
+                            source="test", observation="Late note")
+                assert rpc(3, "tools/call", name="add_evidence", arguments=note)["result"]["isError"]
+                assert rpc(4, "tools/call", name="read_context", arguments={})["result"]["isError"]
+            second.keyboard.press("Escape")
+            second.locator(".idea").click()
+            page.locator("#end-access").click()
+            expect(page.locator("#permission-state")).to_have_text("Sharing blocked")
+            with second.expect_response("**/agent/share") as response:
+                second.locator("#cli").click()
+            assert response.value.status == 423
+            expect(second.locator("#sharing-blocked")).to_be_visible()
+            second.close()
+            page.reload()
+            page.locator(".idea").click()
+            expect(page.locator("#sharing-blocked")).to_be_visible()
+            other.locator("#check-access").click()
+            expect(other.locator("#end-access")).to_have_text("Block sharing")
+        with app(*args) as (page, url):
+            page.goto(url)
+            page.locator(".idea").click()
+            expect(page.locator("#save")).to_have_text("Unsave")
+            expect(page.locator("#updates")).to_be_hidden()
+            page.locator("#cli").click()
+            expect(page.locator("#command")).to_contain_text("needhound idea")
+            page.reload()
+            expect(page.locator("#end-access")).to_have_text("Cancel review")
+            page.locator("#end-access").click()
+            expect(page.locator("#permission-state")).to_have_text("No active access")
+        print(f"{width}x{height}: consent, reload, revoke, blocked sharing, launch isolation and restart passed")
 
 
 def verify_library(browser, output, width, height, fixtures):
@@ -1379,7 +1582,9 @@ if __name__ == "__main__":
             with TemporaryDirectory() as tmp:
                 fixtures = Path(tmp)
                 verify_return(browser, output, width, height, fixtures)
+                verify_settings(browser, output, width, height, fixtures)
                 verify_github(browser, output, width, height, fixture, fixtures)
+                verify_discover_conflict(browser, output, width, height, fixture)
                 verify_discover(browser, output, width, height, fixture, fixtures)
                 verify_library(browser, output, width, height, fixtures)
                 verify_revisions(browser, output, width, height)
