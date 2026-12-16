@@ -96,6 +96,7 @@ def check_other_origin(browser, url, idea_id):
             fetch(url + 'needhound.sqlite3'),
             fetch(`${url}api/ideas/${id}/saved`, { method: 'PUT', body: '{}' }),
             fetch(url + 'api/library'),
+            fetch(url + 'api/library/activity'),
             fetch(url + 'api/library/agent/share', { method: 'POST', body: '{}' }),
             fetch(url + 'api/library/agent/return', { method: 'PUT', body: '{}' }),
             fetch(`${url}api/library/${id}`, { method: 'PUT', body: '{}' }),
@@ -535,6 +536,15 @@ def verify_github(browser, output, width, height, fixture, fixtures):
                         saved = page.locator("#idea-id").text_content().split()[-1]
                     expect(page.locator("#provenance")).to_contain_text("Example/tide")
         assert b"private-marker" not in db.read_bytes()
+        with app(*args, "--library") as (page, url):
+            page.goto(url)
+            page.locator("#activity").click()
+            log = page.locator("#activity-list")
+            expect(log).to_contain_text("File read failed")
+            expect(log).to_contain_text("Last analysis · Insufficient evidence")
+            expect(log).to_contain_text(f"needhound serve --results {project}")
+            expect(log).to_contain_text("needhound serve --github Example/tide")
+            page.screenshot(path=output / f"activity-github-{width}.png")
         with app(*args, "--results", project) as (page, url):
             page.goto(url)
             expect(page.locator("#history button")).to_have_count(2)
@@ -798,6 +808,59 @@ def verify_discover(browser, output, width, height, fixture, fixtures):
                     assert conn.execute(f"select count(*) from {table}").fetchone() == (0,)
                 assert conn.execute("select count(*) from discover").fetchone() == (2,)
 
+        with app(*args, fixture=fixture, discover="interrupt") as (page, url):
+            page.goto(url)
+            review()
+            page.locator("#approve").click()
+            page.wait_for_function("""async () => {
+              const headers = {'X-NeedHound-Session': document.querySelector('meta[name=needhound-session]').content};
+              const response = await fetch('/api/discover/webhook%20retries', {headers});
+              return !!(await response.json()).partial?.github;
+            }""")
+        calls = log.read_text()
+        with app(*args, "--library") as (page, url):
+            page.goto(url)
+            expect(page.locator(".idea")).to_have_attribute("data-id", idea)
+            requests = []
+            page.on("request", lambda r: requests.append((r.method, r.url)))
+            page.locator("#activity").click()
+            feed = page.locator("#activity-list")
+            expect(feed).to_contain_text("Collection incomplete")
+            expect(feed).to_contain_text("GitHub: 4 found · Ask HN: no saved response")
+            expect(feed).to_contain_text("Last complete collection")
+            expect(feed).to_contain_text("Last analysis · Candidate · Earlier evidence")
+            expect(feed).to_contain_text("Your check · Already solved")
+            expect(feed).to_contain_text("needhound serve --discover")
+            expect(feed).to_contain_text("No matches")
+            assert feed.evaluate("el => el.scrollWidth <= el.clientWidth")
+            page.screenshot(path=output / f"activity-{width}.png")
+            page.locator("#activity-log select").select_option(label="Discover · unrelated")
+            expect(feed.locator("section")).to_have_count(1)
+            expect(feed).not_to_contain_text(topic)
+            page.keyboard.press("Escape")
+            expect(page.locator("#activity-log")).to_have_count(0)
+            assert page.locator("#details").is_visible() == (width == 1440)
+            assert requests == [("GET", url + "api/library/activity")]
+        with app(*args, "--discover") as (page, url):
+            page.goto(url)
+            expect(page.locator("#failure")).to_contain_text("Ask HN: No saved response")
+            page.locator("#switch").click()
+            expect(page.locator(".lead")).to_have_count(5)
+            page.locator("#retry").click()
+            expect(page.locator("#ask")).to_be_visible()
+            expect(page.locator("#github")).to_be_hidden()
+            page.locator("#cancel").click()
+        assert log.read_text() == calls
+        with app(*args, fixture=fixture, discover="complete") as (page, url):
+            page.goto(url)
+            page.locator("#retry").click()
+            expect(page.locator("#ask")).to_be_visible()
+            assert log.read_text() == calls
+            approve()
+            expect(page.locator("#freshness")).to_contain_text("unchanged")
+            retry = log.read_text()[len(calls):].splitlines()
+            assert len(retry) == 12 and all(path.startswith("/v0/") for path in retry)
+
         for failure, missing, count in [("limited", "GitHub", 3), ("offline", "Ask HN", 4)]:
             with app(*args, fixture=fixture, discover=failure) as (page, url):
                 page.goto(url)
@@ -994,6 +1057,8 @@ def verify_library(browser, output, width, height, fixtures):
         with app(*args, "--library") as (page, url):
             page.goto(url)
             expect(page.locator("#start")).to_be_visible()
+            page.locator("#activity").click()
+            expect(page.locator("#activity-list")).to_contain_text("No activity recorded")
         db = Path(home) / ".needhound" / "needhound.sqlite3"
         shutil.copy(fixtures / "discover", db)
         with sqlite3.connect(db) as conn:
@@ -1183,6 +1248,13 @@ def verify_revisions(browser, output, width, height):
         idea = label.split()[-1]
         with app(*args, "--library") as (page, url):
             page.goto(url)
+            page.locator("#activity").click()
+            expect(page.locator("#activity-list")).to_contain_text("Read complete · 1 used")
+            page.locator("#activity-list summary").click()
+            expect(page.locator("#activity-list")).to_contain_text("needhound serve --project /absolute/path")
+            page.locator("#activity-list button").click()
+            expect(page.locator("#record")).to_contain_text(idea)
+            page.locator("#close").click()
             page.locator(".idea").click()
             page.locator("#save").click()
             expect(page.locator("#save")).to_have_text("Unsave")

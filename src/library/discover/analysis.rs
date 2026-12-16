@@ -62,6 +62,14 @@ impl Selection {
 }
 
 impl Reviewed {
+    pub(in crate::library) fn matches(&self, search: &Search) -> bool {
+        let mut selection = self.selection.clone();
+        selection.revision = search.revision;
+        selection
+            .review(search)
+            .is_ok_and(|fresh| fresh.reports == self.reports)
+    }
+
     pub(in crate::library) fn cited(self, reply: Reply) -> Result<Vec<Report>> {
         let Reply::Candidate {
             reports,
@@ -303,11 +311,7 @@ impl Library {
         let mut results = Vec::new();
         while let Some(row) = rows.next()? {
             let reviewed: Reviewed = serde_json::from_str(&row.get::<_, String>(1)?)?;
-            let mut selection = reviewed.selection.clone();
-            selection.revision = search.revision;
-            let current = selection
-                .review(search)
-                .is_ok_and(|fresh| fresh.reports == reviewed.reports);
+            let current = reviewed.matches(search);
             results.push(Analysis {
                 reference: row.get(0)?,
                 reviewed,

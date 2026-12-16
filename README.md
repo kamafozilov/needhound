@@ -18,6 +18,7 @@ Open the loopback address printed in the terminal. After the first build, run `t
 
 - **Home** combines project recommendations and [Discover ideas you confirmed](#review-a-possible-idea), newest evidence first. **Projects** narrows the list to one project.
 - **Save idea** adds it to **Library**. **Dismiss** and **Mark implemented** hide it from recommendations everywhere. Neither changes files or issues. **Undo** returns to the previous decision. **Restore as unsaved** clears a dismissal or implementation.
+- **Activity** shows the latest recorded read or collection separately from the last analysis for each target. Reopen it to refresh. After an interruption, follow the terminal instructions to review missing Discover sources or start a fresh project review. Opening Activity never retries or shares anything.
 - Nothing yet? Start a separate [folder](#preview-one-local-project), [GitHub](#preview-a-public-github-repository) or [Discover](#discover-public-reports) review. Refresh the library after recording a result. Older results in `--results` and `--discover` have a **Check current decision** button. Those reviews and exports do not share decisions.
 
 ### Review updates

@@ -51,6 +51,136 @@ function showUpdated(idea) {
   else navigate("library", resolved(idea) ? "resolved" : state(idea), idea.id);
 }
 
+const localDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+function instant(value) {
+  if (!value) return 0;
+  return Date.parse(value.includes("T") ? value : value.replace(" ", "T") + "Z") || 0;
+}
+
+function checked(page) {
+  return Math.max(instant(page?.ask?.checked), instant(page?.github?.checked));
+}
+
+function lastActivity(item) {
+  return Math.max(instant(item.analysis?.received), instant(item.analysis?.assessed), instant(item.read?.updated),
+    instant(item.updated), checked(item.partial), checked(item.complete));
+}
+
+function activityRow(item, dialog) {
+  const { project_id, name, github, read, partial, complete, analysis } = item;
+  const row = element("section", "");
+  const target = !project_id ? "Discover" : github ? "GitHub" : "Folder";
+  row.append(element("h3", `${target} · ${name}${project_id ? ` · ${project_id.slice(0, 8)}` : ""}`));
+  function line(label, time, attention) {
+    const title = element("h4", label);
+    if (attention) title.className = "attention";
+    if (time) title.append(" ", element("time", localDate.format(time)));
+    row.append(title);
+  }
+  if (project_id) {
+    const status = {
+      complete: `Read complete · ${read?.used} used, ${read?.skipped} skipped`,
+      skipped: `No usable files · ${read?.skipped} skipped`,
+      incomplete: "Read incomplete · May still be running",
+      failed: "File read failed",
+    };
+    line(read ? status[read.status] : "No read history", instant(read?.updated), read && read.status !== "complete");
+  } else {
+    if (partial) {
+      const failed = partial.github?.error && partial.ask?.error;
+      line(failed ? "Collection failed" : "Collection incomplete",
+        instant(item.updated) || checked(partial), true);
+    }
+    const page = partial || complete;
+    const source = p => !p ? "no saved response" : p.error || `${p.count} found`;
+    row.append(element("p", `GitHub: ${source(page.github)} · Ask HN: ${source(page.ask)}`));
+    if (complete) {
+      const empty = !complete.ask.count && !complete.github.count;
+      const label = partial ? "Last complete collection" : [
+        "Collected", empty && "No matches", item.unchanged && "Unchanged evidence",
+      ].filter(Boolean).join(" · ");
+      line(label, checked(complete));
+    }
+  }
+  const outcomes = {
+    recommendation: "Recommendation", candidate: "Candidate", supported: "Confirmed need",
+    solved: "Already solved", insufficient_evidence: "Insufficient evidence",
+  };
+  const earlier = analysis?.current === false;
+  const outcome = analysis ? outcomes[analysis.kind] + (earlier ? " · Earlier evidence" : "") : null;
+  line(analysis ? `Last analysis · ${outcome}` : "No recorded analysis", instant(analysis?.received));
+  if (analysis?.assessment) line(`Your check · ${outcomes[analysis.assessment]}`, instant(analysis.assessed));
+  else if (analysis?.kind === "candidate" && !earlier) line("Needs your review in Discover", null, true);
+  if (analysis?.idea_id) {
+    const open = element("button", "Open current idea ↗");
+    open.className = "accent";
+    open.onclick = async () => {
+      open.disabled = true;
+      try {
+        const data = await request();
+        const idea = data.ideas.find(i => i.id === analysis.idea_id);
+        if (!dialog.open) return;
+        if (!idea) throw new Error();
+        ({ ideas, projects, pending } = data);
+        dialog.close();
+        showUpdated(idea);
+      } catch {
+        open.textContent = "Could not open this idea. Refresh the library.";
+      }
+    };
+    row.append(open);
+  }
+  const steps = element("details", "");
+  steps.append(element("summary", partial ? "Review missing sources" : project_id ? "Project commands" : "Open local history"));
+  if (project_id) {
+    if (analysis) steps.append(element("p", "Read all recorded results offline:"),
+      element("code", `needhound serve --results ${project_id}`));
+    steps.append(element("p", github ? "Verify the repository and commit before a new read:" :
+      "Replace the path with the project folder. Review the file list again:"),
+    element("code", `needhound serve ${github ? `--github ${name}` : "--project /absolute/path"}`));
+  } else {
+    steps.append(element("code", "needhound serve --discover"),
+      element("p", `Select “${name}” in Local history.` + (partial ?
+        " If collection stopped, choose Review retry and confirm only the missing sources." :
+        " Review saved reports and results without collecting again.")));
+    const page = partial || complete;
+    for (const [label, source] of [["GitHub", page.github], ["Ask HN", page.ask]]) {
+      if (source) steps.append(element("p", `${label} checked: ${localDate.format(instant(source.checked))}`));
+    }
+  }
+  steps.open = !!partial || !!read && read.status !== "complete";
+  row.append(steps);
+  return row;
+}
+
+async function activity() {
+  document.body.append($("#activity-panel").content.cloneNode(true));
+  const dialog = $("#activity-log"), feed = $("#activity-list"), filter = dialog.querySelector("select");
+  dialog.querySelector("button").onclick = () => dialog.close();
+  dialog.onclose = () => dialog.remove();
+  dialog.showModal();
+  try {
+    const entries = await request("/activity");
+    entries.sort((a, b) => lastActivity(b) - lastActivity(a));
+    if (!entries.length) {
+      feed.textContent = "No activity recorded. Start a folder, GitHub or Discover review in a separate launch.";
+      return;
+    }
+    for (const [index, item] of entries.entries()) {
+      const label = item.project_id ? `${item.name} · ${item.project_id.slice(0, 8)}` : `Discover · ${item.name}`;
+      filter.add(new Option(label, index));
+    }
+    filter.onchange = () => {
+      const items = filter.value ? [entries[filter.value]] : entries;
+      feed.replaceChildren(...items.map(item => activityRow(item, dialog)));
+      feed.scrollTop = 0;
+    };
+    filter.onchange();
+  } catch {
+    feed.textContent = "Could not read activity. Close and reopen Activity to try again.";
+  }
+}
+
 function caption(idea) {
   const summary = idea.recommendation?.summary;
   const reply = idea.analysis?.reply;
@@ -607,7 +737,7 @@ $("#close").onclick = () => {
   row?.focus();
 };
 document.onkeydown = event => {
-  if (event.key === "Escape" && panel.open && !$("#review") && !$("#match")) {
+  if (event.key === "Escape" && panel.open && !$("#review") && !$("#match") && !$("#activity-log")) {
     event.preventDefault();
     $("#close").click();
   }
@@ -616,6 +746,7 @@ panel.onclick = event => {
   if (event.target === panel && event.clientX < panel.getBoundingClientRect().left) $("#close").click();
 };
 $("#home").onclick = () => navigate("home");
+$("#activity").onclick = activity;
 $("#projects").onclick = () => navigate("projects");
 $("#library").onclick = () => navigate("library", "saved");
 $("#refresh").onclick = async () => {

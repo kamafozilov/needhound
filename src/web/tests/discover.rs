@@ -53,6 +53,9 @@ fn fixture(
                 ]})
             }
             (Endpoint::Ask, "/v0/askstories.json") => {
+                if mode == "interrupt" {
+                    std::thread::park();
+                }
                 json!([5, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
             }
             (Endpoint::Ask, "/v0/item/5.json") => {

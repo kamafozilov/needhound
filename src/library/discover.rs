@@ -138,7 +138,7 @@ impl Library {
             };
         tx.execute(
             "INSERT OR REPLACE INTO discover (topic, revision, partial, complete, unchanged)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+             VALUES (?1, ?2, json_set(?3,'$.updated',CURRENT_TIMESTAMP), ?4, ?5)",
             params![topic, revision + 1, partial, complete, unchanged],
         )?;
         tx.commit()?;

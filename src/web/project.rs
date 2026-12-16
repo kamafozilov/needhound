@@ -254,33 +254,52 @@ async fn approve(
             Pending::GitHub(remote) => remote.started,
             _ => std::time::SystemTime::now(),
         };
+        let source = match &review {
+            Pending::Folder(local) => needhound::ReadSource::Folder(&local.identity, &local.root),
+            Pending::GitHub(remote) => needhound::ReadSource::GitHub(&remote.github),
+            Pending::Repository(_) => return Err(StatusCode::CONFLICT),
+        };
+        let open = || private_library(&project.directory).map_err(|_| FAILURE);
+        let library = project.directory.exists().then(open).transpose()?;
+        let attempt = match &library {
+            Some(db) => db.begin_read(source).map_err(|_| FAILURE)?,
+            None => None,
+        };
         let snapshot = match &review {
             Pending::Folder(local) => local
                 .read(&selection.files)
-                .map_err(|_| StatusCode::CONFLICT)?,
-            Pending::GitHub(remote) => remote.read(&selection.files).map_err(remote_error)?,
-            Pending::Repository(_) => return Err(StatusCode::CONFLICT),
+                .map_err(|_| StatusCode::CONFLICT),
+            Pending::GitHub(remote) => remote.read(&selection.files).map_err(remote_error),
+            Pending::Repository(_) => unreachable!(),
         };
+        if let (Some(db), Some(attempt)) = (&library, attempt)
+            && snapshot.as_ref().ok().is_none_or(|s| s.used.is_empty())
+        {
+            db.end_without_link(attempt, snapshot.as_ref().ok().map(|s| s.skipped.len()))
+                .map_err(|_| FAILURE)?;
+        }
         let mut preview = Preview {
             project_id: None,
             recorded: None,
-            snapshot,
+            snapshot: snapshot?,
         };
         let snapshot = &preview.snapshot;
         if !snapshot.used.is_empty() {
-            let mut library = private_library(&project.directory).map_err(|_| FAILURE)?;
-            let (id, github) = match review {
-                Pending::Folder(local) => (
-                    library.link_folder(&local.identity, &local.root, &snapshot.used),
-                    None,
-                ),
-                Pending::GitHub(remote) => (
-                    library.link_github(&remote.github, &snapshot.used),
-                    Some(remote.github),
-                ),
-                Pending::Repository(_) => return Err(StatusCode::CONFLICT),
+            let mut library = match library {
+                Some(library) => library,
+                None => open()?,
             };
-            let id = id.map_err(|_| FAILURE)?;
+            let id = library
+                .link(
+                    source,
+                    &snapshot.used,
+                    Some((attempt, snapshot.skipped.len())),
+                )
+                .map_err(|_| FAILURE)?;
+            let github = match review {
+                Pending::GitHub(remote) => Some(remote.github),
+                _ => None,
+            };
             let link = Link {
                 started,
                 id: id.clone(),

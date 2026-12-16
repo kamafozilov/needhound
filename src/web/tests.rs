@@ -335,6 +335,12 @@ mod local {
         assert!(!data.exists());
         fs::write(&readme, "## Usage\nprivate")?;
         let app = launch()?;
+        send(
+            &app,
+            get("/api/library/activity").header(SESSION, token(&app)),
+            "",
+            StatusCode::NOT_FOUND,
+        );
         let result = approve(&app, StatusCode::OK);
         assert!(!result.contains("private"));
         let preview: Value = serde_json::from_str(&result)?;
@@ -439,6 +445,19 @@ fn personal_decisions_require_a_fresh_version_and_a_separate_launch() -> Result<
     send(&app, get("/api/library"), "", StatusCode::FORBIDDEN);
     send(
         &app,
+        get("/api/library/activity"),
+        "",
+        StatusCode::FORBIDDEN,
+    );
+    let activity = send(
+        &app,
+        get("/api/library/activity").header(SESSION, &session),
+        "",
+        StatusCode::OK,
+    );
+    assert!(activity.contains(&project) && !activity.contains(&sample.id));
+    send(
+        &app,
         write(id).header("origin", "null"),
         body,
         StatusCode::FORBIDDEN,
@@ -488,6 +507,12 @@ fn personal_decisions_require_a_fresh_version_and_a_separate_launch() -> Result<
     let discover_app = super::discover::router(HOST, Library::open(&data)?)?;
     for other in [&archive, &sample_app, &discover_app] {
         let session = token(other);
+        send(
+            other,
+            get("/api/library/activity").header(SESSION, &session),
+            "",
+            StatusCode::NOT_FOUND,
+        );
         send(
             other,
             Request::put(format!("/api/library/review/{pending}"))

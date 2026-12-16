@@ -196,7 +196,30 @@ use[href="#spark"], .personal .origin:has(use[href="#spark"]) .project { color: 
 .personal main { position: relative; padding-bottom: 72px; }
 .personal main header { position: sticky; top: 0; background: #111113; }
 #refresh, #open-project, #implement { margin-left: auto; }
-.personal .context { position: sticky; top: 64px; background: #111113; }
+#activity { display: flex; width: auto; gap: 6px; padding-inline: 6px; }
+.personal main header > :not(h1) { flex: none; }
+#activity-log { position: fixed; inset: 0 0 0 auto; }
+#activity-log::backdrop { background: rgb(0 0 0 / 25%); }
+#activity-log .context { padding: 20px 28px 12px; flex: none; }
+#activity-log select {
+  background: #2c2c31;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  color: var(--text);
+  padding: 9px 12px;
+  max-width: 60%;
+}
+#activity-list { overflow: auto; padding: 10px 28px 24px; flex: 1; color: #c1c1cb; }
+#activity-list section { margin: 0; display: grid; gap: 6px; }
+#activity-list section + section { margin-top: 28px; }
+#activity-list h3 { color: var(--text); }
+#activity-list h4 { color: var(--muted); }
+#activity-list .attention { color: #ffc18c; }
+#activity-list :is(summary, button) { padding-block: 4px; text-align: left; font-size: 14px; }
+#activity-list code { display: block; margin: 7px 0; color: var(--text); user-select: all; font-size: 13px; }
+#activity-log > p { padding: 16px 28px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.personal main .context { position: sticky; top: 64px; background: #111113; }
 #tabs { display: flex; gap: 23px; color: #c1c1cb; font-size: 14px; }
 #tabs button { height: 44px; border-bottom: 2px solid transparent; }
 #tabs button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }

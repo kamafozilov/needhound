@@ -104,6 +104,12 @@ From a complete search, select one to three reports from distinct groups. The se
 
 Version 6 stores the reviewed reports, response and optional human assessment in `discover_analyses`. Only a supported finding gets an idea ID. No project row or decision. A fingerprint covers the topic and sorted selected reports, including links and digests, not check times. Identical inputs reuse even an older result, not a claim of freshness. Conflicting retries cannot replace it. The service checks the revision in the write transaction and holds the live grant through commit. Later partial searches and pending checks leave previous results readable. Different selections and topics stay separate. This does not deduplicate ideas by meaning.
 
+## Activity and recovery
+
+Only `--library` serves [Activity](../src/library/activity.rs). This is a local snapshot, not a job log. It uses recorded results and Discover checkpoints, including earlier evidence. Version 10 adds one row per linked project for the latest approved file read: time, status and counts. It adds no rows for old links, failed first reads, metadata checks or cancellations. Success commits with the link. An incomplete read may still be running in another launch.
+
+Discover saves a partial checkpoint before the first request and after each source. A reviewed retry keeps successful pages and their check times. An explicit new search starts both sources again. Neither replaces the last complete collection until both succeed. Project recovery requires a new launch and approval. Activity stores no drafts or grants and cannot confirm agent delivery.
+
 ## Collection and retry
 
 Read sources independently over HTTPS, respecting access rules, pagination and retry limits. For [GitHub issues](https://docs.github.com/en/rest/issues/issues), exclude pull requests and their comments. Track comments separately. Overlap update boundaries and deduplicate by source and ID. Recheck cited [Hacker News items](https://github.com/HackerNews/API) for edits or deletions. Creation time is not an edit cursor.
@@ -119,7 +125,8 @@ Use isolated fixtures in automated checks. No personal accounts, paid services o
 3. **Link one folder.** [File tests](../src/local/tests.rs) check access events, links, special files, ignore rules, changed inputs and fixed-vocabulary summaries. HTTP tests check cancellation, origin and scope enforcement. Chromium checks the editable text against the local draft, then verifies stable identity after restart.
 4. **First recommendation path.** Codex CLI 0.178.0 read a synthetic draft and returned a scripted result via the [app-server](https://learn.chatgpt.com/docs/app-server) `mcpServer/tool/call` interface in a disposable, signed-out profile. This checks client transport, not the interactive UI, live inference or quality.
 5. **Extend coverage.** [GitHub tests](../src/github/tests.rs) check fixed endpoints, public visibility, tree modes and content integrity. [HTTP tests](../src/web/tests/github.rs) cover cancellation and partial failure. [Discover tests](../src/web/tests/discover.rs) cover public queries, copies and recovery. [Agent tests](../src/agent/tests.rs) cover separate approval and stale reviews.
-6. **Shared decisions.** Chromium checks identity, decisions, notes, gap checks and original exports across revisions and restarts. Codex CLI 0.178.0 also read a synthetic saved idea and returned one scripted note through its signed-out app-server. [Home quality](#home-quality) uses fixed cases. Before public preview, add activity, settings, recovery, Manual and Review first schedules. Test installation, upgrade and removal on supported desktops. Publish tested client versions and limits.
+6. **Shared decisions.** Chromium checks identity, decisions, notes, gap checks and original exports across revisions and restarts. Codex CLI 0.178.0 also read a synthetic saved idea and returned one scripted note through its signed-out app-server. [Home quality](#home-quality) uses fixed cases.
+7. **Public preview.** Chromium interrupts a search between sources, opens Activity offline and checks the retry scope. Settings, Manual and Review first schedules, installation and removal tests on supported desktops and tested client limits are still planned.
 
 To repeat the optional browser check on Linux, install `uv` and Chromium (`chromium` on `PATH`). From the repository root:
 
