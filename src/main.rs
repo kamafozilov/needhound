@@ -1,0 +1,95 @@
+mod demo;
+mod scan;
+mod store;
+
+use std::fs;
+
+use anyhow::{Context, Result, ensure};
+use clap::{Parser, Subcommand};
+use rusqlite::{Connection, OpenFlags};
+
+const DIRECTORY: &str = ".needhound-demo";
+const CONFIG: &str = ".needhound-demo/config.toml";
+const DATABASE: &str = ".needhound-demo/library.sqlite3";
+
+#[derive(Parser)]
+#[command(about = "Explore NeedHound offline with synthetic data")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create an isolated library in the current directory
+    Init {
+        /// Use synthetic issues, alternative documentation and model replies
+        #[arg(long, required = true)]
+        demo: bool,
+    },
+    /// Collect demo issues and analyze the saved reports
+    Scan,
+    /// Show stored ideas and their evidence offline
+    Ideas,
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    println!("Offline demo: all reports, links and model replies are fictional.");
+    match cli.command {
+        Command::Init { .. } => {
+            fs::create_dir(DIRECTORY).with_context(|| {
+                format!("Cannot create {DIRECTORY}. If it exists, run needhound scan or use a clean directory")
+            })?;
+            store::initialize(&Connection::open(DATABASE)?)?;
+            fs::write(CONFIG, "mode = \"demo\"\n")?;
+            println!("Created {CONFIG} and {DATABASE}. Run needhound scan.");
+        }
+        Command::Scan => {
+            let config = fs::read_to_string(CONFIG).context(
+                "Cannot read demo settings. Run needhound init --demo in a clean directory",
+            )?;
+            let settings: toml::Table = toml::from_str(&config)?;
+            ensure!(
+                settings.get("mode").and_then(toml::Value::as_str) == Some("demo"),
+                "Only mode = \"demo\" is supported in {CONFIG}"
+            );
+            let mut db = open_library(OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let result = scan::run(&mut db, &demo::Issues, &demo::Catalog, &demo::Model)?;
+            println!(
+                "Demo GitHub issues: {} new, {} updated. Model calls: {}. Ideas: {}.",
+                result.new, result.updated, result.model_calls, result.outcome
+            );
+        }
+        Command::Ideas => {
+            let db = open_library(OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let ideas = store::ideas(&db)?;
+            if ideas.is_empty() {
+                println!("No stored ideas. Run needhound scan.");
+            }
+            for idea in ideas {
+                println!("\n{}", idea.summary.title);
+                println!("Observed: {}", idea.summary.observation);
+                println!("Proposal: {}", idea.summary.proposal);
+                println!("\nReports:");
+                for report in idea.reports {
+                    print_record(&report);
+                }
+                println!("\nClosest alternative:");
+                print_record(&idea.alternative);
+                println!("Remaining gap: {}", idea.summary.gap);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn open_library(flags: OpenFlags) -> Result<Connection> {
+    Connection::open_with_flags(DATABASE, flags).with_context(|| {
+        format!("Cannot open {DATABASE}. Run needhound init --demo in a clean directory")
+    })
+}
+
+fn print_record(record: &scan::Record) {
+    println!("  {}: {}\n  {}", record.id, record.text, record.url);
+}

@@ -1,0 +1,10 @@
+{
+  "summary": {
+    "title": "Explain build cache misses between CI runs",
+    "observation": "Two teams had to investigate unexpected rebuilds without a list of changed cache inputs.",
+    "proposal": "A small CLI could compare two jobs and show CI maintainers which files or tool versions changed the cache key.",
+    "gap": "KeyWatch shows the final key, but cannot compare the inputs behind two keys."
+  },
+  "report_ids": ["orchard/site#17", "harbor/worker#42"],
+  "alternative_id": "keywatch/docs#inspect"
+}

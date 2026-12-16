@@ -1,0 +1,5 @@
+{
+  "id": "keywatch/docs#inspect",
+  "url": "https://keywatch.example/docs/inspect",
+  "text": "KeyWatch inspect shows the cache key and hit or miss for one job. It does not store the files or tool versions used to compute that key."
+}
