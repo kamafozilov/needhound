@@ -1,6 +1,7 @@
 use super::*;
 use crate::public::{Endpoint, Error};
-use crate::web::discover::with_sources;
+use crate::web::discover::{schedule::tick, with_sources};
+use needhound::schedule::Mode;
 use serde_json::json;
 
 const API: &str = "/api/discover";
@@ -43,6 +44,9 @@ fn fixture(
                 );
                 if mode == "unsafe" {
                     second["html_url"] = json!("https://elsewhere.invalid/");
+                }
+                if mode == "updated" {
+                    second["title"] = json!("Webhook retries still fail after a timeout");
                 }
                 json!({"incomplete_results":mode == "incomplete","items":[
                     copy, copy, second,
@@ -222,6 +226,175 @@ fn bad_pages_never_replace_a_complete_search() -> Result<()> {
         );
     }
     Ok(())
+}
+
+const TOPIC: &str = "webhook retries";
+
+fn saved_topic(path: &std::path::Path) -> Result<Library> {
+    let mut db = Library::open(path)?;
+    let fetch = fixture("removed".into(), |_| {});
+    db.checkpoint(
+        TOPIC,
+        0,
+        &needhound::discover::Collection {
+            github: Some(crate::discover::collect(&fetch, TOPIC, true)),
+            ask: Some(crate::discover::collect(&fetch, TOPIC, false)),
+        },
+    )?;
+    Ok(db)
+}
+
+#[test]
+fn recurring_consent_is_separate_exact_one_use_and_local() -> Result<()> {
+    let dir = tempdir()?;
+    let app = with_sources(
+        HOST,
+        saved_topic(dir.path())?,
+        fixture("complete".into(), |_| panic!("unexpected request")),
+    )?;
+    let token = token(&app);
+    let path = "/api/discover/schedule/review";
+    let offer = || {
+        send(
+            &app,
+            write("PUT", &token).uri(path),
+            r#"{"topic":"webhook retries","version":0,"hours":24}"#,
+            StatusCode::OK,
+        )
+    };
+    let post = |body: &str, status| send(&app, write("POST", &token).uri(path), body, status);
+    let a = offer();
+    assert!(a.contains("api.github.com/search/issues") && a.contains("hacker-news.firebaseio.com"));
+    send(
+        &app,
+        write("POST", "bad").uri(path),
+        &a,
+        StatusCode::FORBIDDEN,
+    );
+    send(
+        &app,
+        write("DELETE", &token).uri(path),
+        &a,
+        StatusCode::NO_CONTENT,
+    );
+    post(&a, StatusCode::CONFLICT);
+    let b = offer();
+    post(&b.replace("webhook retries", "other"), StatusCode::CONFLICT);
+    post(
+        &b.replace("\"hours\":24", "\"hours\":6"),
+        StatusCode::CONFLICT,
+    );
+    let db = Library::open(dir.path())?;
+    assert!(matches!(db.schedule(TOPIC)?.mode, Mode::Manual));
+    let c = offer();
+    post(&b, StatusCode::CONFLICT);
+    post(&c, StatusCode::OK);
+    post(&c, StatusCode::CONFLICT);
+    assert!(matches!(
+        db.schedule(TOPIC)?.mode,
+        Mode::ReviewFirst { hours: 24, .. }
+    ));
+    assert_eq!(
+        send(
+            &app,
+            get("/api/discover/agent/share").header(SESSION, &token),
+            "",
+            StatusCode::OK
+        ),
+        "null"
+    );
+    Ok(())
+}
+
+#[test]
+fn suspend_during_collection_blocks_followup_and_late_write() -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = tempdir()?;
+    let db = saved_topic(dir.path())?;
+    let start = 1_800_000_000;
+    let plan = db.review_schedule(TOPIC, 6, start)?;
+    db.enable_schedule(&plan, start)?;
+    let sleeping = Arc::new(AtomicBool::new(false));
+    let changed = sleeping.clone();
+    let fetch = fixture("complete".into(), move |path| {
+        assert_eq!(path, PATH);
+        changed.store(true, Ordering::SeqCst);
+    });
+    tick(
+        &db,
+        start,
+        &fetch,
+        || plan.first,
+        || sleeping.load(Ordering::SeqCst),
+    )?;
+    assert!(!db.schedule(TOPIC)?.pending);
+    assert_eq!(db.search(TOPIC)?.revision, 1);
+    assert!(db.due_topics(plan.first + 1)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn scheduled_failures_pause_and_stop_during_an_item_prevents_the_next_request() -> Result<()> {
+    let dir = tempdir()?;
+    let db = saved_topic(dir.path())?;
+    let before = serde_json::to_string(&db.search(TOPIC)?.complete)?;
+    let mut time = 1_800_000_000;
+    for mode in ["limited", "offline", "stop", "complete"] {
+        let offer = db.review_schedule(TOPIC, 6, time)?;
+        db.enable_schedule(&offer, time)?;
+        let version = db.schedule(TOPIC)?.version;
+        let other = Mutex::new(Library::open(dir.path())?);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let log = calls.clone();
+        let fetch = fixture(mode.into(), move |path| {
+            log.lock().unwrap().push(path.to_string());
+            if mode == "stop" && path == "/v0/item/5.json" {
+                other.lock().unwrap().stop_schedule(TOPIC, version).unwrap();
+            }
+        });
+        tick(&db, time, &fetch, || offer.first, || false)?;
+        let state = db.schedule(TOPIC)?;
+        let log = calls.lock().unwrap();
+        assert_eq!(log.first().unwrap(), PATH);
+        assert_eq!(
+            log.len(),
+            match mode {
+                "limited" => 1,
+                "complete" => 13,
+                _ => 3,
+            }
+        );
+        assert_eq!(state.pending, mode == "complete");
+        assert_eq!(
+            matches!(state.mode, Mode::ReviewFirst { .. }),
+            mode == "complete"
+        );
+        assert_eq!(serde_json::to_string(&db.search(TOPIC)?.complete)?, before);
+        assert!(db.search(TOPIC)?.partial.is_none());
+        time = offer.first;
+    }
+    assert!(db.analyses(TOPIC, &db.search(TOPIC)?)?.is_empty());
+    Ok(())
+}
+
+#[test]
+#[ignore = "controlled scheduled collection for tests/browser.py"]
+fn run_slot() -> Result<()> {
+    let Ok(mode) = std::env::var("NEEDHOUND_BROWSER_FIXTURE") else {
+        return Ok(());
+    };
+    let db = Library::open(&std::env::current_dir()?.join(".needhound"))?;
+    let due: i64 = std::env::var("NEEDHOUND_FIXTURE_DUE")?.parse()?;
+    let fetch = fixture(mode, |path| {
+        use std::io::Write;
+        let mut log = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open("scheduled-requests")
+            .unwrap();
+        writeln!(log, "{path}").unwrap();
+    });
+    tick(&db, due - 1, &fetch, || due, || false)
 }
 
 #[test]

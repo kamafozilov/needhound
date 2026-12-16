@@ -12,6 +12,7 @@ pub mod discover;
 mod evidence;
 mod identity;
 mod results;
+pub mod schedule;
 mod text;
 pub use activity::ReadSource;
 pub use decisions::Change;
@@ -61,6 +62,7 @@ pub struct Idea {
 
 pub struct Library {
     db: Connection,
+    directory: std::path::PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,7 +73,7 @@ pub struct GitHubRevision {
 }
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"NHND");
-const VERSION: i32 = 10;
+const VERSION: i32 = 11;
 const ANALYSES: &str = "CREATE TABLE discover_analyses (
         reference TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
         topic TEXT NOT NULL,
@@ -193,6 +195,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
         if version >= 10 {
             schema.push(activity::SCHEMA);
         }
+        if version >= 11 {
+            schema.push(schedule::SCHEMA);
+        }
         let definitions = tx
             .prepare("SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'")?
             .query_map([], |r| r.get::<_, String>(0))?
@@ -240,6 +245,9 @@ fn initialize(db: &mut Connection) -> Result<()> {
     }
     if version < 10 {
         tx.execute_batch(activity::SCHEMA)?;
+    }
+    if version < 11 {
+        tx.execute_batch(schedule::SCHEMA)?;
         tx.pragma_update(None, "user_version", VERSION)?;
     }
     tx.commit()?;
@@ -261,7 +269,10 @@ impl Library {
             OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
         initialize(&mut db)?;
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            directory: data_dir.to_path_buf(),
+        })
     }
 
     pub fn seed_sample(&mut self) -> Result<()> {

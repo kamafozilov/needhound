@@ -90,13 +90,23 @@ For GitHub, changes outside the approved draft and observations do not create a 
 
 ## Discover collection
 
-On Linux, [Discover](../src/web/discover.rs) has no project routes. `GET /api/discover` lists local topics. `PUT` prepares a one-use review for a typed topic or a missing-source retry. Only a matching `POST` starts collection. The [anonymous reader](../src/public.rs) uses fixed HTTPS hosts, no proxies, cookies, credentials or redirects and a ten-second timeout per request.
+On Linux, [Discover](../src/web/discover.rs) has no project routes. `GET /api/discover` lists local topics. `PUT` prepares a one-use review for a typed topic or a missing-source retry. Only a matching `POST` starts that manual collection. The [anonymous reader](../src/public.rs) uses fixed HTTPS hosts, no proxies, cookies, credentials or redirects and a ten-second timeout per request.
 
 - **GitHub:** one `api.github.com/search/issues` page, newest first, up to 10 open public issues and 512 KiB. Quote the topic and restrict search to titles and bodies. Reject incomplete pages. Skip pull requests and closed issues. Require matching repository, API and issue URLs. No comments.
 - **Ask HN:** `hacker-news.firebaseio.com/v0/askstories.json` and at most the first 12 item IDs, 64 KiB per response. No topic in these requests. Keep live `Ask HN:` stories only. This is a feed sample, not a full search or an edit cursor.
 - **Evidence:** match the phrase locally in the title or body, ignoring ASCII case and requiring word boundaries. Store a source ID, canonical link, publication date, up to 200 title and 400 excerpt characters plus truncation marks, and a digest of the normalized body (title if absent). No author profiles. Count repeated IDs once. Group matching links, matching digests, identical nonempty excerpts and direct references in excerpts. This can group unrelated posts or miss paraphrases. The number of leads is not a count of independent incidents.
 
 Version 5 adds a [Discover table](../src/library/discover.rs) keyed by topic. Each source page commits separately with its check time or error. An interrupted or failed attempt cannot replace the last complete collection. Retrying reuses successful pages, which may be older. A new search refreshes both sources. Compare retained reports without collection times to flag unchanged evidence. A complete collection covers only the bounded sample. It is **not** an analysis, a recommendation or a sharing grant.
+
+## Review first schedules
+
+Version 11 adds [schedules](../src/library/schedule.rs) keyed by target kind and identity, without importing permission from older records. No row or no interval means Manual. Only a complete Discover search is eligible. The [Discover review](../src/web/discover/schedule.rs) binds a one-use offer to this launch, search revision, schedule version, exact topic, destinations, query, limits, interval and first slot. It expires after five minutes. Stopping and replacing invalidate earlier approval. No project read, agent connection, delivery or spend permission follows.
+
+`run-schedules` is a foreground Linux command. No `serve` launch runs it. Times use elapsed intervals of 6, 24 or 168 hours, not a recurring local clock time. The UI formats slots in the browser’s time zone. The runner polls every five seconds and works serially. A slot needs an awake runner by its start and a claim within 30 seconds. A busy runner can miss another topic. Startup, resume and missed slots never cause catch-up bursts. The UI shows saved state, not a live runner check.
+
+- Claim and advance the slot in a short SQLite write transaction. A per-topic file lock in the private library directory excludes competing manual and scheduled reads across processes. Empty lock files can remain after exit. An incomplete manual search needs a manual retry or refresh. A crash releases the lock but does not replay the claimed slot. “Unfinished” can mean running or interrupted.
+- Use the same anonymous reader, GitHub first. Recheck consent before admitting each request and again in the final write transaction. Stop rejects late completion, not a request already admitted. Suspend or a three-minute job timeout abandons the attempt. Source failure or a changed public scope requires fresh approval. No partial scheduled collection replaces a saved search.
+- Hold at most one local set of changed, nonempty reports per topic. Compare retained fields without check times. Discard remembers only the set’s digest until the accepted evidence changes. Keep writes a new complete search and clears the pending set together. Neither action changes an analysis, decision, ranking or agent grant. A new search revision invalidates old Discover reviews.
 
 ## Discover analysis
 
@@ -128,7 +138,7 @@ Use isolated fixtures in automated checks. No personal accounts, paid services o
 4. **First recommendation path.** Codex CLI 0.178.0 read a synthetic draft and returned a scripted result via the [app-server](https://learn.chatgpt.com/docs/app-server) `mcpServer/tool/call` interface in a disposable, signed-out profile. This checks client transport, not the interactive UI, live inference or quality.
 5. **Extend coverage.** [GitHub tests](../src/github/tests.rs) check fixed endpoints, public visibility, tree modes and content integrity. [HTTP tests](../src/web/tests/github.rs) cover cancellation and partial failure. [Discover tests](../src/web/tests/discover.rs) cover public queries, copies and recovery. [Agent tests](../src/agent/tests.rs) cover separate approval and stale reviews.
 6. **Shared decisions.** Chromium checks identity, decisions, notes, gap checks and original exports across revisions and restarts. Codex CLI 0.178.0 also read a synthetic saved idea and returned one scripted note through its signed-out app-server. [Home quality](#home-quality) uses fixed cases.
-7. **Public preview.** Chromium interrupts a search between sources, opens Activity offline, checks the retry scope and tests sharing controls across tabs and launches. Manual and Review first schedules, installation and removal tests on supported desktops and tested client limits are still planned.
+7. **Public preview.** Chromium interrupts a search between sources, opens Activity offline, checks the retry scope and tests sharing controls across tabs and launches. Two fixture processes check one scheduled slot at a controlled time. Chromium checks consent, discard, stopping and keeping reports before a separate sharing review. Project scheduling, installation and removal tests on supported desktops and tested client limits are still planned.
 
 To repeat the optional browser check on Linux, install `uv` and Chromium (`chromium` on `PATH`). From the repository root:
 

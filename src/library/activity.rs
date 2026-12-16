@@ -134,7 +134,7 @@ impl Library {
                 })
                 .transpose()?;
             entries.push(
-                json!({"name":topic, "updated":r.get::<_,Option<String>>(1)?,
+                json!({"name":topic, "schedule":self.schedule(&topic)?, "updated":r.get::<_,Option<String>>(1)?,
                 "partial":search.partial.map(coverage), "complete":search.complete.map(coverage),
                 "unchanged":search.unchanged, "analysis":analysis}),
             );

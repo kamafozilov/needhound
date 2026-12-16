@@ -54,6 +54,8 @@ Each run targets one project or one Discover search. Keep the last attempt separ
 
 ## Scheduling and permissions
 
+The [Linux preview](../README.md#schedule-a-public-topic) supports Manual and Review first for individual public Discover topics. Only the separate `run-schedules` command collects on a schedule. Project reads are still manual. Automatic is not available.
+
 Read, share, schedule and spend are separate permissions. Each project and Discover has its own mode:
 
 | Mode | Behavior |

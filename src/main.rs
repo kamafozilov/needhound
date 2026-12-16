@@ -30,6 +30,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Collect explicitly scheduled public topics while this command stays open
+    #[cfg(target_os = "linux")]
+    RunSchedules,
     /// Serve the desktop app on this computer
     #[command(group(clap::ArgGroup::new("source").required(true).args(["library", "sample", "project", "github", "results", "discover"])))]
     Serve {
@@ -96,6 +99,8 @@ fn main() -> Result<()> {
         println!("Offline demo: all reports, links and model replies are fictional.");
     }
     match cli.command {
+        #[cfg(target_os = "linux")]
+        Command::RunSchedules => web::discover::run_schedules()?,
         Command::Serve {
             library,
             project,

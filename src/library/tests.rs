@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn downgrade_to_v8(db: &Connection) -> Result<()> {
     db.execute_batch(
-        "DROP TABLE project_reads; DROP VIEW idea_versions; DROP TABLE idea_links; DROP TABLE project_observations;
+        "DROP TABLE schedules; DROP TABLE project_reads; DROP VIEW idea_versions; DROP TABLE idea_links; DROP TABLE project_observations;
          DROP TABLE gap_checks; PRAGMA user_version=8",
     )?;
     Ok(())
@@ -40,7 +40,7 @@ fn v9_activity_never_invents_reads_or_loses_results_on_interruption() -> Result<
     assert!(db.decide(id, change(0, "save"))?);
     let before = db.personal()?;
     db.db
-        .execute_batch("DROP TABLE project_reads; PRAGMA user_version=9")?;
+        .execute_batch("DROP TABLE schedules; DROP TABLE project_reads; PRAGMA user_version=9")?;
     drop(db);
 
     let db = Library::open(dir.path())?;
@@ -258,9 +258,6 @@ fn discover_review_survives_upgrade_refresh_and_conflicting_retries() -> Result<
     use serde_json::json;
     let dir = tempfile::tempdir()?;
     let mut db = Library::open(dir.path())?;
-    downgrade_to_v6(&db.db)?;
-    db.db
-        .execute_batch("DROP TABLE discover_analyses; PRAGMA user_version = 5")?;
     let page = |reports| {
         Some(Page {
             checked: "first".into(),
@@ -290,6 +287,9 @@ fn discover_review_survives_upgrade_refresh_and_conflicting_retries() -> Result<
     clipped.digest = "different truncated tail".into();
     collection.github.as_mut().unwrap().reports.push(clipped);
     db.checkpoint("replay", 0, &collection)?;
+    downgrade_to_v6(&db.db)?;
+    db.db
+        .execute_batch("DROP TABLE discover_analyses; PRAGMA user_version = 5")?;
     drop(db);
     let mut db = Library::open(dir.path())?;
     let select = |revision, ids: &[&str]| Selection {
@@ -783,7 +783,9 @@ fn failed_writes_do_not_leave_partial_samples_or_change_a_decision() -> Result<(
 #[test]
 fn unsupported_or_damaged_libraries_are_not_reinitialized() -> Result<()> {
     for change in [
-        "PRAGMA user_version = 11",
+        "PRAGMA user_version = 12",
+        "PRAGMA user_version = 10",
+        "DROP TABLE schedules",
         "PRAGMA user_version = 9",
         "DROP TABLE project_reads",
         "PRAGMA user_version = 8",

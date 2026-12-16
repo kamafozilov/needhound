@@ -849,6 +849,91 @@ def verify_discover_conflict(browser, output, width, height, fixture):
         print(f"{width}x{height}: independent Discover launches, conflict status, reload and identical retry passed")
 
 
+def verify_schedule(browser, output, width, height, fixture):
+    with TemporaryDirectory() as home:
+        args = browser, home, width, height
+        db = Path(home) / ".needhound" / "needhound.sqlite3"
+        log = Path(home) / "requests"
+
+        def slot(mode):
+            with sqlite3.connect(db) as conn:
+                due, = conn.execute("select due from schedules").fetchone()
+            scheduled = Path(home) / "scheduled-requests"
+            scheduled.unlink(missing_ok=True)
+            env = {"HOME": home, "NEEDHOUND_BROWSER_FIXTURE": mode, "NEEDHOUND_FIXTURE_DUE": str(due)}
+            runners = [subprocess.Popen([fixture, "--ignored", "--exact", "web::tests::discover::run_slot"],
+                                        cwd=home, env=env, stdout=subprocess.PIPE) for _ in range(2)]
+            for runner in runners:
+                assert runner.wait(timeout=10) == 0, runner.stdout.read()
+            assert len(scheduled.read_text().splitlines()) == 13
+
+        with app(*args, fixture=fixture, discover="removed") as (page, url):
+            page.goto(url)
+            page.locator("#topic").fill("webhook retries")
+            page.locator("form button").click()
+            page.locator("#approve").click()
+            expect(page.locator("#topic-schedule")).to_have_text("Manual")
+            requests = log.read_text()
+            page.locator("#topic-schedule").click()
+            page.locator("#hours").select_option("6")
+            page.locator("#schedule-next").click()
+            expect(page.locator("#schedule-query")).to_have_text('"webhook retries" is:issue is:open is:public in:title,body')
+            expect(page.locator("#first-run")).to_contain_text("Every 6 hours")
+            page.keyboard.press("Escape")
+            expect(page.locator("#schedule")).not_to_be_visible()
+            with sqlite3.connect(db) as conn:
+                assert conn.execute("select count(*) from schedules").fetchone() == (0,)
+            page.locator("#schedules").click()
+            page.locator("#schedule-list button").click()
+            page.locator("#schedule-next").click()
+            expect(page.locator("#first-run")).to_contain_text("Every 24 hours")
+            expect(page.locator("#schedule-next")).to_have_text("Enable schedule")
+            assert page.locator("#schedule article").evaluate("n => n.scrollHeight <= n.clientHeight")
+            page.screenshot(path=output / f"schedule-consent-{width}.png")
+            page.locator("#schedule-next").click()
+            expect(page.locator("#schedule-state")).to_contain_text("Next slot")
+            assert log.read_text() == requests
+        slot("complete")
+        with app(*args, "--library") as (page, url):
+            page.goto(url)
+            page.locator("#activity").click()
+            expect(page.locator("#activity-list")).to_contain_text("Ready to review")
+            page.screenshot(path=output / f"schedule-activity-{width}.png")
+        with app(*args, "--discover") as (page, url):
+            page.goto(url)
+            expect(page.locator("#topic-schedule")).to_have_text("Ready to review")
+            page.locator("#topic-schedule").click()
+            page.locator("#schedule-next").click()
+            expect(page.locator("#draft-count")).to_contain_text("Ask HN: 3")
+            page.screenshot(path=output / f"schedule-draft-{width}.png")
+            page.locator("#discard").click()
+            expect(page.locator("#schedule")).not_to_be_visible()
+            expect(page.locator("#coverage")).to_contain_text("Ask HN · 2 found")
+            slot("complete")
+            page.locator("#topic-schedule").click()
+            expect(page.locator("#schedule-last")).to_contain_text("No new evidence")
+            page.locator("#exit-schedule").click()
+            slot("updated")
+            page.locator("#topic-schedule").click()
+            expect(page.locator("#schedule-state")).to_contain_text("Waiting for you")
+            page.screenshot(path=output / f"schedule-manage-{width}.png")
+            page.locator("#stop-schedule").click()
+            expect(page.locator("#schedule-state")).to_contain_text("Manual")
+            page.locator("#schedule-next").click()
+            expect(page.locator("#draft-reports")).to_contain_text("still fail")
+            page.locator("#schedule-next").click()
+            expect(page.locator("#coverage")).to_contain_text("Ask HN · 3 found")
+            expect(page.locator("#topic-schedule")).to_have_text("Manual")
+            page.locator("#analyze").click()
+            expect(page.locator("#choose")).to_be_visible()
+            expect(page.locator("#progress")).to_contain_text("Nothing shared")
+            with sqlite3.connect(db) as conn:
+                assert conn.execute("select hours,pending from schedules").fetchone() == (None, None)
+                assert conn.execute("select count(*) from discover_analyses").fetchone() == (0,)
+        assert log.read_text() == requests
+        print(f"{width}x{height}: schedule consent, offline activity, discard, repeat, stop and separate review passed")
+
+
 def verify_discover(browser, output, width, height, fixture, fixtures):
     with TemporaryDirectory() as home:
         args = browser, home, width, height
@@ -1585,6 +1670,7 @@ if __name__ == "__main__":
                 verify_settings(browser, output, width, height, fixtures)
                 verify_github(browser, output, width, height, fixture, fixtures)
                 verify_discover_conflict(browser, output, width, height, fixture)
+                verify_schedule(browser, output, width, height, fixture)
                 verify_discover(browser, output, width, height, fixture, fixtures)
                 verify_library(browser, output, width, height, fixtures)
                 verify_revisions(browser, output, width, height)
