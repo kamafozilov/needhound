@@ -119,7 +119,7 @@ Use isolated fixtures in automated checks. No personal accounts, paid services o
 3. **Link one folder.** [File tests](../src/local/tests.rs) check access events, links, special files, ignore rules, changed inputs and fixed-vocabulary summaries. HTTP tests check cancellation, origin and scope enforcement. Chromium checks the editable text against the local draft, then verifies stable identity after restart.
 4. **First recommendation path.** Codex CLI 0.178.0 read a synthetic draft and returned a scripted result via the [app-server](https://learn.chatgpt.com/docs/app-server) `mcpServer/tool/call` interface in a disposable, signed-out profile. This checks client transport, not the interactive UI, live inference or quality.
 5. **Extend coverage.** [GitHub tests](../src/github/tests.rs) check fixed endpoints, public visibility, tree modes and content integrity. [HTTP tests](../src/web/tests/github.rs) cover cancellation and partial failure. [Discover tests](../src/web/tests/discover.rs) cover public queries, copies and recovery. [Agent tests](../src/agent/tests.rs) cover separate approval and stale reviews.
-6. **Shared decisions.** Chromium checks identity, decisions, notes, gap checks and original exports across revisions and restarts. Codex CLI 0.178.0 also read a synthetic saved idea and returned one scripted note through its signed-out app-server. [Quality checks](spec.md#measuring-quality-and-speed) are still planned. Before public preview, add activity, settings, recovery, Manual and Review first schedules. Test installation, upgrade and removal on supported desktops. Publish tested client versions and limits.
+6. **Shared decisions.** Chromium checks identity, decisions, notes, gap checks and original exports across revisions and restarts. Codex CLI 0.178.0 also read a synthetic saved idea and returned one scripted note through its signed-out app-server. [Home quality](#home-quality) uses fixed cases. Before public preview, add activity, settings, recovery, Manual and Review first schedules. Test installation, upgrade and removal on supported desktops. Publish tested client versions and limits.
 
 To repeat the optional browser check on Linux, install `uv` and Chromium (`chromium` on `PATH`). From the repository root:
 
@@ -129,6 +129,24 @@ uv run --with playwright==1.66.0 tests/browser.py target/screenshots
 ```
 
 Only the test needs Playwright. It uses temporary homes and projects, blocks external page requests and writes PNGs. It builds GitHub and Discover fixtures with `cargo +stable` and runs them on loopback without contacting either public source. Its scripted MCP client and CLI check read-only sharing, return approval, citation failures, retries across restarts, insufficient evidence, offline ID parity and provenance after a failed refresh. It does not run Codex.
+
+## Home quality
+
+With the same Linux build, Chromium and `uv`, run the [top-five check](../tests/home_quality.py) separately:
+
+```sh
+uv run --with playwright==1.66.0 python -B tests/home_quality.py
+```
+
+The check seeds [synthetic records](../tests/home_records.py) directly in disposable libraries. It reads **Home → All ideas** in rendered order, checks the returned evidence and compares each list and API snapshot after restart. The [answer key](../tests/home_reference.py) labels needs without using recency or rank. Count a supported, unresolved need once per library in the first five rows, even across IDs. Divide by rows shown for precision and by all reference needs for coverage. Empty ratios are undefined.
+
+| Library | Hits / shown | Hits / needs | What Home missed |
+| --- | --- | --- | --- |
+| Quiet | 0/0 | 0/0 | Nothing. An existing grade export, a copied incident and insufficient evidence warrant no idea. |
+| Short | 2/3 | 2/3 | No approved passage suggestion. The scripted answer inferred cache failures from demo keywords. |
+| Busy | 3/5 | 3/6 | Phrase search, diagram descriptions and bill splitting ranked 6, 7 and 8. A speculative rewrite and a second handover idea took two earlier slots. |
+
+These are deliberately imperfect replies, assessments and identity decisions. Home orders eligible records by update time, not evidence strength. This checks [fixed cases](spec.md#measuring-quality-and-speed), not ingestion, automatic detection of equivalent needs, provider quality or speed. When adding a case, label the need, observations, alternative and gap before measuring. Keep the expected needs separate from the observed order.
 
 ## Integration limits and later work
 
