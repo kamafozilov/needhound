@@ -4,7 +4,7 @@
 
 NeedHound is a local-first assistant for developers. Each recommendation should show the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-**What runs today:** a desktop web app with an offline sample and a separate local project preview on Linux. The command-line demo uses fictional data. No workflow contacts a provider or generates a live recommendation.
+**What runs today:** an offline sample library and a separate Linux project preview with optional read-only sharing. The command-line demo uses fictional data. NeedHound makes no model calls and does not yet accept recommendations.
 
 ## Open the sample library
 
@@ -31,11 +31,22 @@ target/debug/needhound serve --project /absolute/path/to/project
 
 1. Open the printed address. Check the folder, file names and any listed ignore rules. Only metadata has been checked. **Cancel** reads no file contents and saves no link.
 2. Keep or clear `README.md`. Select `Cargo.toml`, `package.json` or `pyproject.toml` individually. Only project ignore rules apply. Leave private files unchecked, including any covered only by personal Git settings.
-3. Choose **Link and read**. Review the local observations, skipped files and exact draft. Edit it or add a short description. There is no send action, recipient or charge.
+3. Choose **Link and read**. Review the local observations, skipped files and draft. Edit it or add a short description. Stop here to keep it local. No agent starts and nothing is shared.
 
 A successful read stores the folder name, path, identity and file names used in the local library, separate from the sample. It does not store file contents or drafts. The [read limits](docs/architecture.md#local-folder-preview) exclude links, nested projects and files over 64 KiB. No project code runs.
 
 Each launch allows one review. Press Ctrl+C and restart to review again, including after cancellation or a file change. The same folder keeps its ID. A saved link never grants another read.
+
+## Release a draft to one local connection
+
+Use only a trusted client. **Codex may retain the result or send it to its provider. Usage limits and charges are unknown.** NeedHound cannot check your account, control what the client does next or revoke a copy it already has.
+
+1. Remove private details and secrets. Use plain text up to 4 KiB without paths or slashes. Put the built binary on your `PATH` in the terminal where you will start the client, for example `export PATH="$PWD/target/debug:$PATH"` from the NeedHound checkout.
+2. Choose **Review for Codex**. Start Codex in a separate, empty folder with the command shown. It configures `needhound mcp` for that invocation. The number is a public channel, not a credential.
+3. Check the process IDs as shown. NeedHound checks the local user and binds access to one connected process. **Codex is your intended recipient, not a verified app identity.** If the parent process does not match your Codex session, go back without releasing.
+4. Review the project ID and full text, then choose **Release to Codex**. The `read_context` tool takes no arguments and returns just those two fields as JSON. The connection can read them for five minutes. Choose **Revoke access** or stop the service to end access sooner. Closing a tab alone does not revoke it.
+
+For a local check without Codex, choose **Review for CLI** instead. Run the displayed `needhound context` command in a private terminal. Match its PID and choose **Release to CLI**. It prints the same JSON once and exits. Editing or switching recipients requires a new review and release, not a new file read.
 
 ## Try the offline demo
 

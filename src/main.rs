@@ -6,6 +6,8 @@ use needhound::{Record, demo};
 use rusqlite::{Connection, OpenFlags};
 
 #[cfg(target_os = "linux")]
+mod agent;
+#[cfg(target_os = "linux")]
 mod local;
 mod web;
 
@@ -32,6 +34,12 @@ enum Command {
         #[arg(long)]
         project: Option<std::path::PathBuf>,
     },
+    /// Run the read-only stdio MCP bridge for a local review
+    #[cfg(target_os = "linux")]
+    Mcp { channel: u64 },
+    /// Wait for browser approval and print the reviewed JSON once
+    #[cfg(target_os = "linux")]
+    Context { channel: u64 },
     /// Create an isolated library in the current directory
     Init {
         /// Use synthetic issues, alternative documentation and model replies
@@ -46,11 +54,18 @@ enum Command {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    if !matches!(cli.command, Command::Serve { .. }) {
+    if matches!(
+        cli.command,
+        Command::Init { .. } | Command::Scan | Command::Ideas
+    ) {
         println!("Offline demo: all reports, links and model replies are fictional.");
     }
     match cli.command {
         Command::Serve { project, .. } => web::serve(project.as_deref())?,
+        #[cfg(target_os = "linux")]
+        Command::Mcp { channel } => agent::run(channel, agent::Recipient::Codex)?,
+        #[cfg(target_os = "linux")]
+        Command::Context { channel } => agent::run(channel, agent::Recipient::Cli)?,
         Command::Init { .. } => {
             fs::create_dir(DIRECTORY).with_context(|| {
                 format!("Cannot create {DIRECTORY}. If it exists, run needhound scan or use a clean directory")

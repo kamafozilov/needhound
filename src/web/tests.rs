@@ -16,6 +16,7 @@ const SAVE: &str = r#"{"revision":1,"saved":true}"#;
 fn send(app: &Router, request: request::Builder, body: &str, expected: StatusCode) -> String {
     let request = request.body(Body::from(body.to_owned())).unwrap();
     Builder::new_current_thread()
+        .enable_all()
         .build()
         .unwrap()
         .block_on(async {
@@ -199,6 +200,97 @@ mod local {
                 );
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn sharing_requires_a_successful_review_and_an_explicit_scoped_request() -> Result<()> {
+        let dir = tempdir()?;
+        let root = dir.path().join("repo");
+        let data = dir.path().join("data");
+        fs::create_dir(&root)?;
+        fs::write(root.join("README.md"), "CI")?;
+        let app = project::router(HOST, &root, data.clone())?;
+        let session = token(&app);
+        let prepare = || {
+            Request::post("/api/share")
+                .header("host", HOST)
+                .header("content-type", "application/json")
+        };
+        let authenticated = || prepare().header(SESSION, &session).header("origin", ORIGIN);
+        let proposal = |id: &str, draft: &str| {
+            serde_json::json!({
+                "recipient":"codex", "context":{"project_id":id,"draft":draft}
+            })
+            .to_string()
+        };
+        send(
+            &app,
+            authenticated(),
+            &proposal("unknown", "CI"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        );
+        assert!(!data.exists());
+        let request = post().header(SESSION, &session).header("origin", ORIGIN);
+        let preview: Value = serde_json::from_str(&send(&app, request, APPROVE, StatusCode::OK))?;
+        let id = preview["project_id"].as_str().unwrap();
+        let mut library = Library::open(&data)?;
+        library.seed_sample()?;
+        let sample_id = &library.ideas(Scope::Sample)?[0].project.id;
+        let body = proposal(id, &"a".repeat(4096));
+        for request in [
+            prepare().header("origin", ORIGIN),
+            prepare().header(SESSION, &session).header("origin", "null"),
+        ] {
+            send(&app, request, &body, StatusCode::FORBIDDEN);
+        }
+        for draft in [
+            "",
+            "  \n",
+            "a\u{202e}b",
+            "a\u{e0061}b",
+            "a\u{e0100}b",
+            "/tmp/root",
+            "..\\README",
+            &"a".repeat(4097),
+        ] {
+            send(
+                &app,
+                authenticated(),
+                &proposal(id, draft),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            );
+        }
+        send(
+            &app,
+            authenticated(),
+            &proposal(sample_id, "CI"),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        );
+        send(
+            &app,
+            get("/api/share").header(SESSION, &session),
+            "",
+            StatusCode::GONE,
+        );
+        let prepared = send(&app, authenticated(), &body, StatusCode::OK);
+        assert!(!prepared.contains("aaa") && !prepared.contains(id));
+        let revoke = Request::delete("/api/share")
+            .header("host", HOST)
+            .header("content-type", "application/json")
+            .header(SESSION, &session)
+            .header("origin", ORIGIN);
+        send(&app, revoke, r#"{"channel":"stale"}"#, StatusCode::CONFLICT);
+        send(&app, authenticated(), &body, StatusCode::CONFLICT);
+        let sample = router(HOST, library)?;
+        send(
+            &sample,
+            prepare()
+                .header(SESSION, token(&sample))
+                .header("origin", ORIGIN),
+            &body,
+            StatusCode::NOT_FOUND,
+        );
         Ok(())
     }
 

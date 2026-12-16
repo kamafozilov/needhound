@@ -12,11 +12,16 @@ use super::{
     ApiResult, Arc, FAILURE, Json, Library, Mutex, Result, Router, State, StatusCode, application,
     get, task,
 };
-use crate::local::{Review, Snapshot};
+use crate::{
+    agent::{Approval, Context, Offer, Recipient, Status},
+    local::{Review, Snapshot},
+};
 
 struct Project {
     review: Mutex<Option<Review>>,
     directory: PathBuf,
+    link: Mutex<Option<String>>,
+    offer: Mutex<Option<Offer>>,
 }
 
 fn private_library(directory: &Path) -> Result<Library> {
@@ -51,9 +56,19 @@ pub(super) fn router(host: &str, path: &Path, directory: PathBuf) -> Result<Rout
     let project = Project {
         review: Mutex::new(Some(Review::prepare(path)?)),
         directory,
+        link: Mutex::new(None),
+        offer: Mutex::new(None),
     };
     let api = Router::new()
         .route("/project", get(scope).post(approve).delete(cancel))
+        .route(
+            "/share",
+            get(status)
+                .post(prepare)
+                .put(release)
+                .delete(revoke)
+                .layer(axum::extract::DefaultBodyLimit::max(16384)),
+        )
         .with_state(Arc::new(project));
     application(
         host,
@@ -120,6 +135,7 @@ async fn approve(
                     .map_err(|_| FAILURE)?,
             )
         };
+        *project.link.lock().map_err(|_| FAILURE)? = project_id.clone();
         Ok(Json(Preview {
             project_id,
             snapshot,
@@ -127,6 +143,67 @@ async fn approve(
     })
     .await
     .map_err(|_| FAILURE)?
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Proposal {
+    recipient: Recipient,
+    context: Context,
+}
+
+async fn prepare(
+    State(project): State<Arc<Project>>,
+    Json(proposal): Json<Proposal>,
+) -> ApiResult<Json<Status>> {
+    if project.link.lock().map_err(|_| FAILURE)?.as_ref() != Some(&proposal.context.project_id)
+        || !proposal.context.valid()
+    {
+        return Err(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let mut slot = project.offer.lock().map_err(|_| FAILURE)?;
+    if slot.is_some() {
+        return Err(StatusCode::CONFLICT);
+    }
+    let offer = Offer::prepare(proposal.recipient, proposal.context).map_err(|_| FAILURE)?;
+    let status = offer.status();
+    *slot = Some(offer);
+    Ok(Json(status))
+}
+
+async fn status(State(project): State<Arc<Project>>) -> ApiResult<Json<Status>> {
+    let slot = project.offer.lock().map_err(|_| FAILURE)?;
+    Ok(Json(slot.as_ref().ok_or(StatusCode::GONE)?.status()))
+}
+
+async fn release(
+    State(project): State<Arc<Project>>,
+    Json(approval): Json<Approval>,
+) -> ApiResult<Json<Status>> {
+    let slot = project.offer.lock().map_err(|_| FAILURE)?;
+    let offer = slot.as_ref().ok_or(StatusCode::GONE)?;
+    if !offer.release(approval) {
+        return Err(StatusCode::CONFLICT);
+    }
+    Ok(Json(offer.status()))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Revocation {
+    channel: String,
+}
+
+async fn revoke(
+    State(project): State<Arc<Project>>,
+    Json(request): Json<Revocation>,
+) -> ApiResult<StatusCode> {
+    let mut slot = project.offer.lock().map_err(|_| FAILURE)?;
+    if slot.as_ref().ok_or(StatusCode::GONE)?.status().channel != request.channel {
+        return Err(StatusCode::CONFLICT);
+    }
+    slot.take();
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[test]
