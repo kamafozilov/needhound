@@ -95,7 +95,31 @@ async fn wait_lock(file: &File) -> Result<()> {
     Ok(())
 }
 
+fn isolate_caller_descriptors() -> Result<()> {
+    let directory = if cfg!(target_os = "macos") {
+        "/dev/fd"
+    } else {
+        "/proc/self/fd"
+    };
+    for entry in fs::read_dir(directory)? {
+        let name = entry?.file_name();
+        let Some(fd) = name.to_str().and_then(|s| s.parse::<i32>().ok()) else {
+            continue;
+        };
+        if fd > 2 && unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+            let error = std::io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::EBADF) {
+                return Err(error.into());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn run(action: Action) -> Result<()> {
+    if matches!(action, Action::Start { .. }) {
+        isolate_caller_descriptors().context("Cannot isolate inherited file descriptors")?;
+    }
     let home = env::home_dir().context("Cannot find your home directory")?;
     let dir = home.join(".needhound");
     if matches!(action, Action::Status | Action::Stop) && !dir.try_exists()? {

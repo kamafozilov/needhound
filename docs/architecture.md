@@ -16,6 +16,8 @@ The service binds `127.0.0.1` on a port chosen by the OS. The page passes a rand
 
 The [launcher](../src/launcher.rs) starts one background library per private `~/.needhound` on Linux and in the experimental macOS source build. One file lock serializes commands. The child starts a new session and holds a separate lock until shutdown. A relative Unix socket inside the private directory avoids platform path length limits. Both ends check the peer user ID and match parent and child PIDs on startup. Only a live control connection can report the port or request shutdown. No PID files, HTTP stop route, saved tokens or login service. A stale socket is removed only with the service lock and a refused connection.
 
+Before creating its own locks and pipes, the launcher marks inherited descriptors above standard error close-on-exec using `/proc/self/fd` on Linux or `/dev/fd` on macOS. Neither the background service nor the browser opener keeps a caller’s pipes or locks alive.
+
 Before asking `xdg-open` or `open` to open the loopback URL, the launcher checks the root HTTP response and gets a final acknowledgement on that same control connection. A failed initial handshake ends the child. Reopening a running service reuses its session. Restarting creates a new session. The background router has no agent or collection endpoints. Explicit Linux `serve` and runner processes are independent.
 
 ## One library

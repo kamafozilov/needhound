@@ -161,6 +161,58 @@ fn one_background_library_with_no_source_or_agent_access() -> Result<()> {
 }
 
 #[test]
+fn wrapper_descriptors_do_not_reach_the_service_or_browser() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let home = dir.path().canonicalize()?;
+    let app = Desktop(home.clone());
+    for name in ["open", "xdg-open"] {
+        let stub = home.join(name);
+        fs::write(
+            &stub,
+            "#!/bin/sh\n(printf leaked >&9) 2>/dev/null || :\nprintf '%s\\n' \"$@\" >> \"$HOME/opened\"\n",
+        )?;
+        fs::set_permissions(stub, fs::Permissions::from_mode(0o700))?;
+    }
+    let lock = home.join("wrapper.lock");
+    let held = fs::File::create(&lock)?;
+    held.try_lock()?;
+    let (mut reader, writer) = std::io::pipe()?;
+    rustix::fs::fcntl_setfl(&reader, rustix::fs::OFlags::NONBLOCK)?;
+    let status = Command::new("/bin/sh")
+        .env_clear()
+        .env("HOME", &home)
+        .env("PATH", &home)
+        .current_dir(&home)
+        .args([
+            "-c",
+            r#"exec 7>&2 8>&1 9>extra; exec "$1" >/dev/null 2>/dev/null"#,
+            "wrapper",
+            env!("CARGO_BIN_EXE_needhound"),
+        ])
+        .stdout(writer)
+        .stderr(held)
+        .status()?;
+    assert!(status.success());
+    let state = app.run(&["status"]);
+    assert_eq!(
+        fs::read_to_string(home.join("opened"))?.trim(),
+        address(&state)
+    );
+    let unlocked = fs::File::options()
+        .write(true)
+        .open(lock)?
+        .try_lock()
+        .is_ok();
+    let eof = matches!(reader.read(&mut [0]), Ok(0));
+    let leaked = !fs::read(home.join("extra"))?.is_empty();
+    assert!(
+        unlocked && eof && !leaked,
+        "unlocked={unlocked}, eof={eof}, opener inherited fd 9={leaked}"
+    );
+    Ok(())
+}
+
+#[test]
 fn refuses_links_and_failed_start_never_opens_the_browser() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let home = dir.path().canonicalize()?;
