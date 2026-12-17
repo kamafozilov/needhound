@@ -13,8 +13,10 @@ const CARGO: &[u8] = b"[package]\nname=\"private-marker\"";
 
 type Calls = Arc<Mutex<Vec<String>>>;
 
+#[cfg(target_os = "linux")]
 pub const UPDATED: &str = "3333333333333333333333333333333333333333";
 
+#[cfg(target_os = "linux")]
 pub fn scheduled(mode: String, log: impl Fn(&str) + Send + Sync + 'static) -> Target {
     let (target, _) = fixture(false);
     let fetch = move |path: &str, raw: bool| {
@@ -70,6 +72,19 @@ pub fn scheduled(mode: String, log: impl Fn(&str) + Send + Sync + 'static) -> Ta
         repository: "Example/tide".into(),
         fetch: Box::new(fetch),
     }
+}
+
+pub fn logged(input: &str, log: impl Fn(&str) + Send + Sync + 'static) -> anyhow::Result<Target> {
+    let mut target = Target::new(input)?;
+    let (fixed, _) = fixture(false);
+    target.fetch = Box::new(move |path, raw| {
+        log(path);
+        (fixed.fetch)(
+            &path.replace("/repos/Example/tide", "/repos/example/tide"),
+            raw,
+        )
+    });
+    Ok(target)
 }
 
 pub fn fixture(fail: bool) -> (Target, Calls) {

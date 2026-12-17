@@ -7,16 +7,18 @@ use rusqlite::{Connection, OpenFlags};
 
 #[cfg(target_os = "linux")]
 mod agent;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod discover;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod github;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod launcher;
 #[cfg(target_os = "linux")]
 mod local;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod public;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod summary;
 mod web;
 
 const DIRECTORY: &str = ".needhound-demo";

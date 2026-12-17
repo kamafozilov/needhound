@@ -1,3 +1,20 @@
+export function publicNavigation(current) {
+  const github = document.querySelector("#public-github");
+  if (!github) return false;
+  const home = document.querySelector("#return-home");
+  home.hidden = current === "home";
+  home.onclick = () => location.assign("/");
+  for (const page of ["github", "discover"]) {
+    const button = document.querySelector(`#public-${page}`);
+    button.setAttribute("aria-pressed", current === page);
+    button.onclick = () => location.assign(`/${page}`);
+  }
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) location.reload();
+  });
+  return true;
+}
+
 const modes = {
   library: [
     "Personal library",

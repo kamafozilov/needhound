@@ -15,14 +15,11 @@ use rustix::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-pub(crate) mod summary;
+use crate::summary::{self, LIMIT, SOURCES, Snapshot};
 #[cfg(test)]
 mod tests;
 
-pub(crate) const LIMIT: u64 = 64 * 1024;
 const RULES: [&str; 3] = [".git/info/exclude", ".gitignore", ".ignore"];
-pub(crate) const SOURCES: [&str; 4] = ["README.md", "Cargo.toml", "package.json", "pyproject.toml"];
-
 fn check_ancestors(path: &Path) -> Result<()> {
     for parent in path.ancestors().skip(1) {
         for marker in [".git", ".gitignore", ".ignore"] {
@@ -124,16 +121,6 @@ pub struct Review {
     pub identity: String,
     rules: Vec<Input>,
     sources: Vec<Input>,
-}
-
-#[derive(Serialize)]
-pub struct Snapshot {
-    pub used: Vec<String>,
-    pub skipped: Vec<String>,
-    pub facts: Vec<String>,
-    pub draft: String,
-    #[serde(skip)]
-    pub rules: Vec<Rule>,
 }
 
 impl Review {
@@ -302,25 +289,5 @@ impl Review {
         let mut snapshot = Snapshot::new(used, facts, skipped);
         snapshot.rules = rules;
         Ok(snapshot)
-    }
-}
-
-impl Snapshot {
-    pub fn new(used: Vec<String>, facts: Vec<String>, skipped: Vec<String>) -> Self {
-        let draft = if facts.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "Suggest one project improvement based on these observations. Compare it with an existing solution and explain the remaining gap. If evidence is insufficient, say what is missing.\n\n{}",
-                facts.join("\n")
-            )
-        };
-        Snapshot {
-            used,
-            skipped,
-            facts,
-            draft,
-            rules: vec![],
-        }
     }
 }

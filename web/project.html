@@ -24,6 +24,7 @@
         <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
       </button>
     </header>
+    {{public-nav}}
     <div aria-current="page" title="Projects">
       <svg aria-hidden="true"><use href="#folder"/></svg>
       <span>Projects</span>
@@ -42,6 +43,20 @@
       <button class="accent" id="project-schedule" aria-haspopup="dialog" hidden>Schedule</button>
     </header>
     <p id="status" role="status">Loading review...</p>
+    <form id="choose-repository" autocomplete="off" hidden>
+      <h2>Review a public repository</h2>
+      <p>Enter an owner and repository, or a clean github.com link. Don’t include tokens or private names.</p>
+      <div class="search">
+        <input id="name" aria-label="Public repository" placeholder="owner/repository" required spellcheck="false">
+        <button class="primary">Review repository</button>
+      </div>
+      <p>Check the scope here first. GitHub only receives a request when you approve it.</p>
+      <section id="repositories" hidden>
+        <h3>Linked repositories</h3>
+        <p>Open saved results offline or start a new review.</p>
+        <div></div>
+      </section>
+    </form>
     <div id="workspace" hidden>
       <div class="origin">
         <svg aria-hidden="true" id="folder-icon"><use href="#folder"/></svg>
@@ -52,7 +67,7 @@
       </div>
       <div id="repository" hidden>
         <h2>Check a public repository</h2>
-        <p>Confirm the repository above before contacting GitHub. To change it, restart with a different owner/repo.</p>
+        <p>Confirm the repository above before contacting GitHub.</p>
         <section>
           <h3>Public metadata only</h3>
           <p>Check visibility, the default branch, its latest commit and the root file list. No file contents yet.</p>

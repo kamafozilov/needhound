@@ -18,11 +18,11 @@ BINARY = Path(os.environ.get("NEEDHOUND_TEST_BIN", "target/debug/needhound")).re
 
 
 @contextmanager
-def app(browser, home, width, height, *args, fixture=None, fail=False, discover=None):
+def app(browser, home, width, height, *args, fixture=None, fail=False, discover=None, personal=False):
     command = [BINARY, "serve", *args]
     environment = {"HOME": home, "PATH": BINARY.parent}
     if fixture:
-        mode = "discover" if discover else "github"
+        mode = "browsing" if personal else "discover" if discover else "github"
         command = [fixture, "--ignored", "--exact", f"web::tests::{mode}::serve_fixture", "--nocapture"]
         environment = {"HOME": home, "NEEDHOUND_BROWSER_FIXTURE": discover or ("limited" if fail else "complete")}
     server = subprocess.Popen(

@@ -2,7 +2,7 @@ use needhound::GitHubRevision;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha1::{Digest, Sha1};
 
-use crate::local::{LIMIT, SOURCES, Snapshot, summary};
+use crate::summary::{self, LIMIT, SOURCES, Snapshot};
 
 #[cfg(test)]
 pub mod tests;
@@ -14,7 +14,7 @@ type Fetch = dyn Fn(&str, bool) -> Result<Vec<u8>> + Send + Sync;
 
 #[derive(Serialize)]
 pub struct Target {
-    repository: String,
+    pub(crate) repository: String,
     #[serde(skip)]
     fetch: Box<Fetch>,
 }
@@ -84,6 +84,7 @@ impl Target {
         if !allowed() {
             return Err(Error::Unavailable);
         }
+        #[cfg(target_os = "linux")]
         let started = std::time::SystemTime::now();
         let repo: Repository = self.metadata(&format!("/repos/{}", self.repository))?;
         if repo.private || repo.visibility != "public" {
@@ -137,6 +138,7 @@ impl Target {
             });
         }
         Ok(Review {
+            #[cfg(target_os = "linux")]
             started,
             github: GitHubRevision {
                 repository_id: repo.id,
@@ -208,6 +210,7 @@ struct Source {
 
 #[derive(Serialize)]
 pub struct Review {
+    #[cfg(target_os = "linux")]
     #[serde(skip)]
     pub started: std::time::SystemTime,
     pub github: GitHubRevision,

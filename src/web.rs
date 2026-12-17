@@ -17,10 +17,14 @@ use needhound::{Idea, Library, Scope};
 use serde::Deserialize;
 use tokio::{net::TcpListener, runtime::Builder, task};
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod browsing;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod discover;
 #[cfg(target_os = "linux")]
 mod project;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod read;
 #[cfg(target_os = "linux")]
 pub(crate) mod runner;
 #[cfg(target_os = "linux")]
@@ -112,6 +116,16 @@ fn application(
     page: impl Into<String>,
     script: &'static str,
 ) -> Result<Router> {
+    pages(host, api, page.into(), script, &[])
+}
+
+fn pages(
+    host: &str,
+    api: Router,
+    page: String,
+    script: &'static str,
+    extra: &[(&str, &str, &'static str)],
+) -> Result<Router> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes)?;
     let session = Arc::new(Session {
@@ -119,7 +133,7 @@ fn application(
         origin: format!("http://{host}"),
         token: format!("{:032x}", u128::from_be_bytes(bytes)),
         page: page
-            .into()
+            .replace("{{public-nav}}", "")
             .replace("{{access}}", include_str!("../web/access.html")),
     });
     let api = api
@@ -129,7 +143,18 @@ fn application(
             authenticate,
         ));
 
-    Ok(Router::new()
+    let mut app = Router::new();
+    for &(path, html, js) in extra {
+        let html = html
+            .replace("{{session}}", &session.token)
+            .replace("{{access}}", "")
+            .replace("/app.js", &format!("{path}.js"));
+        app = app.route(path, get(async move || Html(html))).route(
+            &format!("{path}.js"),
+            get(async move || ([(header::CONTENT_TYPE, "text/javascript")], js)),
+        );
+    }
+    Ok(app
         .nest("/api", api)
         .route("/", get(index).with_state(session.clone()))
         .route(
@@ -266,7 +291,14 @@ pub(crate) fn private_library(directory: &std::path::Path) -> Result<Library> {
 }
 
 #[cfg(target_os = "macos")]
-use self::offline as library_router;
+fn library_router(host: &str, library: Library) -> Result<Router> {
+    application(
+        host,
+        library_api(Arc::new(Mutex::new(library))),
+        include_str!("../web/library.html").replace("{{access}}", ""),
+        include_str!("../web/library.js"),
+    )
+}
 
 #[cfg(target_os = "linux")]
 fn library_router(host: &str, library: Library) -> Result<Router> {
@@ -285,12 +317,11 @@ fn library_router(host: &str, library: Library) -> Result<Router> {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn offline(host: &str, library: Library) -> Result<Router> {
-    let store = Arc::new(Mutex::new(library));
-    application(
+    browsing::router(
         host,
-        library_api(store),
-        include_str!("../web/library.html").replace("{{access}}", ""),
-        include_str!("../web/library.js"),
+        library,
+        crate::github::Target::new,
+        Box::new(crate::public::anonymous()),
     )
 }
 

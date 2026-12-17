@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
+use super::read::{Destination, Pending, Preview, read, remote_error};
 use anyhow::ensure;
-use needhound::schedule::{ProjectScope, ProjectSource};
+use needhound::schedule::ProjectSource;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
@@ -12,19 +13,11 @@ use super::{
 use crate::{
     agent::{Approval, Context, Link, Offer, Recipient, ReturnApproval, Status},
     github,
-    local::{Review, Snapshot},
+    local::Review,
 };
 
 mod schedule;
 pub(super) use schedule::draft;
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum Pending {
-    Folder(Review),
-    Repository(github::Target),
-    GitHub(github::Review),
-}
 
 struct Project {
     review: Mutex<Option<Pending>>,
@@ -175,15 +168,6 @@ async fn scope(State(project): State<Arc<Project>>) -> ApiResult<Json<serde_json
     Ok(Json(serde_json::to_value(review).map_err(|_| FAILURE)?))
 }
 
-fn remote_error(error: github::Error) -> StatusCode {
-    match error {
-        github::Error::NotPublic => StatusCode::NOT_FOUND,
-        github::Error::Limited => StatusCode::TOO_MANY_REQUESTS,
-        github::Error::Unavailable => StatusCode::BAD_GATEWAY,
-        github::Error::Invalid => StatusCode::CONFLICT,
-    }
-}
-
 async fn check(State(project): State<Arc<Project>>) -> ApiResult<Json<Value>> {
     let target = {
         let mut pending = project.review.lock().map_err(|_| FAILURE)?;
@@ -221,14 +205,6 @@ struct Selection {
     commit: Option<String>,
 }
 
-#[derive(Serialize)]
-struct Preview {
-    project_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    recorded: Option<String>,
-    snapshot: Snapshot,
-}
-
 async fn approve(
     State(project): State<Arc<Project>>,
     Json(selection): Json<Selection>,
@@ -251,90 +227,12 @@ async fn approve(
         pending.take().ok_or(StatusCode::GONE)?
     };
     task::spawn_blocking(move || {
-        let started = match &review {
-            Pending::GitHub(remote) => remote.started,
-            _ => std::time::SystemTime::now(),
-        };
-        let source = match &review {
-            Pending::Folder(local) => needhound::ReadSource::Folder(&local.identity, &local.root),
-            Pending::GitHub(remote) => needhound::ReadSource::GitHub(&remote.github),
-            Pending::Repository(_) => return Err(StatusCode::CONFLICT),
-        };
-        let open = || private_library(&project.directory).map_err(|_| FAILURE);
-        let library = project.directory.exists().then(open).transpose()?;
-        let _lock = library
-            .as_ref()
-            .map(|db| db.manual_lock(source))
-            .transpose()
-            .map_err(|_| StatusCode::LOCKED)?;
-        let attempt = match &library {
-            Some(db) => db.begin_read(source).map_err(|_| FAILURE)?,
-            None => None,
-        };
-        let snapshot = match &review {
-            Pending::Folder(local) => local
-                .read(&selection.files)
-                .map_err(|_| StatusCode::CONFLICT),
-            Pending::GitHub(remote) => remote.read(&selection.files).map_err(remote_error),
-            Pending::Repository(_) => unreachable!(),
-        };
-        if let (Some(db), Some(attempt)) = (&library, attempt)
-            && snapshot.as_ref().ok().is_none_or(|s| s.used.is_empty())
-        {
-            db.end_without_link(attempt, snapshot.as_ref().ok().map(|s| s.skipped.len()))
-                .map_err(|_| FAILURE)?;
-        }
-        let mut preview = Preview {
-            project_id: None,
-            recorded: None,
-            snapshot: snapshot?,
-        };
-        let snapshot = &preview.snapshot;
-        if !snapshot.used.is_empty() {
-            let mut library = match library {
-                Some(library) => library,
-                None => open()?,
-            };
-            let origin = match &review {
-                Pending::Folder(folder) => ProjectSource::Folder {
-                    root: folder.root.clone(),
-                    identity: folder.identity.clone(),
-                    rules: snapshot.rules.clone(),
-                },
-                Pending::GitHub(remote) => ProjectSource::GitHub {
-                    repository: remote.github.repository.clone(),
-                    repository_id: remote.github.repository_id,
-                    branch: remote.branch.clone(),
-                },
-                Pending::Repository(_) => unreachable!(),
-            };
-            let reviewed = library
-                .link_review(
-                    source,
-                    attempt,
-                    snapshot.skipped.len(),
-                    ProjectScope {
-                        source: origin,
-                        files: snapshot.used.clone(),
-                    },
-                    &snapshot.facts,
-                )
-                .map_err(|_| FAILURE)?;
-            let github = match review {
-                Pending::GitHub(remote) => Some(remote.github),
-                _ => None,
-            };
-            let link = Link {
-                started,
-                id: reviewed.id.clone(),
-                facts: snapshot.facts.clone(),
-                github,
-                library: Arc::new(Mutex::new(library)),
-            };
-            if link.github.is_some() {
-                preview.recorded = link.recorded(&snapshot.draft).map_err(|_| FAILURE)?;
-            }
-            preview.project_id = Some(reviewed.id.clone());
+        let (preview, linked) = read(
+            review,
+            &selection.files,
+            Destination::Standalone(&project.directory),
+        )?;
+        if let Some((link, reviewed)) = linked {
             project.schedule.lock().map_err(|_| FAILURE)?.reviewed = Some(reviewed);
             *project.link.lock().map_err(|_| FAILURE)? = Some(link);
         }

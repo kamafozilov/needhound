@@ -98,6 +98,41 @@ fn read(
 }
 
 impl Library {
+    pub fn github_history(&self) -> Result<Vec<Value>> {
+        let mut query = self.db.prepare(
+            "SELECT p.id, p.name, g.revision, g.files, g.repository_id,
+                    (SELECT count(*) FROM local_results r WHERE r.project_id=p.id AND r.github IS NOT NULL)
+             FROM projects p JOIN github_links g ON g.project_id=p.id
+             WHERE p.scope='personal' ORDER BY p.name COLLATE NOCASE",
+        )?;
+        let mut rows = query.query([])?;
+        let mut entries = Vec::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            entries.push(json!({
+                "project_id":id, "repository":row.get::<_,String>(1)?,
+                "commit":row.get::<_,String>(2)?,
+                "files":serde_json::from_str::<Vec<String>>(&row.get::<_,String>(3)?)?,
+                "repository_id":row.get::<_,i64>(4)?.to_string(),
+                "count":row.get::<_,i64>(5)?, "pending":self.project_schedule(&id)?.pending
+            }));
+        }
+        Ok(entries)
+    }
+
+    pub fn github_version(&self, repository_id: i64) -> Result<Option<(String, i64)>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT g.project_id, coalesce(r.revision,0)
+             FROM github_links g LEFT JOIN project_reviews r USING(project_id)
+             WHERE g.repository_id=?1",
+                [repository_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
     pub fn results(&self, project: &str) -> Result<Vec<LocalResult>> {
         read(&self.db, project, None, None)
     }

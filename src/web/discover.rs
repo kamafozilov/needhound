@@ -1,19 +1,22 @@
+use super::browsing::Reviews;
 use super::*;
-use crate::{
-    discover::{Fetch, collect},
-    public,
-};
+use crate::discover::{Fetch, collect};
+#[cfg(target_os = "linux")]
+use crate::public;
 use needhound::discover::PublicScope;
-use needhound::discover::{Assessment, Collection, Page, Search};
-use needhound::schedule::Consent;
+use needhound::discover::{Collection, Page, Search};
+#[cfg(target_os = "linux")]
+use needhound::{discover::Assessment, schedule::Consent};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+#[cfg(target_os = "linux")]
 pub(super) mod schedule;
 
 struct Discover {
     store: Store,
-    review: Mutex<Option<Plan>>,
+    reviews: Reviews<Plan>,
+    #[cfg(target_os = "linux")]
     schedule: Mutex<Option<(schedule::Offer, std::time::Duration)>>,
     fetch: Box<Fetch>,
 }
@@ -35,30 +38,52 @@ struct Plan {
     query: Option<String>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Ticket {
+    nonce: String,
+    plan: Plan,
+}
+
+#[cfg(target_os = "linux")]
 pub(super) fn router(host: &str, library: Library) -> Result<Router> {
     with_sources(host, library, Box::new(public::anonymous()))
 }
 
-pub(super) fn with_sources(host: &str, library: Library, fetch: Box<Fetch>) -> Result<Router> {
-    let store = Arc::new(Mutex::new(library));
-    let api = Router::new()
+fn routes() -> Router<Arc<Discover>> {
+    Router::new()
         .route(
             "/discover",
             get(topics).put(review).post(approve).delete(cancel),
         )
         .route("/discover/{topic}", get(open))
-        .merge(schedule::routes())
         .route("/discover/{reference}/decision", get(decision))
+}
+
+fn state(store: Store, fetch: Box<Fetch>) -> Arc<Discover> {
+    Arc::new(Discover {
+        store,
+        reviews: Reviews::new(),
+        #[cfg(target_os = "linux")]
+        schedule: Mutex::default(),
+        fetch,
+    })
+}
+
+pub(super) fn manual(store: Store, fetch: Box<Fetch>) -> Router {
+    routes().with_state(state(store, fetch))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn with_sources(host: &str, library: Library, fetch: Box<Fetch>) -> Result<Router> {
+    let store = Arc::new(Mutex::new(library));
+    let api = routes()
+        .merge(schedule::routes())
         .route(
             "/discover/agent/check",
             put(assess).layer(DefaultBodyLimit::max(4096)),
         )
-        .with_state(Arc::new(Discover {
-            store: store.clone(),
-            review: Mutex::default(),
-            schedule: Mutex::default(),
-            fetch,
-        }))
+        .with_state(state(store.clone(), fetch))
         .nest(
             "/discover/agent",
             sharing::router(store, sharing::Scope::Discover),
@@ -117,6 +142,7 @@ async fn open(
     .await
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Check {
@@ -126,6 +152,7 @@ struct Check {
     assessment: Assessment,
 }
 
+#[cfg(target_os = "linux")]
 async fn assess(
     State(app): State<Arc<Discover>>,
     Json(check): Json<Check>,
@@ -150,7 +177,7 @@ async fn assess(
 async fn review(
     State(app): State<Arc<Discover>>,
     Json(request): Json<Request>,
-) -> ApiResult<Json<Plan>> {
+) -> ApiResult<Json<Ticket>> {
     let Request { topic, retry } = request;
     let scope = PublicScope::new(&topic).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
     query(app.store.clone(), move |db| {
@@ -172,27 +199,27 @@ async fn review(
             revision,
             retry,
         };
-        *app.review.try_lock().map_err(|_| StatusCode::CONFLICT)? = Some(plan.clone());
-        Ok(plan)
+        let nonce = app.reviews.issue(plan.topic.clone(), plan.clone())?;
+        Ok(Ticket { nonce, plan })
     })
     .await
 }
 
-async fn cancel(State(app): State<Arc<Discover>>, Json(plan): Json<Plan>) -> ApiResult<StatusCode> {
-    let mut pending = app.review.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-    if pending.as_ref() == Some(&plan) {
-        pending.take();
-    }
+async fn cancel(
+    State(app): State<Arc<Discover>>,
+    Json(ticket): Json<Ticket>,
+) -> ApiResult<StatusCode> {
+    app.reviews.take(&ticket.nonce)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn approve(
     State(app): State<Arc<Discover>>,
-    Json(plan): Json<Plan>,
+    Json(ticket): Json<Ticket>,
 ) -> ApiResult<StatusCode> {
     task::spawn_blocking(move || {
-        let mut review = app.review.try_lock().map_err(|_| StatusCode::CONFLICT)?;
-        if review.take().as_ref() != Some(&plan) {
+        let plan = app.reviews.take(&ticket.nonce)?;
+        if plan != ticket.plan {
             return Err(StatusCode::CONFLICT);
         }
         let store = || app.store.lock().map_err(|_| FAILURE);
