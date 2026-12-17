@@ -11,6 +11,8 @@ mod agent;
 mod discover;
 #[cfg(target_os = "linux")]
 mod github;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod launcher;
 #[cfg(target_os = "linux")]
 mod local;
 #[cfg(target_os = "linux")]
@@ -22,14 +24,20 @@ const CONFIG: &str = ".needhound-demo/config.toml";
 const DATABASE: &str = ".needhound-demo/library.sqlite3";
 
 #[derive(Parser)]
-#[command(version, about = "Open NeedHound locally or try the offline demo")]
+#[command(
+    version,
+    about = "Open your offline library in the background (Linux and macOS) or run a command"
+)]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[command(flatten)]
+    Desktop(launcher::Action),
     /// Collect approved Discover topics while this command stays open
     #[cfg(target_os = "linux")]
     RunSchedules {
@@ -40,7 +48,7 @@ enum Command {
     /// Serve the desktop app on this computer
     #[command(group(clap::ArgGroup::new("source").required(true).args(["library", "sample", "project", "github", "results", "discover", "draft"])))]
     Serve {
-        /// Browse personal ideas and manage decisions offline (Linux only)
+        /// Browse personal ideas and manage decisions offline (Linux and macOS)
         #[arg(long)]
         library: bool,
         /// Load the fictional example in the local application library
@@ -98,14 +106,21 @@ enum Command {
 }
 
 fn main() -> Result<()> {
-    let cli = Cli::parse();
+    let Some(command) = Cli::parse().command else {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        return launcher::run(launcher::Action::Start { no_open: false });
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        anyhow::bail!("Background launch requires Linux or macOS. See needhound --help.");
+    };
     if matches!(
-        cli.command,
+        command,
         Command::Init { .. } | Command::Scan | Command::Ideas
     ) {
         println!("Offline demo: all reports, links and model replies are fictional.");
     }
-    match cli.command {
+    match command {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        Command::Desktop(action) => launcher::run(action)?,
         #[cfg(target_os = "linux")]
         Command::RunSchedules { projects } => web::runner::run(projects)?,
         Command::Serve {

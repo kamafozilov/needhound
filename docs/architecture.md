@@ -14,13 +14,17 @@ Loopback is not authentication. Check the exact Host and port. Require an unpred
 
 The service binds `127.0.0.1` on a port chosen by the OS. The page passes a random session value to the API in a request header, not in a URL or cookie. Each launch serves only the personal library, the sample, a project review, one project's recorded results or Discover. These checks keep other websites out. They do not protect against untrusted programs running on the same computer.
 
+The [launcher](../src/launcher.rs) starts one background library per private `~/.needhound` on Linux and in the experimental macOS source build. One file lock serializes commands. The child starts a new session and holds a separate lock until shutdown. A relative Unix socket inside the private directory avoids platform path length limits. Both ends check the peer user ID and match parent and child PIDs on startup. Only a live control connection can report the port or request shutdown. No PID files, HTTP stop route, saved tokens or login service. A stale socket is removed only with the service lock and a refused connection.
+
+Before asking `xdg-open` or `open` to open the loopback URL, the launcher checks the root HTTP response and gets a final acknowledgement on that same control connection. A failed initial handshake ends the child. Reopening a running service reuses its session. Restarting creates a new session. The background router has no agent or collection endpoints. Explicit Linux `serve` and runner processes are independent.
+
 ## One library
 
 Keep one versioned, per-user SQLite database outside project folders. Separate project IDs from display names and paths. Give each idea a stable ID, a target, a revision and linked evidence. Store decisions separately from generated text. Browser state is a view, never a second library.
 
 The [Rust library](../src/library.rs) opens `needhound.sqlite3` in an absolute data directory supplied by the service. A new library is empty. `seed_sample()` loads the bundled example once, without reading the demo directory. The demo CLI still uses only its own database.
 
-On Linux, [`serve --library`](../README.md#open-your-ideas-offline) reads personal project ideas and supported Discover records in one SQLite snapshot. It has no source routes. Home sorts by the original result or assessment time, not the bookmark or agent note date. Earlier Discover evidence stays labeled. Review modes can check the current state of an existing result in scope, not read its decision history or change it. Existing project and Discover bridge payloads are unchanged.
+The [personal library](../README.md#open-your-ideas-offline) reads personal project ideas and supported Discover records in one SQLite snapshot. It has no source routes. Home sorts by the original result or assessment time, not the bookmark or agent note date. Earlier Discover evidence stays labeled. Review modes can check the current state of an existing result in scope, not read its decision history or change it. Existing project and Discover bridge payloads are unchanged.
 
 Version 7 registers existing idea IDs and converts saved and unsaved bookmarks to the first entry in a [decision log](../src/library/decisions.rs). Old bookmarks have no known date. The latest version wins. A personal write checks scope, idea revision and decision version in one transaction. A stale write needs a refresh. Undo appends the previous state. A retry or a new source check never writes a decision.
 
@@ -127,7 +131,7 @@ Version 6 stores the reviewed reports, response and optional human assessment in
 
 ## Activity and recovery
 
-Only `--library` serves [Activity](../src/library/activity.rs). This is a local snapshot, not a job log. It uses recorded results and Discover checkpoints, including earlier evidence. Version 10 adds one row per linked project for the latest approved file read: time, status and counts. It adds no rows for old links, failed first reads, metadata checks or cancellations. Success commits with the link. An incomplete read may still be running in another launch.
+Only the personal library serves [Activity](../src/library/activity.rs). This is a local snapshot, not a job log. It uses recorded results and Discover checkpoints, including earlier evidence. Version 10 adds one row per linked project for the latest approved file read: time, status and counts. It adds no rows for old links, failed first reads, metadata checks or cancellations. Success commits with the link. An incomplete read may still be running in another launch.
 
 Discover saves a partial checkpoint before the first request and after each source. A reviewed retry keeps successful pages and their check times. An explicit new search starts both sources again. Neither replaces the last complete collection until both succeed. Project recovery requires a new launch and approval. Activity stores no drafts or grants and cannot confirm agent delivery.
 
@@ -153,10 +157,11 @@ To repeat the optional browser check on Linux, install `uv` and Chromium (`chrom
 
 ```sh
 cargo build --locked
+uv run --with playwright==1.66.0 tests/desktop.py
 uv run --with playwright==1.66.0 tests/browser.py target/screenshots
 ```
 
-Only the test needs Playwright. It uses temporary homes and projects, blocks external page requests and writes PNGs. It builds GitHub and Discover fixtures with `cargo +stable` and runs them on loopback without contacting either public source. Its scripted MCP client and CLI check read-only sharing, return approval, citation failures, retries across restarts, insufficient evidence, offline ID parity and provenance after a failed refresh. It does not run Codex.
+Only the tests need Playwright. `desktop.py` uses a recording opener and a fresh browser profile for the background library. Set `NEEDHOUND_TEST_CHROMIUM` to a Chromium executable if it is not on `PATH`. The full Linux test uses temporary homes and projects, blocks external page requests and writes PNGs. It builds GitHub and Discover fixtures with `cargo +stable` and runs them on loopback without contacting either public source. Its scripted MCP client and CLI check read-only sharing, return approval, citation failures, retries across restarts, insufficient evidence, offline ID parity and provenance after a failed refresh. It does not run Codex.
 
 ## Linux package
 
