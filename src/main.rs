@@ -5,8 +5,8 @@ use clap::{Parser, Subcommand};
 use needhound::{Record, demo};
 use rusqlite::{Connection, OpenFlags};
 
-#[cfg(target_os = "linux")]
-mod agent;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod agent;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod discover;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -73,7 +73,7 @@ enum Command {
         draft: Option<String>,
     },
     /// Run the stdio MCP bridge for a local review
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Mcp {
         channel: u64,
         /// Offer a return tool. Saving a result still requires separate browser approval.
@@ -87,13 +87,13 @@ enum Command {
         evidence: bool,
     },
     /// Wait for browser approval and print the reviewed JSON once
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Context { channel: u64 },
     /// Print one stored result after browser approval
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Result { channel: u64 },
     /// Print one approved idea snapshot once
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     Idea { channel: u64 },
     /// Create an isolated library in the current directory
     Init {
@@ -141,7 +141,7 @@ fn main() -> Result<()> {
             discover,
             library,
         )?,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         Command::Mcp {
             channel,
             report,
@@ -159,11 +159,11 @@ fn main() -> Result<()> {
                 agent::Recipient::Codex
             },
         )?,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         Command::Context { channel } => agent::run(channel, agent::Recipient::Cli)?,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         Command::Result { channel } => agent::run(channel, agent::Recipient::Result)?,
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         Command::Idea { channel } => agent::run(channel, agent::Recipient::Idea)?,
         Command::Init { .. } => {
             fs::create_dir(DIRECTORY).with_context(|| {

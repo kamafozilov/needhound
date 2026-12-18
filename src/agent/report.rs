@@ -158,10 +158,7 @@ impl super::Permit for Permit {
         let outcome = submission.result.resolve(&self.evidence)?;
         let authorize = || {
             let guard = gate.lock().unwrap();
-            ensure!(
-                guard.expires.is_some_and(|end| now() < end),
-                "Inactive grant"
-            );
+            ensure!(guard.active(), "Inactive grant");
             Ok(guard)
         };
         drop(authorize()?);

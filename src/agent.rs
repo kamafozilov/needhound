@@ -6,11 +6,10 @@ use std::{
 };
 
 use anyhow::{Result, ensure};
-use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{UnixListener, UnixStream},
+    net::UnixStream,
     runtime::Builder,
     task::JoinHandle,
 };
@@ -18,18 +17,25 @@ use unicode_general_category::{GeneralCategory, get_general_category};
 
 mod analysis;
 pub use analysis::AnalysisOffer;
+#[cfg(any(test, target_os = "macos"))]
+mod filesystem;
+#[cfg(target_os = "linux")]
+use linux as transport;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+use macos as transport;
+#[cfg(target_os = "macos")]
+mod macos;
 mod mcp;
 mod report;
 pub use crate::summary::{Context, Link};
 pub use report::ReturnApproval;
 #[cfg(test)]
 mod tests;
+use transport::{local_peer, now};
 
 const LIFETIME: Duration = Duration::from_secs(300);
-
-fn now() -> Duration {
-    clock_gettime(ClockId::Boottime).try_into().unwrap()
-}
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -57,15 +63,11 @@ impl Recipient {
     }
 }
 
-fn address(channel: u64) -> String {
-    format!("\0needhound-{channel}")
-}
-
-fn local_peer(socket: &UnixStream) -> io::Result<i32> {
-    let peer = socket.peer_cred()?;
-    peer.pid()
-        .filter(|&pid| pid > 0 && peer.uid() == rustix::process::geteuid().as_raw())
-        .ok_or(io::ErrorKind::PermissionDenied.into())
+fn check_peer(uid: u32, pid: i32) -> io::Result<i32> {
+    if uid != rustix::process::geteuid().as_raw() || pid <= 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(pid)
 }
 
 impl Context {
@@ -126,6 +128,18 @@ struct Gate {
     conflict: bool,
 }
 
+impl Gate {
+    fn connected(&self) -> bool {
+        self.peer
+            .upgrade()
+            .is_some_and(|fd| transport::connected(&fd))
+    }
+
+    fn active(&self) -> bool {
+        self.expires.is_some_and(|end| now() < end) && self.connected()
+    }
+}
+
 pub struct Offer<T = Context> {
     channel: String,
     recipient: Recipient,
@@ -148,7 +162,7 @@ impl<T: Serialize + PartialEq> Offer<T> {
 
     fn start(recipient: Recipient, context: T, source: Option<analysis::Source>) -> Result<Self> {
         let channel = getrandom::u64()?;
-        let listener = UnixListener::bind(address(channel))?;
+        let listener = transport::bind(channel)?;
         let gate = Arc::new(Mutex::new(Gate {
             pid: None,
             peer: Weak::new(),
@@ -199,6 +213,7 @@ impl<T: Serialize + PartialEq> Offer<T> {
             && self.channel == approval.channel
             && self.recipient == approval.recipient
             && self.context == approval.context
+            && gate.connected()
     }
 
     pub fn release(&self, approval: Approval<T>) -> bool {
@@ -212,7 +227,7 @@ impl<T: Serialize + PartialEq> Offer<T> {
 }
 
 async fn serve(
-    listener: UnixListener,
+    listener: transport::Listener,
     recipient: Recipient,
     gate: Arc<Mutex<Gate>>,
     payload: Vec<u8>,
@@ -245,11 +260,11 @@ async fn serve(
         }
         let (expires, permit) = {
             let gate = gate.lock().unwrap();
+            if gate.expires.is_some() && !gate.active() {
+                break;
+            }
             (gate.expires, gate.permit.clone())
         };
-        if expires.is_some_and(|end| now() >= end) {
-            break;
-        }
         match op {
             b'R' if expires.is_some() => {
                 let bytes = permit.as_ref().map_or(payload.as_slice(), |p| p.payload());
@@ -318,8 +333,7 @@ pub fn run(channel: u64, recipient: Recipient) -> Result<()> {
         .enable_all()
         .build()?
         .block_on(async {
-            let mut socket = UnixStream::connect(address(channel)).await?;
-            local_peer(&socket)?;
+            let mut socket = transport::connect(channel).await?;
             socket.write_u8(recipient.marker()).await?;
             match recipient {
                 Recipient::Codex
