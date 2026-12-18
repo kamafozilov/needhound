@@ -1,57 +1,9 @@
 use super::*;
+#[cfg(test)]
+pub(in crate::web) use crate::web::runner::topic_tick as tick;
 use crate::web::runner::{boot, now};
 use axum::routing::post;
-use jiff::Timestamp;
 use std::time::Duration;
-
-pub(in crate::web) fn tick(
-    db: &Library,
-    started: i64,
-    fetch: &Fetch,
-    clock: impl Fn() -> i64,
-    interrupted: impl Fn() -> bool,
-) -> Result<()> {
-    for topic in db.due_topics(clock())? {
-        if interrupted() {
-            break;
-        }
-        let Some(job) = db.claim_topic_at(&topic, started, &clock)? else {
-            continue;
-        };
-        let claimed = boot();
-        let checked = |endpoint, path: &str| {
-            if !db.current_job(&job, clock()).unwrap_or(false)
-                || interrupted()
-                || boot() - claimed >= Duration::from_secs(180)
-            {
-                return Err(public::Error::Unavailable);
-            }
-            fetch(endpoint, path)
-        };
-        let read = |github| {
-            let mut page = collect(&checked, &topic, github);
-            page.checked = Timestamp::from_second(clock())?.to_string();
-            Ok::<_, anyhow::Error>(page)
-        };
-        let github = read(true)?;
-        let ask = if github.error.is_none() {
-            Some(read(false)?)
-        } else {
-            None
-        };
-        let pages = Collection {
-            github: Some(github),
-            ask,
-        };
-        if interrupted() {
-            break;
-        }
-        db.finish_topic_at(job, pages, || {
-            (!interrupted() && boot() - claimed < Duration::from_secs(180)).then(&clock)
-        })?;
-    }
-    Ok(())
-}
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

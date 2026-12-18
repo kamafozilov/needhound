@@ -9,7 +9,7 @@ const panel = $("#details");
 const status = $("#status");
 const personal = publicNavigation("discover");
 if (personal) {
-  for (const id of ["discover", "schedules", "schedule", "topic-schedule"]) $(`#${id}`).remove();
+  for (const id of ["discover", "schedules", "schedule"]) $(`#${id}`).remove();
   $("#analyze").hidden = true;
 }
 let search, ticket, selected;
@@ -94,7 +94,7 @@ function show(complete) {
     $("#switch").onclick = () => show(!complete);
   }
   $("#heading").textContent = search.topic;
-  if (!personal) $("#topic-schedule").textContent = scheduleLabel(search.schedule);
+  $("#topic-schedule").textContent = scheduleLabel(search.schedule);
   $("#freshness").textContent = !complete ? "Partial search" :
     unchanged ? "Both sources · Evidence unchanged" : "Last complete search";
   const checked = (name, p) => !p || p.error ? null :
@@ -645,6 +645,9 @@ function checkResult(reference) {
 if (!personal) {
   settings("/api/discover/agent", "discover");
   schedules();
+} else {
+  $("#topic-schedule").removeAttribute("aria-haspopup");
+  $("#topic-schedule").onclick = () => location.assign(`/schedule#${encodeURIComponent(`discover:${search.topic}`)}`);
 }
 await run(() => load());
 if (!personal) try {

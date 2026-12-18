@@ -13,10 +13,10 @@ const CARGO: &[u8] = b"[package]\nname=\"private-marker\"";
 
 type Calls = Arc<Mutex<Vec<String>>>;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub const UPDATED: &str = "3333333333333333333333333333333333333333";
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn scheduled(mode: String, log: impl Fn(&str) + Send + Sync + 'static) -> Target {
     let (target, _) = fixture(false);
     let fetch = move |path: &str, raw: bool| {
