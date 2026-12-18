@@ -46,16 +46,12 @@ pub fn serve(
         _ if let Some(id) = draft => project::draft(&host, id, directory)?,
         #[cfg(not(target_os = "linux"))]
         _ if draft.is_some() => anyhow::bail!("Project reviews require Linux"),
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        (None, None, None) if personal => library_router(&host, private_library(&directory)?)?,
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        (None, None, None) if personal => anyhow::bail!("Personal ideas require Linux or macOS"),
         #[cfg(target_os = "linux")]
-        (None, None, None) if personal => {
-            library_router(&host, project::private_library(&directory)?)?
-        }
-        #[cfg(not(target_os = "linux"))]
-        (None, None, None) if personal => anyhow::bail!("Personal ideas require Linux"),
-        #[cfg(target_os = "linux")]
-        (None, None, None) if discover => {
-            discover::router(&host, project::private_library(&directory)?)?
-        }
+        (None, None, None) if discover => discover::router(&host, private_library(&directory)?)?,
         #[cfg(not(target_os = "linux"))]
         (None, None, None) if discover => anyhow::bail!("Discover requires Linux"),
         #[cfg(target_os = "linux")]
@@ -94,7 +90,7 @@ struct Session {
     host: String,
     origin: String,
     token: String,
-    page: &'static str,
+    page: String,
 }
 
 fn router(host: &str, library: Library) -> Result<Router> {
@@ -113,7 +109,7 @@ fn router(host: &str, library: Library) -> Result<Router> {
 fn application(
     host: &str,
     api: Router,
-    page: &'static str,
+    page: impl Into<String>,
     script: &'static str,
 ) -> Result<Router> {
     let mut bytes = [0; 16];
@@ -122,7 +118,9 @@ fn application(
         host: host.to_owned(),
         origin: format!("http://{host}"),
         token: format!("{:032x}", u128::from_be_bytes(bytes)),
-        page,
+        page: page
+            .into()
+            .replace("{{access}}", include_str!("../web/access.html")),
     });
     let api = api
         .layer(DefaultBodyLimit::max(1024))
@@ -173,12 +171,7 @@ fn application(
 }
 
 async fn index(State(session): State<Arc<Session>>) -> Html<String> {
-    Html(
-        session
-            .page
-            .replace("{{session}}", &session.token)
-            .replace("{{access}}", include_str!("../web/access.html")),
-    )
+    Html(session.page.replace("{{session}}", &session.token))
 }
 
 fn exact(headers: &HeaderMap, name: &str, value: &str) -> bool {
@@ -233,10 +226,77 @@ type Store = Arc<Mutex<Library>>;
 type ApiResult<T> = Result<T, StatusCode>;
 const FAILURE: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn private_directory(directory: &std::path::Path) -> Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    anyhow::ensure!(directory.is_absolute(), "Expected an absolute library path");
+    match std::fs::DirBuilder::new().mode(0o700).create(directory) {
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
+        result => result?,
+    }
+    let metadata = std::fs::symlink_metadata(directory)?;
+    anyhow::ensure!(
+        metadata.is_dir()
+            && metadata.mode() & 0o077 == 0
+            && metadata.uid() == rustix::process::geteuid().as_raw(),
+        "Library directory must be private and belong to this user"
+    );
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn private_library(directory: &std::path::Path) -> Result<Library> {
+    use std::os::unix::fs::MetadataExt;
+    private_directory(directory)?;
+    match std::fs::symlink_metadata(directory.join("needhound.sqlite3")) {
+        Ok(metadata) => {
+            anyhow::ensure!(
+                metadata.uid() == rustix::process::geteuid().as_raw(),
+                "Library must belong to this user"
+            );
+            anyhow::ensure!(
+                metadata.is_file() && metadata.nlink() == 1,
+                "Library cannot be a link"
+            );
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),
+        Err(err) => return Err(err.into()),
+    }
+    Library::open(directory)
+}
+
+#[cfg(target_os = "macos")]
+use self::offline as library_router;
+
 #[cfg(target_os = "linux")]
 fn library_router(host: &str, library: Library) -> Result<Router> {
     let store = Arc::new(Mutex::new(library));
-    let api = Router::new()
+    let api = library_api(store.clone()).nest(
+        "/library/agent",
+        sharing::router(store, sharing::Scope::Idea),
+    );
+    application(
+        host,
+        api,
+        include_str!("../web/library.html"),
+        include_str!("../web/library.js"),
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn offline(host: &str, library: Library) -> Result<Router> {
+    let store = Arc::new(Mutex::new(library));
+    application(
+        host,
+        library_api(store),
+        include_str!("../web/library.html").replace("{{access}}", ""),
+        include_str!("../web/library.js"),
+    )
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn library_api(store: Store) -> Router {
+    Router::new()
         .route(
             "/library",
             get(async |State(store): State<Store>| {
@@ -302,17 +362,7 @@ fn library_router(host: &str, library: Library) -> Result<Router> {
                 },
             ),
         )
-        .with_state(store.clone())
-        .nest(
-            "/library/agent",
-            sharing::router(store, sharing::Scope::Idea),
-        );
-    application(
-        host,
-        api,
-        include_str!("../web/library.html"),
-        include_str!("../web/library.js"),
-    )
+        .with_state(store)
 }
 
 async fn query<T: Send + 'static>(

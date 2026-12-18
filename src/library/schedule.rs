@@ -263,7 +263,7 @@ impl Library {
         let hash = digest(target.as_bytes());
         let name = format!("{kind}-{hash}.lock");
         let mut options = File::options();
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use rustix::fs::OFlags;
             use std::os::unix::fs::OpenOptionsExt;

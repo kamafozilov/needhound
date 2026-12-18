@@ -777,6 +777,7 @@ dependencies = [
  "getrandom 0.4.4",
  "ignore",
  "jiff",
+ "libc",
  "percent-encoding",
  "rmcp",
  "rusqlite",

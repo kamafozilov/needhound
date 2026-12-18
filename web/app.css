@@ -181,8 +181,8 @@ footer p { color: #ffbbaf; font-size: 13px; }
 .bookmarked { background: #252d45; border-color: transparent; color: var(--accent); }
 .bookmarked svg { fill: currentColor; }
 
-nav:has(#settings) { display: flex; flex-direction: column; overflow-y: auto; }
-nav:has(#settings) > * { flex: none; }
+nav:has(#settings), .personal nav { display: flex; flex-direction: column; overflow-y: auto; }
+nav:has(#settings) > *, .personal nav > * { flex: none; }
 #settings { margin: auto 0 10px; position: sticky; bottom: 10px; background: var(--panel); box-shadow: 0 10px var(--panel); }
 #settings:hover, #settings:focus-visible { background: var(--selected); color: var(--accent); }
 #access {

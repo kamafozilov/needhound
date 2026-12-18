@@ -1,18 +1,13 @@
-use std::{
-    fs,
-    io::ErrorKind,
-    os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use anyhow::ensure;
 use needhound::schedule::{ProjectScope, ProjectSource};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+pub(super) use super::private_library;
 use super::{
-    ApiResult, Arc, FAILURE, Json, Library, Mutex, Result, Router, State, StatusCode, application,
-    get, task,
+    ApiResult, Arc, FAILURE, Json, Mutex, Result, Router, State, StatusCode, application, get, task,
 };
 use crate::{
     agent::{Approval, Context, Link, Offer, Recipient, ReturnApproval, Status},
@@ -40,30 +35,6 @@ struct Project {
 }
 
 type Slot<T> = Arc<Mutex<Option<Offer<T>>>>;
-
-pub(super) fn private_library(directory: &Path) -> Result<Library> {
-    let owner = rustix::process::geteuid().as_raw();
-    for path in [directory.to_owned(), directory.join("needhound.sqlite3")] {
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == ErrorKind::NotFound => break,
-            Err(error) => return Err(error.into()),
-        };
-        ensure!(metadata.uid() == owner, "Library must belong to this user");
-        if path == directory {
-            ensure!(
-                metadata.is_dir() && metadata.mode() & 0o077 == 0,
-                "Library directory must be private"
-            );
-        } else {
-            ensure!(
-                metadata.is_file() && metadata.nlink() == 1,
-                "Library cannot be a link"
-            );
-        }
-    }
-    Library::open(directory)
-}
 
 pub(super) fn router(host: &str, path: &Path, directory: PathBuf) -> Result<Router> {
     ensure!(
@@ -476,6 +447,7 @@ async fn revoke<T: Serialize + PartialEq>(
 
 #[test]
 fn reject_public_directories_and_linked_libraries() -> Result<()> {
+    use std::fs;
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir()?;
     let directory = home.path().join(".needhound");

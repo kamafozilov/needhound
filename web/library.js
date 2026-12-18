@@ -1,6 +1,7 @@
 import { settings, timeLeft } from "/access.js";
 
 const $ = selector => document.querySelector(selector);
+const reviews = !!$("#settings");
 const compact = matchMedia("(max-width: 1199px)");
 const panel = $("#details");
 const list = $("#ideas");
@@ -93,10 +94,10 @@ function activityRow(item, dialog) {
       line(mode, null, s.scope_changed);
       if (s.status) line(`Schedule · ${s.status}`, s.updated * 1000, s.pending || s.status.startsWith("Paused"));
       if (s.status === "Unfinished") row.append(element("p", "The read may still be running or was interrupted. A claimed slot is not replayed."));
-      if (s.pending) row.append(element("p", "Inspect or discard offline before another read:"),
+      if (s.pending && reviews) row.append(element("p", "Inspect or discard offline before another read:"),
         element("code", `needhound serve --draft ${project_id}`));
       if (s.hours) {
-        if (!s.pending && !s.scope_changed) {
+        if (reviews && !s.pending && !s.scope_changed) {
           const label = s.due * 1000 < Date.now() ? "Last due" : "Next slot";
           row.append(element("p", `${label}: ${localDate.format(s.due * 1000)} · Separate runner required:`),
             element("code", "needhound run-schedules --projects"));
@@ -115,14 +116,14 @@ function activityRow(item, dialog) {
           }
         };
         row.append(stop);
-      } else if (!s.pending) row.append(element("p", "Start a new project review to approve another schedule."));
+      } else if (reviews && !s.pending) row.append(element("p", "Start a new project review to approve another schedule."));
     }
   } else {
     const s = item.schedule;
     if (s.version) {
       const mode = s.scope_changed ? "Paused · Scope changed" : s.hours ? `Review first · Every ${s.hours}h` : "Manual";
       line([mode, s.status].filter(Boolean).join(" · "), s.updated * 1000, s.pending || s.scope_changed);
-      row.append(element("p", "Open Schedule in needhound serve --discover to inspect this topic. Only a separate runner collects."));
+      if (reviews) row.append(element("p", "Open Schedule in needhound serve --discover to inspect this topic. Only a separate runner collects."));
     }
     if (partial) {
       const failed = partial.github?.error && partial.ask?.error;
@@ -168,6 +169,7 @@ function activityRow(item, dialog) {
     };
     row.append(open);
   }
+  if (!reviews) return row;
   const steps = element("details", "");
   steps.append(element("summary", partial ? "Review missing sources" : project_id ? "Project commands" : "Open local history"));
   if (project_id) {
@@ -201,7 +203,8 @@ async function activity() {
     const entries = await request("/activity");
     entries.sort((a, b) => lastActivity(b) - lastActivity(a));
     if (!entries.length) {
-      feed.textContent = "No activity recorded. Start a folder, GitHub or Discover review in a separate launch.";
+      feed.textContent = reviews ? "No activity recorded. Start a folder, GitHub or Discover review in a separate launch." :
+        "No activity recorded. Opening this library doesn’t start any reviews or schedules.";
       return;
     }
     for (const [index, item] of entries.entries()) {
@@ -448,8 +451,10 @@ function evidence(idea) {
     element("small", `Source reported: ${note.source}`),
     element("small", `Local MCP · Bridge PID ${note.bridge_pid} · Revision ${note.revision}`),
   ]));
-  $("#codex").onclick = () => share(idea, "evidence");
-  $("#cli").onclick = () => share(idea, "idea");
+  if (reviews) {
+    $("#codex").onclick = () => share(idea, "evidence");
+    $("#cli").onclick = () => share(idea, "idea");
+  }
   $("#decisions div").replaceChildren(...idea.history.map(d =>
     element("p", `${labels[d.state]} · ${d.decided_at ? `${d.decided_at} UTC` : "Original bookmark setting"}`)));
   $("#decisions").hidden = !idea.history.length;
@@ -538,7 +543,7 @@ function render(id) {
   }
   for (const button of document.querySelectorAll("#linked ~ button:not(#settings)")) button.remove();
   $("#linked").hidden = !projects.length;
-  $("#settings").before(...projects.map(p => projectButton(p, true)));
+  $("#linked").after(...projects.map(p => projectButton(p, true)));
   $("#start").hidden = true;
   $("#tabs").replaceChildren();
   $("#status").textContent = "";
@@ -606,7 +611,17 @@ function blockSharing() {
   $("#sharing-blocked").hidden = false;
 }
 
-settings("/api/library/agent", "library", { blocked: blockSharing });
+if (reviews) {
+  settings("/api/library/agent", "library", { blocked: blockSharing });
+} else {
+  $("#codex").remove();
+  $("#cli").remove();
+  $("#start").replaceChildren(
+    element("h3", "Your offline library"),
+    element("p", "Home shows recommendations from past reviews. Save an idea to find it in Library, or check Activity for earlier reads and analyses."),
+    element("p", "This window doesn’t scan folders, contact sources, run schedules or share with agents. New reviews require the Linux preview."),
+  );
+}
 
 async function share(idea, recipient) {
   busy(true);
@@ -808,7 +823,7 @@ $("#refresh").onclick = async () => {
   }
 };
 await $("#refresh").onclick();
-request(sharing).then(offer => {
+if (reviews) request(sharing).then(offer => {
   if (offer && !$("dialog:modal")) $("#settings").click();
 }).catch(error => {
   if (error.message === "423") blockSharing();

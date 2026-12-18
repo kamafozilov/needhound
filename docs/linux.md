@@ -1,6 +1,6 @@
 # NeedHound on Linux
 
-This is an unsigned desktop preview, not a hosted service. Tested on x86-64 Ubuntu 24.04.4 (glibc 2.39, Linux 6.1.158+, Chrome 159.0.8154.58). Use a trusted local filesystem, a private home and a desktop browser on the same computer. Personal workflows require Linux file identity and safe path resolution, `/proc`, clocks, locking and local peer credentials. No macOS or Windows package.
+This is an unsigned desktop preview, not a hosted service. Tested on x86-64 Ubuntu 24.04.4 (glibc 2.39, Linux 6.1.158+, Chrome 159.0.8154.58). Use a trusted local filesystem, a private home and a desktop browser on the same computer. Project reviews, sharing and schedule runners use Linux file identity and safe path resolution, `/proc`, clocks, locking and local peer credentials. No macOS or Windows package.
 
 ## Install for your user
 
@@ -20,10 +20,12 @@ In each terminal you use:
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
 needhound --version
-needhound serve --library
+needhound
 ```
 
-Open the printed `http://127.0.0.1:…/` address. Never forward that port. Home starts empty and offline. Ctrl+C stops this launch. `needhound serve --sample` opens a separate fictional example.
+Home starts offline in the background. Run `needhound` again to reopen it, `needhound status` for the address or `needhound stop` to stop it. If `xdg-open` is unavailable, open the printed `http://127.0.0.1:…/` address. Never forward that port. Closing a tab doesn’t stop the app. Nothing starts at login.
+
+`needhound serve --library` adds sharing controls in a separate foreground window. `needhound serve --sample` opens a separate fictional example. Use Ctrl+C for each foreground command.
 
 ## Try one project
 

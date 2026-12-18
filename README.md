@@ -10,22 +10,28 @@ NeedHound is a local-first assistant for developers. Each recommendation should 
 
 ## Open your ideas offline
 
-On Linux, use stable Rust with Cargo and a C compiler for bundled SQLite. From the repository root:
+Run `needhound` to open your personal Home in the default browser. From a source checkout, use stable Rust, Cargo and a C compiler for bundled SQLite:
 
 ```sh
-cargo run --locked -- serve --library
+cargo run --locked
 ```
 
-Open the loopback address printed in the terminal. After the first build, run `target/debug/needhound serve --library` offline. This opens your stored ideas, not the sample. It does not read project files, contact sources or connect an agent.
+After the first build, run `target/debug/needhound` offline. The prompt returns while the library runs. Run it again to reopen the same instance. If the browser doesn’t open, use the printed `http://127.0.0.1:…/` address on this computer. Never forward that port.
+
+- `needhound status` shows the address without starting anything. `needhound start --no-open` skips the browser.
+- `needhound stop` stops this background library only. Closing a tab doesn’t stop it. Nothing starts at login.
+- This window opens stored ideas, not the sample. It never scans folders, contacts sources, runs schedules or shares with agents.
+
+The Linux preview has been tested locally. The source includes an experimental macOS launcher and offline library, not a Mac package or a verified Mac release. New reviews, sharing and schedule runners still use the separate Linux commands below.
 
 - **Home** combines project recommendations and [Discover ideas you confirmed](#review-a-possible-idea), newest evidence first. **Projects** narrows the list to one project.
 - **Save idea** adds it to **Library**. **Dismiss** and **Mark implemented** hide it from recommendations everywhere. Neither changes files or issues. **Undo** returns to the previous decision. **Restore as unsaved** clears a dismissal or implementation.
-- **Activity** shows the latest recorded read or collection separately from the last analysis for each target. Reopen it to refresh. After an interruption, follow the terminal instructions to review missing Discover sources or start a fresh project review. Opening Activity never retries or shares anything.
+- **Activity** shows the latest recorded read or collection separately from the last analysis for each target. Reopen it to refresh. Opening Activity never retries or shares anything.
 - Nothing yet? Start a separate [folder](#preview-one-local-project), [GitHub](#preview-a-public-github-repository) or [Discover](#discover-public-reports) review. Refresh the library after recording a result. Older results in `--results` and `--discover` have a **Check current decision** button. Those reviews and exports do not share decisions.
 
 ### Check or stop sharing
 
-Open **Settings** in the personal library or **Sharing access** in a project, results or Discover window. Use the address printed by the original command, even after closing a tab. Check the local process ID, reviewed content, return permission and time left. Cancel a pending review or **Revoke access** to stop new reads and returns. The CLI can print once. A return never extends the five-minute limit.
+On Linux, `needhound serve --library` opens the same records in a separate foreground service with sharing controls. Open **Settings** there or **Sharing access** in a project, results or Discover window. Use the address printed by the original command, even after closing a tab. Check the local process ID, reviewed content, return permission and time left. Cancel a pending review or **Revoke access** to stop new reads and returns. The CLI can print once. A return never extends the five-minute limit.
 
 With no open review, **Block sharing** prevents new CLI and agent reviews in all tabs of this library launch until restart. Closing a tab does not end access. If unsure, press Ctrl+C in that command’s terminal. These controls don’t affect other launches, sign you out, remove records or recall data already released.
 
@@ -38,6 +44,8 @@ The first recommendation for a project and the first supported Discover idea app
 - Verified a fix upstream? Open **Check an upstream fix** and name the source. The **Resolved** tab keeps the idea and its decision, but it leaves recommendations until you reopen the gap. A solved Discover report alone does not identify an existing idea.
 
 ### Share one idea or add a note
+
+Use the Linux foreground library (`needhound serve --library`), not the background window.
 
 1. Open a specific idea in Home, a project or Library. Choose **Review for Codex**. Read the full JSON preview, including the idea ID, **current decision** and the current revision’s recommendation or Discover candidate. Your checks, decision history, earlier versions and agent reports stay local. **Codex may send the text to its provider. Costs and limits are unknown.**
 2. With `needhound` on your `PATH`, run the displayed command in an empty folder. Use a dedicated session. Check the bridge PID and its Codex parent before choosing **Allow read for 5 minutes**. The agent can call `read_context` for this snapshot only.
