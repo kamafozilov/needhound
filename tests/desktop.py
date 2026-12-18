@@ -48,6 +48,13 @@ def check(browser, home, width, height):
         url = launch()
         page.goto(url)
         expect(page.locator("#start")).to_contain_text("Your offline library")
+        page.locator("#public-github").click()
+        expect(page.locator("#name")).to_be_visible()
+        page.locator("#public-discover").click()
+        expect(page.locator("#topic")).to_be_visible()
+        page.locator("#return-home").click()
+        expect(page.locator("#start")).to_be_visible()
+        expect(page).to_have_url(url)
         assert launch() == url
         assert (home / "opened").read_text().splitlines() == [url, url]
         with closing(sqlite3.connect(home / ".needhound" / "needhound.sqlite3")) as db, db:

@@ -20,7 +20,8 @@ mod analysis;
 pub use analysis::AnalysisOffer;
 mod mcp;
 mod report;
-pub use report::{Link, ReturnApproval};
+pub use crate::summary::{Context, Link};
+pub use report::ReturnApproval;
 #[cfg(test)]
 mod tests;
 
@@ -65,13 +66,6 @@ fn local_peer(socket: &UnixStream) -> io::Result<i32> {
     peer.pid()
         .filter(|&pid| pid > 0 && peer.uid() == rustix::process::geteuid().as_raw())
         .ok_or(io::ErrorKind::PermissionDenied.into())
-}
-
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Context {
-    pub project_id: String,
-    pub draft: String,
 }
 
 impl Context {

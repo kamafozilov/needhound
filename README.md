@@ -20,14 +20,21 @@ After the first build, run `target/debug/needhound` offline. The prompt returns 
 
 - `needhound status` shows the address without starting anything. `needhound start --no-open` skips the browser.
 - `needhound stop` stops this background library only. Closing a tab doesn’t stop it. Nothing starts at login.
-- This window opens stored ideas, not the sample. It never scans folders, contacts sources, runs schedules or shares with agents.
+- Opening Home or switching pages only reads local records. This window doesn’t scan folders, run schedules or share with agents.
 
-The Linux preview has been tested locally. The source includes an experimental macOS launcher and offline library, not a Mac package or a verified Mac release. New reviews, sharing and schedule runners still use the separate Linux commands below.
+The Linux preview has been tested locally. The macOS source build is experimental, not a Mac package or a verified Mac release. Folder reviews, agent sharing and schedule runners still use the separate Linux commands below.
 
 - **Home** combines project recommendations and [Discover ideas you confirmed](#review-a-possible-idea), newest evidence first. **Projects** narrows the list to one project.
 - **Save idea** adds it to **Library**. **Dismiss** and **Mark implemented** hide it from recommendations everywhere. Neither changes files or issues. **Undo** returns to the previous decision. **Restore as unsaved** clears a dismissal or implementation.
 - **Activity** shows the latest recorded read or collection separately from the last analysis for each target. Reopen it to refresh. Opening Activity never retries or shares anything.
-- Nothing yet? Start a separate [folder](#preview-one-local-project), [GitHub](#preview-a-public-github-repository) or [Discover](#discover-public-reports) review. Refresh the library after recording a result. Older results in `--results` and `--discover` have a **Check current decision** button. Those reviews and exports do not share decisions.
+
+### Review public sources in the same window
+
+- **GitHub** opens linked repositories and saved results offline. Enter `owner/repository` or a clean HTTPS GitHub link. **Review repository** shows the target locally. **Check repository** looks up public metadata and the root file list. Check the commit, choose files and select **Link and read** to see the local summary. An exact match lets you reopen the original result with its original commit. The draft itself is not saved.
+- **Discover** opens local topic history. Enter a public topic and choose **Review search** to see the destinations and outgoing query. **Collect once** searches public GitHub issues and filters an Ask HN sample locally. If a source fails, review a retry for just the missing sources. You can still open the last complete search.
+- **Home** returns to the personal library. A summary or lead isn’t a recommendation. A new review of the same target replaces the earlier prompt across tabs. Approve each step within five minutes. Leaving the page doesn’t recall an approved request.
+
+Use only public names and topics. Each contacted service sees your IP address. No sign-in or project credentials. See the [GitHub limits](#preview-a-public-github-repository), [Discover coverage](#discover-public-reports) and separate Linux review options below.
 
 ### Check or stop sharing
 

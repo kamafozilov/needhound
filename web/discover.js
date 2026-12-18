@@ -1,4 +1,4 @@
-import { settings, timeLeft } from "/access.js";
+import { publicNavigation, settings, timeLeft } from "/access.js";
 
 const $ = selector => document.querySelector(selector);
 const compact = matchMedia("(max-width: 1199px)");
@@ -7,10 +7,15 @@ const topics = $("#topics");
 const review = $("#review");
 const panel = $("#details");
 const status = $("#status");
-let search, plan, selected;
+const personal = publicNavigation("discover");
+if (personal) {
+  for (const id of ["discover", "schedules", "schedule", "topic-schedule"]) $(`#${id}`).remove();
+  $("#analyze").hidden = true;
+}
+let search, ticket, selected;
 
 async function request(method, body, path = "") {
-  const response = await fetch(`/api/discover${path}`, {
+  const response = await fetch(`/api${personal ? "/public" : ""}/discover${path}`, {
     method, mode: "same-origin",
     headers: {
       "X-NeedHound-Session": $('meta[name="needhound-session"]').content,
@@ -89,14 +94,14 @@ function show(complete) {
     $("#switch").onclick = () => show(!complete);
   }
   $("#heading").textContent = search.topic;
-  $("#topic-schedule").textContent = scheduleLabel(search.schedule);
+  if (!personal) $("#topic-schedule").textContent = scheduleLabel(search.schedule);
   $("#freshness").textContent = !complete ? "Partial search" :
     unchanged ? "Both sources · Evidence unchanged" : "Last complete search";
   const checked = (name, p) => !p || p.error ? null :
     `${name} · ${p.count} found · ${timestamp(p)}`;
   $("#coverage").textContent = [checked("Ask HN", page.ask), checked("GitHub", page.github)].filter(Boolean).join("    ");
   const n = page.leads.length;
-  $("#analyze").hidden = !!partial || !n;
+  $("#analyze").hidden = personal || !!partial || !n;
   $("#analyses").replaceChildren(...search.analyses.map(analysisRow));
   $("#count").textContent = `${n} lead${n === 1 ? "" : "s"}`;
   $("#empty").hidden = n > 0;
@@ -121,13 +126,16 @@ async function load(name) {
 
 async function run(action, message = "") {
   status.textContent = message;
-  const controls = [topic, topics, $("form button"), $("#retry"), $("#analyze"), $("#topic-schedule"), $("#schedules"), ...document.querySelectorAll("#analyses button")];
+  const controls = [topic, topics, $("form button"), $("#retry"), $("#analyze"), $("#topic-schedule"), $("#schedules"), ...document.querySelectorAll("#analyses button")].filter(Boolean);
   controls.forEach(c => c.disabled = true);
   try {
     await action();
     if (message) status.textContent = "";
-  } catch {
-    status.textContent = "Could not confirm this search. Reload to check local history and any pending Schedule review.";
+  } catch (error) {
+    status.textContent = personal ? (error.message === "409" ?
+      "Review expired, changed in another tab or blocked by pending reports. Reload local history before reviewing again." :
+      "Could not confirm this search. Reload to check local history.") :
+      "Could not confirm this search. Reload to check local history and any pending Schedule review.";
     if (search) topics.value = search.topic;
   } finally {
     controls.forEach(c => c.disabled = false);
@@ -140,7 +148,8 @@ function prepare(value, retry) {
     return;
   }
   run(async () => {
-    plan = await request("PUT", { topic: value, retry });
+    ticket = await request("PUT", { topic: value, retry });
+    const { plan } = ticket;
     $("#scope").textContent = `${retry ? "Retry missing sources" : "New search"} · ${plan.topic}`;
     $("#ask").hidden = !plan.ask;
     $("#github").hidden = !plan.query;
@@ -156,7 +165,7 @@ $("form").onsubmit = event => {
 $("#retry").onclick = () => prepare(search.topic, true);
 $("#cancel").onclick = () => {
   review.close();
-  run(() => request("DELETE", plan));
+  run(() => request("DELETE", ticket));
 };
 review.oncancel = event => {
   event.preventDefault();
@@ -165,15 +174,15 @@ review.oncancel = event => {
 $("#approve").onclick = () => {
   review.close();
   run(async () => {
-    await request("POST", plan);
-    await load(plan.topic);
+    await request("POST", ticket);
+    await load(ticket.plan.topic);
   }, "Collecting public reports once. Showing saved results until the search finishes.");
 };
 topics.onchange = () => {
   topic.value = "";
   run(() => load(topics.value));
 };
-$("#discover").onclick = () => topic.focus();
+$(personal ? "#public-discover" : "#discover").onclick = () => topic.focus();
 $("#close").onclick = () => {
   const row = selected;
   closeLead();
@@ -557,7 +566,7 @@ function outcome(result) {
   $("#verdict").textContent = verdict(result);
   $("#headline").textContent = assessment?.reason || reply.reason || reply.title;
   $("#idea-id").textContent = idea_id ? `Idea ID: ${idea_id}` : assessment?.kind === "supported" ?
-    "Check for a match in Home → Review updates (needhound serve --library)." : "";
+    "Check for a match in Home → Review updates." : "";
   const decision = $("#decision");
   decision.hidden = !idea_id;
   decision.textContent = "Check current decision";
@@ -591,9 +600,9 @@ function outcome(result) {
     (reply.reports ? "Highlights match stored text, not proof of demand. " : "Reason from agent. ") +
     "Originals open in your browser session.";
   $("#citations").replaceChildren(...reviewed.reports.map(report => citedReport(report, reply)));
-  $("#checks").hidden = !pending || !current;
+  $("#checks").hidden = personal || !pending || !current;
   $("#progress").textContent = pending ? "Pending · No idea yet" : "Offline record";
-  if (pending && current) checkResult(result.reference);
+  if (!personal && pending && current) checkResult(result.reference);
 }
 
 function checkResult(reference) {
@@ -633,10 +642,12 @@ function checkResult(reference) {
   };
 }
 
-settings("/api/discover/agent", "discover");
-schedules();
+if (!personal) {
+  settings("/api/discover/agent", "discover");
+  schedules();
+}
 await run(() => load());
-try {
+if (!personal) try {
   const prior = await share("GET");
   if (prior && !$("dialog:modal")) $("#settings").click();
 } catch {

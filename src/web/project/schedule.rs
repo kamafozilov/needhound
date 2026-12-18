@@ -1,4 +1,5 @@
 use super::*;
+use crate::summary::Snapshot;
 use crate::web::{
     query,
     runner::{boot, now},

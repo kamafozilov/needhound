@@ -32,7 +32,7 @@ pub fn anonymous() -> impl Fn(Endpoint, &str) -> Result<Vec<u8>> {
             Endpoint::Blob => (
                 GITHUB_HOST,
                 "application/vnd.github.raw+json",
-                crate::local::LIMIT,
+                crate::summary::LIMIT,
             ),
             Endpoint::Ask => (ASK_HOST, "application/json", 64 * 1024),
         };

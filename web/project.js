@@ -1,8 +1,11 @@
-import { settings, timeLeft } from "/access.js";
+import { publicNavigation, settings, timeLeft } from "/access.js";
 
 const $ = selector => document.querySelector(selector);
 const compact = matchMedia("(max-width: 1199px)");
 const session = $('meta[name="needhound-session"]').content;
+const personal = publicNavigation("github");
+const repositories = "public/github";
+let scope;
 const descriptions = {
   "README.md": "Word count and common technical terms",
   "Cargo.toml": "Rust package or workspace and dependency count",
@@ -32,6 +35,92 @@ function finish(message) {
   $("aside").hidden = true;
   $("#status").textContent = message;
   $("#status").hidden = false;
+  if (personal) {
+    const button = document.createElement("button");
+    button.textContent = "Back to GitHub";
+    button.onclick = () => location.replace("/github");
+    $("#status").append(document.createElement("br"), button);
+  }
+}
+
+async function openResults(id, reference) {
+  const path = `${repositories}/${id}/results${reference ? `/${reference}` : ""}`;
+  $("main").inert = true;
+  try {
+    const records = await request("GET", undefined, path);
+    $("#choose-repository").hidden = $("#summary").hidden = $("#revision").hidden = $("#preview").hidden = true;
+    publicSource(records[0].github.repository);
+    await archive(records);
+  } catch {
+    $("#choose-repository").hidden = true;
+    finish("Could not open these saved results. No public request was made.");
+  } finally {
+    $("main").inert = false;
+  }
+}
+
+async function chooseRepository() {
+  $("nav [aria-current]").remove();
+  $("h1").textContent = "GitHub";
+  $("main .accent").textContent = "Offline";
+  $("#status").hidden = true;
+  $("#sharing").remove();
+  $("#schedule-panel").remove();
+  const form = $("#choose-repository");
+  const name = $("#name");
+  name.value = "";
+  form.onsubmit = async event => {
+    event.preventDefault();
+    form.inert = true;
+    try {
+      scope = await request("PUT", JSON.stringify({ repository: name.value }), repositories);
+      form.hidden = true;
+      showRepository(scope.repository);
+    } catch (error) {
+      $("#status").hidden = false;
+      $("#status").textContent = error.message === "422" ?
+        "Use owner/repository or https://github.com/owner/repository without extra paths, credentials or query parameters." :
+        "Could not start this review. Check for a read in another tab and try again.";
+      form.inert = false;
+      name.focus();
+    }
+  };
+  form.hidden = false;
+  try {
+    const history = await request("GET", undefined, repositories);
+    $("#repositories").hidden = !history.length;
+    for (const entry of history) {
+      const row = document.createElement("div");
+      const label = document.createElement("b");
+      label.textContent = entry.repository;
+      const info = document.createElement("small");
+      info.textContent = `ID ${entry.repository_id} · ${entry.commit.slice(0, 10)} · ${entry.files.join(", ")}`;
+      label.append(info);
+      row.append(label);
+      if (entry.count) {
+        const saved = document.createElement("button");
+        saved.type = "button";
+        saved.textContent = `Saved results (${entry.count})`;
+        saved.onclick = () => openResults(entry.project_id);
+        row.append(saved);
+      }
+      const review = document.createElement("button");
+      review.type = "button";
+      review.textContent = entry.pending ? "Summary pending" : "Review again";
+      review.disabled = entry.pending;
+      review.onclick = () => {
+        name.value = entry.repository;
+        form.requestSubmit();
+      };
+      row.append(review);
+      $("#repositories div").append(row);
+    }
+  } catch {
+    if (!form.hidden) {
+      $("#status").hidden = false;
+      $("#status").textContent = "Could not read linked repositories. Reload to try again.";
+    }
+  }
 }
 
 function selected() {
@@ -46,7 +135,7 @@ function update() {
 }
 
 function publicSource(name) {
-  $("main .accent").textContent = "GitHub repository";
+  $("main .accent").textContent = personal ? "Public repository" : "GitHub repository";
   $("#folder-icon").setAttribute("hidden", "");
   $("#link-icon").removeAttribute("hidden");
   $("#root").textContent = name;
@@ -69,7 +158,9 @@ function showRepository(name) {
     $("#approve").disabled = $("#cancel").disabled = true;
     $("#approve").textContent = "Checking GitHub...";
     try {
-      showReview(await request("PUT"));
+      const review = personal ? await request("POST", JSON.stringify(scope), repositories) : await request("PUT");
+      if (personal) scope = { repository: review.github.repository, nonce: review.nonce };
+      showReview(review);
     } catch (error) {
       remoteFailure(error, true);
     }
@@ -77,13 +168,16 @@ function showRepository(name) {
 }
 
 function remoteFailure(error, checking = false) {
+  if (personal && error.message === "409") return finish("The review expired, changed in another tab or no longer matches GitHub. Start a new review.");
+  if (personal && error.message === "423") return finish("Another read is running or a summary is pending. Check Home → Activity.");
   const reason = {
     404: checking ? "Repository or revision not found, empty or private." : "This public revision is no longer available.",
     429: "GitHub denied or rate-limited this request. Try again later.",
     409: checking ? "Unsupported branch or incomplete repository metadata." : "A selected file was empty, invalid or did not match the review.",
     502: "Could not complete the GitHub read. Check your connection and the repository size.",
   }[error.message] ?? "Could not confirm this review.";
-  finish(`${reason} No new analysis. Restart to review again, or open saved results offline with needhound serve --results PROJECT_ID.`);
+  finish(personal ? `${reason} Check Activity or open saved results offline.` :
+    `${reason} No new analysis. Restart to review again, or open saved results offline with needhound serve --results PROJECT_ID.`);
 }
 
 function showReview({ root, sources, rules = [], github, branch }) {
@@ -91,7 +185,7 @@ function showReview({ root, sources, rules = [], github, branch }) {
     publicSource(github.repository);
     $("#repository").hidden = true;
     $("#review").hidden = $("#revision").hidden = $("#cancel").disabled = false;
-    $("#revision").textContent = `Public · ${branch} · ${github.commit}`;
+    $("#revision").textContent = `${personal ? `ID ${github.repository_id}` : "Public"} · ${branch} · ${github.commit}`;
     $("#file-help").textContent = "Choose root files at this commit. No local changes are included.";
     $("#step").textContent = "Review access";
     $("#scope-help").textContent = "Fetch only the selected files from api.github.com by object ID. No sign-in or clone.";
@@ -110,7 +204,7 @@ function showReview({ root, sources, rules = [], github, branch }) {
     const box = row.querySelector("input");
     box.value = name;
     box.disabled = unavailable;
-    box.checked = !unavailable && name === "README.md";
+    box.checked = !personal && !unavailable && name === "README.md";
     box.onchange = update;
     $("#choices").append(row);
   }
@@ -147,6 +241,28 @@ function showPreview({ project_id, snapshot, recorded }) {
   }
   $("aside").hidden = !project_id;
   if (!project_id) return;
+  if (personal) {
+    $("#outcome").textContent = "Linked on this computer. These observations are not a recommendation.";
+    $("#scope").hidden = $("footer").hidden = true;
+    $("#preview").hidden = false;
+    $("#step").textContent = "Reviewed files";
+    $("#preview label").textContent = snapshot.used.join(", ");
+    $("#edit-help").textContent = "Local draft · Not sent or saved";
+    $("#reset").hidden = $("#sources").hidden = true;
+    $("#draft").readOnly = true;
+    $("#draft").value = snapshot.draft;
+    $("#boundary").textContent = "Local only";
+    $("#privacy").textContent = "Only the link, commit, file names and fingerprints are kept. No agent received this draft. Review again to rebuild it.";
+    if (recorded) {
+      $("#unchanged").hidden = false;
+      const button = document.createElement("button");
+      button.id = "open-record";
+      button.textContent = "Open original result";
+      button.onclick = () => openResults(project_id, recorded);
+      $("#previous").replaceWith(button);
+    }
+    return;
+  }
   if (recorded) {
     $("#unchanged").hidden = false;
     $("#previous").textContent = `needhound serve --results ${project_id}:${recorded}`;
@@ -318,7 +434,7 @@ function showResult({ recorded_at, idea_id, project_id, agent_claims, reviewed_o
   $("#suggestion").hidden = !recommendation;
   if (!recommendation) return;
   $("#idea-id").textContent = idea_id ? `Idea ID: ${idea_id}` :
-    "Check for a match in Home → Review updates (needhound serve --library).";
+    "Check for a match in Home → Review updates.";
   $("#citations").replaceChildren(...reviewed_observations.map(({ id, text }) => {
     const p = document.createElement("p");
     p.textContent = `${id}: ${text}`;
@@ -353,7 +469,7 @@ async function archive(results) {
       for (const item of $("#history").children) item.setAttribute("aria-pressed", item === row);
       showResult(result);
       const decision = $("#decision");
-      decision.hidden = !result.idea_id;
+      decision.hidden = personal || !result.idea_id;
       decision.textContent = "Check current decision";
       decision.onclick = async () => {
         try {
@@ -364,12 +480,16 @@ async function archive(results) {
         }
       };
       $("article").scrollTop = 0;
-      $("#export").onclick = () => exportResult(result, browse);
+      if (!personal) $("#export").onclick = () => exportResult(result, browse);
     };
     $("#history").append(row);
   }
   browse();
   $("#history").firstElementChild.click();
+  if (personal) {
+    $("#export").remove();
+    return;
+  }
   $("#export").disabled = true;
   try {
     const prior = await share("GET");
@@ -564,15 +684,23 @@ async function decide(approve, commit) {
   try {
     if (approve) {
       if (commit) $("#approve").textContent = "Reading GitHub...";
-      const preview = await request("POST", JSON.stringify({ files, commit }));
+      const preview = personal ?
+        await request("POST", JSON.stringify({ ...scope, files, commit }), `${repositories}/files`) :
+        await request("POST", JSON.stringify({ files, commit }));
       showPreview(preview);
-      if (preview.project_id) schedules(preview.project_id);
+      if (!personal && preview.project_id) schedules(preview.project_id);
     }
     else {
+      if (personal) {
+        await request("DELETE", JSON.stringify(scope), repositories);
+        location.replace("/github");
+        return;
+      }
       await request("DELETE");
       finish("Canceled. No file contents read or link saved. Restart the command to review again.");
     }
   } catch (error) {
+    if (personal) return remoteFailure(error);
     if (error.message === "423") return finish("Project busy or awaiting review. Check Library → Activity before starting another read.");
     if (commit) return remoteFailure(error);
     finish(error.message === "409" ?
@@ -584,8 +712,9 @@ async function decide(approve, commit) {
 $("#approve").onclick = () => decide(true);
 $("#cancel").onclick = () => decide(false);
 let afterEnd;
-settings("/api", "folder", { ended: channel => afterEnd?.(channel) });
-try {
+if (personal) await chooseRepository();
+else try {
+  settings("/api", "folder", { ended: channel => afterEnd?.(channel) });
   const data = await request("GET");
   if (data.results) await archive(data.results);
   else if (data.scheduled) scheduled(data);

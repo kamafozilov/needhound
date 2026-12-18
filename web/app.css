@@ -275,6 +275,22 @@ use[href="#spark"], .personal .origin:has(use[href="#spark"]) .project { color: 
 }
 #start { margin: 30px 24px; color: #c1c1cb; max-width: 500px; display: grid; gap: 12px; }
 #start code { color: var(--accent); }
+#start button, #repositories button, #open-record {
+  color: var(--accent);
+  background: var(--selected);
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+#start button:hover, #repositories button:hover, #open-record:hover { background: #25304a; }
+#start div, #repositories div div { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+#choose-repository { max-width: 720px; margin: 22px 24px; }
+#choose-repository .search { margin: 20px 0 12px; }
+#choose-repository input { padding: 0 12px; }
+#repositories { margin-top: 36px; }
+#repositories div div { margin-top: 18px; }
+#repositories b { flex: 1; }
+#repositories small { display: block; color: var(--muted); font-weight: 400; }
+#open-record { margin-top: 12px; }
 #kind { flex: 1; }
 .personal #close { margin-left: 12px; }
 .personal dialog header button:disabled { opacity: .35; cursor: default; }

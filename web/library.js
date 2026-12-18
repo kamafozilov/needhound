@@ -1,7 +1,8 @@
-import { settings, timeLeft } from "/access.js";
+import { publicNavigation, settings, timeLeft } from "/access.js";
 
 const $ = selector => document.querySelector(selector);
 const reviews = !!$("#settings");
+const browsing = publicNavigation("home");
 const compact = matchMedia("(max-width: 1199px)");
 const panel = $("#details");
 const list = $("#ideas");
@@ -616,10 +617,23 @@ if (reviews) {
 } else {
   $("#codex").remove();
   $("#cli").remove();
-  $("#start").replaceChildren(
+  if (browsing) {
+    const github = element("button", "Review GitHub");
+    const discover = element("button", "Discover reports");
+    github.onclick = () => $("#public-github").click();
+    discover.onclick = () => $("#public-discover").click();
+    const actions = element("div", "");
+    actions.append(github, discover);
+    $("#start").replaceChildren(
+      element("h3", "Your offline library"),
+      element("p", "Review one public repository or look for reports about a problem. You’ll see what each service receives before you connect."),
+      actions,
+      element("p", "Home shows recorded recommendations and supported ideas. A file summary or a public lead stays separate."),
+    );
+  } else $("#start").replaceChildren(
     element("h3", "Your offline library"),
     element("p", "Home shows recommendations from past reviews. Save an idea to find it in Library, or check Activity for earlier reads and analyses."),
-    element("p", "This window doesn’t scan folders, contact sources, run schedules or share with agents. New reviews require the Linux preview."),
+    element("p", "This window doesn’t scan folders, contact sources, run schedules or share with agents. Open the background app to review public sources."),
   );
 }
 
