@@ -20,13 +20,21 @@ After the first build, run `target/debug/needhound` offline. The prompt returns 
 
 - `needhound status` shows the address without starting anything. `needhound start --no-open` skips the browser.
 - `needhound stop` stops this background library only. Closing a tab doesn’t stop it. Nothing starts at login.
-- Opening Home or switching pages only reads local records. This window doesn’t scan folders, run schedules or share with agents.
+- Opening Home or switching pages only reads local records. Each folder read needs your approval. This window doesn’t run schedules or share with agents.
 
-The Linux preview has been tested locally. The macOS source build is experimental, not a Mac package or a verified Mac release. Folder reviews, agent sharing and schedule runners still use the separate Linux commands below.
+The Linux preview has been tested locally. The macOS source build is experimental, not a Mac package or a verified Mac release. Agent sharing and schedule runners still use the separate Linux commands below.
 
 - **Home** combines project recommendations and [Discover ideas you confirmed](#review-a-possible-idea), newest evidence first. **Projects** narrows the list to one project.
 - **Save idea** adds it to **Library**. **Dismiss** and **Mark implemented** hide it from recommendations everywhere. Neither changes files or issues. **Undo** returns to the previous decision. **Restore as unsaved** clears a dismissal or implementation.
 - **Activity** shows the latest recorded read or collection separately from the last analysis for each target. Reopen it to refresh. Opening Activity never retries or shares anything.
+
+### Review a folder in the same window
+
+1. Select **Local folder** and then **Choose folder**. Pick a standalone project in the system dialog. NeedHound checks file names and metadata, not contents. On Linux the dialog needs `/usr/bin/zenity`. Without it, use the [terminal selector](#preview-one-local-project).
+2. Check the folder path and listed ignore rules. Select individual files, including the README if you want it. Only project ignore rules apply. Leave private files unchecked. **Cancel** reads no contents and saves no link.
+3. Choose **Link and read** within five minutes. Review the local summary and skipped files. No code runs and nothing is shared. Only a successful read saves a link. To read again, choose the folder again.
+
+See the [file and folder limits](docs/architecture.md#local-folder-preview). On macOS, a path starting with `/var` or `/tmp` may appear under `/private`.
 
 ### Review public sources in the same window
 

@@ -261,6 +261,10 @@ fn initialize(db: &mut Connection) -> Result<()> {
 }
 
 impl Library {
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
     pub fn open(data_dir: &Path) -> Result<Self> {
         ensure!(
             data_dir.is_absolute(),

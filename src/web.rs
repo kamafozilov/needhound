@@ -322,6 +322,7 @@ pub(crate) fn offline(host: &str, library: Library) -> Result<Router> {
         library,
         crate::github::Target::new,
         Box::new(crate::public::anonymous()),
+        Box::new(browsing::folder::dialog),
     )
 }
 

@@ -1,12 +1,16 @@
-use std::{fs, mem::MaybeUninit, os::unix::fs::symlink};
+use std::{fs, os::unix::fs::symlink};
 
-use rustix::fs::{inotify, mkfifoat};
+#[cfg(target_os = "linux")]
+use rustix::fs::{CWD, Mode, mkfifoat};
 use tempfile::tempdir;
 
 use super::*;
 
 #[test]
+#[cfg(target_os = "linux")]
 fn only_selected_unignored_files_are_read() -> Result<()> {
+    use rustix::fs::inotify;
+    use std::mem::MaybeUninit;
     let dir = tempdir()?;
     let root = dir.path();
     fs::create_dir_all(root.join(".git/info"))?;
@@ -62,7 +66,15 @@ fn never_follows_links_or_reads_special_or_oversized_inputs() -> Result<()> {
     fs::write(&other, "private")?;
     symlink(&other, root.join("README.md"))?;
     fs::hard_link(&other, root.join("Cargo.toml"))?;
+    #[cfg(target_os = "linux")]
     mkfifoat(CWD, root.join("package.json"), Mode::RUSR | Mode::WUSR)?;
+    #[cfg(target_os = "macos")]
+    assert!(
+        std::process::Command::new("/usr/bin/mkfifo")
+            .arg(root.join("package.json"))
+            .status()?
+            .success()
+    );
     fs::write(root.join("pyproject.toml"), vec![b'x'; LIMIT as usize + 1])?;
     let review = Review::prepare(&root)?;
     assert_eq!(review.sources.len(), 4);
@@ -176,5 +188,66 @@ fn bad_inputs_produce_no_draft() -> Result<()> {
     let preview = Review::prepare(dir.path())?.read(&SOURCES.map(String::from))?;
     assert!(preview.used.is_empty() && preview.draft.is_empty());
     assert_eq!(preview.skipped.len(), 4);
+    Ok(())
+}
+
+#[test]
+fn a_new_link_or_replaced_ignore_directory_stops_the_read() -> Result<()> {
+    let dir = tempdir()?;
+    let root = dir.path().join("project");
+    let info = root.join(".git/info");
+    fs::create_dir_all(&info)?;
+    fs::write(info.join("exclude"), "Cargo.toml")?;
+    fs::write(root.join("README.md"), "Usage")?;
+    fs::write(root.join("Cargo.toml"), "[package]")?;
+    fs::write(root.join("package.json"), "{}")?;
+    fs::write(root.join(".gitignore"), "PACKAGE.JSON\n!package.json\n")?;
+    let names = [
+        "README.md".into(),
+        "Cargo.toml".into(),
+        "package.json".into(),
+    ];
+    let review = Review::prepare(&root)?;
+    let snapshot = review.read(&names)?;
+    assert_eq!(snapshot.used, ["README.md"]);
+    assert_eq!(
+        snapshot.skipped,
+        ["Cargo.toml: ignored", "package.json: ignored"]
+    );
+    fs::hard_link(root.join("README.md"), dir.path().join("alias"))?;
+    assert!(review.read(&names).is_err());
+    fs::remove_file(dir.path().join("alias"))?;
+    let next = Review::prepare(&root)?;
+    let outside = dir.path().join("outside");
+    fs::rename(&info, &outside)?;
+    symlink(&outside, &info)?;
+    assert!(next.read(&names).is_err());
+    assert!(Review::prepare(&root).is_err());
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn darwin_resolves_system_aliases_but_refuses_folded_inputs_and_private_roots() -> Result<()> {
+    let dir = tempfile::tempdir_in("/private/var/tmp")?;
+    let root = dir.path().join("Demo");
+    fs::create_dir(&root)?;
+    fs::write(root.join("README.md"), "Usage")?;
+    let alias = Path::new("/var/tmp")
+        .join(dir.path().file_name().unwrap())
+        .join("Demo");
+    let review = Review::prepare(&alias)?;
+    assert_eq!(review.root, root);
+    assert_eq!(review.identity, Review::prepare(&root)?.identity);
+    assert_eq!(review.read(&["README.md".into()])?.used, ["README.md"]);
+    fs::remove_file(root.join("README.md"))?;
+    fs::write(root.join("readme.md"), "private")?;
+    assert!(!Review::prepare(&root)?.accepts(&["README.md".into()]));
+    for name in [".GIT", ".NeedHound", "Node_Modules", "TARGET"] {
+        let nested = dir.path().join(name).join("demo");
+        fs::create_dir_all(&nested)?;
+        assert!(Review::prepare(&nested).is_err());
+        fs::remove_dir_all(dir.path().join(name))?;
+    }
     Ok(())
 }

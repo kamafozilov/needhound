@@ -283,7 +283,8 @@ use[href="#spark"], .personal .origin:has(use[href="#spark"]) .project { color: 
 }
 #start button:hover, #repositories button:hover, #open-record:hover { background: #25304a; }
 #start div, #repositories div div { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-#choose-repository { max-width: 720px; margin: 22px 24px; }
+#choose-folder, #choose-repository { max-width: 720px; margin: 22px 24px; }
+#pick-folder { margin: 20px 0 6px; padding: 10px 16px; }
 #choose-repository .search { margin: 20px 0 12px; }
 #choose-repository input { padding: 0 12px; }
 #repositories { margin-top: 36px; }
@@ -401,7 +402,7 @@ dialog #notice { left: auto; right: 32px; bottom: 76px; transform: none; }
 .local b { font-weight: 500; }
 #workspace { padding: 12px 24px 32px; max-width: 760px; }
 #workspace .origin { color: var(--accent); font-size: 14px; gap: 9px; }
-#root { white-space: pre-wrap; }
+#root { white-space: pre-wrap; overflow-wrap: anywhere; }
 #workspace #revision, #result #provenance {
   font: 13px/21px monospace;
   color: var(--muted);

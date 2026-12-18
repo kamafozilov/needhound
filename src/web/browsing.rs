@@ -7,6 +7,8 @@ use axum::routing::post;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant, SystemTime};
 
+pub(super) mod folder;
+
 const STALE: StatusCode = StatusCode::CONFLICT;
 const LIFETIME: Duration = Duration::from_secs(300);
 
@@ -77,7 +79,9 @@ pub(super) fn router(
     library: Library,
     select: impl Fn(&str) -> Result<github::Target> + Send + Sync + 'static,
     fetch: Box<crate::discover::Fetch>,
+    picker: folder::Picker,
 ) -> Result<Router> {
+    let directory = library.directory().canonicalize()?;
     let store = Arc::new(Mutex::new(library));
     let public = Router::new()
         .route(
@@ -97,12 +101,14 @@ pub(super) fn router(
             busy: Mutex::default(),
         }))
         .merge(discover::manual(store.clone(), fetch));
-    let api = library_api(store).nest("/public", public);
+    let api = library_api(store.clone())
+        .nest("/public", public)
+        .merge(folder::routes(store, directory, picker));
     let nav = include_str!("../../web/public-nav.html");
     let home = include_str!("../../web/library.html")
         .replace("{{access}}", "")
         .replace("{{public-nav}}", nav);
-    let github = include_str!("../../web/project.html").replace("{{public-nav}}", nav);
+    let project = include_str!("../../web/project.html").replace("{{public-nav}}", nav);
     let discover = include_str!("../../web/discover.html").replace("{{public-nav}}", nav);
     pages(
         host,
@@ -110,7 +116,8 @@ pub(super) fn router(
         home,
         include_str!("../../web/library.js"),
         &[
-            ("/github", &github, include_str!("../../web/project.js")),
+            ("/folder", &project, include_str!("../../web/project.js")),
+            ("/github", &project, include_str!("../../web/project.js")),
             (
                 "/discover",
                 &discover,

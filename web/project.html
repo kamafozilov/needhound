@@ -43,6 +43,12 @@
       <button class="accent" id="project-schedule" aria-haspopup="dialog" hidden>Schedule</button>
     </header>
     <p id="status" role="status">Loading review...</p>
+    <section id="choose-folder" hidden>
+      <h2>Review a local project</h2>
+      <p>Choose a standalone folder on this computer. NeedHound checks names and file details so you can review the scope first.</p>
+      <button class="primary" id="pick-folder">Choose folder</button>
+      <p>No file contents are read until you choose files and approve the read. Cancel to stop without saving a new link.</p>
+    </section>
     <form id="choose-repository" autocomplete="off" hidden>
       <h2>Review a public repository</h2>
       <p>Enter an owner and repository, or a clean github.com link. Don’t include tokens or private names.</p>

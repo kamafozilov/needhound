@@ -13,7 +13,7 @@ mod discover;
 mod github;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod launcher;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod local;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod public;

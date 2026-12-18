@@ -3,7 +3,8 @@ import { publicNavigation, settings, timeLeft } from "/access.js";
 const $ = selector => document.querySelector(selector);
 const compact = matchMedia("(max-width: 1199px)");
 const session = $('meta[name="needhound-session"]').content;
-const personal = publicNavigation("github");
+const folder = location.pathname === "/folder";
+const personal = publicNavigation(folder ? "folder" : "github");
 const repositories = "public/github";
 let scope;
 const descriptions = {
@@ -37,8 +38,8 @@ function finish(message) {
   $("#status").hidden = false;
   if (personal) {
     const button = document.createElement("button");
-    button.textContent = "Back to GitHub";
-    button.onclick = () => location.replace("/github");
+    button.textContent = folder ? "Back to folder selection" : "Back to GitHub";
+    button.onclick = () => location.replace(folder ? "/folder" : "/github");
     $("#status").append(document.createElement("br"), button);
   }
 }
@@ -59,13 +60,48 @@ async function openResults(id, reference) {
   }
 }
 
-async function chooseRepository() {
+function chooseFolder() {
+  const panel = $("#choose-folder"), button = $("#pick-folder"), status = $("#status");
+  $("#choose-repository").remove();
+  panel.hidden = false;
+  button.onclick = async () => {
+    status.hidden = true;
+    button.disabled = true;
+    button.textContent = "Waiting for folder...";
+    try {
+      const review = await request("PUT", "{}", "folder");
+      if (!review) {
+        status.textContent = "Canceled. No files read or link saved.";
+        status.hidden = false;
+        return;
+      }
+      scope = { nonce: review.nonce };
+      panel.hidden = true;
+      $("#privacy").textContent = "Only a successful read saves the path, folder identity, file names and fingerprints on this computer. NeedHound doesn’t send files or run code.";
+      showReview(review);
+    } catch (error) {
+      status.textContent = {
+        408: "The folder dialog timed out. Choose a folder again.",
+        422: "Choose a standalone project outside the library, without links, inherited ignore rules or unsafe ignore files.",
+        423: "A folder dialog or read is already open. Finish it first.",
+        503: "Could not open the system folder dialog. On Linux, use Zenity or run needhound serve --project with the absolute folder path.",
+      }[error.message] ?? "Could not confirm the selection. Reload and try again.";
+      status.hidden = false;
+    } finally {
+      button.disabled = false;
+      button.textContent = "Choose folder";
+    }
+  };
+}
+
+async function chooseProject() {
   $("nav [aria-current]").remove();
-  $("h1").textContent = "GitHub";
+  $("h1").textContent = folder ? "Local folder" : "GitHub";
   $("main .accent").textContent = "Offline";
   $("#status").hidden = true;
   $("#sharing").remove();
   $("#schedule-panel").remove();
+  if (folder) return chooseFolder();
   const form = $("#choose-repository");
   const name = $("#name");
   name.value = "";
@@ -225,7 +261,7 @@ function showPreview({ project_id, snapshot, recorded }) {
   $("#summary").hidden = false;
   $("#outcome").textContent = project_id ?
     "Linked on this computer. The draft uses only these observations." :
-    "No usable files. Nothing linked. Check the skipped files and restart with your project folder.";
+    "No usable files. Nothing linked. Check the skipped files and start a new review.";
   for (const [id, lines] of [["#facts", snapshot.facts], ["#skipped", snapshot.skipped]]) {
     $(id).hidden = !lines.length;
     for (const line of lines) {
@@ -252,7 +288,9 @@ function showPreview({ project_id, snapshot, recorded }) {
     $("#draft").readOnly = true;
     $("#draft").value = snapshot.draft;
     $("#boundary").textContent = "Local only";
-    $("#privacy").textContent = "Only the link, commit, file names and fingerprints are kept. No agent received this draft. Review again to rebuild it.";
+    $("#privacy").textContent = folder ?
+      "The folder path, identity, file names and fingerprints stay on this computer. No raw files or draft saved. Choose the folder again for another read." :
+      "Only the link, commit, file names and fingerprints are kept. No agent received this draft. Review again to rebuild it.";
     if (recorded) {
       $("#unchanged").hidden = false;
       const button = document.createElement("button");
@@ -685,21 +723,24 @@ async function decide(approve, commit) {
     if (approve) {
       if (commit) $("#approve").textContent = "Reading GitHub...";
       const preview = personal ?
-        await request("POST", JSON.stringify({ ...scope, files, commit }), `${repositories}/files`) :
+        await request("POST", JSON.stringify({ ...scope, files, commit }), folder ? "folder" : `${repositories}/files`) :
         await request("POST", JSON.stringify({ files, commit }));
       showPreview(preview);
       if (!personal && preview.project_id) schedules(preview.project_id);
     }
     else {
       if (personal) {
-        await request("DELETE", JSON.stringify(scope), repositories);
-        location.replace("/github");
+        await request("DELETE", JSON.stringify(scope), folder ? "folder" : repositories);
+        location.replace(folder ? "/folder" : "/github");
         return;
       }
       await request("DELETE");
       finish("Canceled. No file contents read or link saved. Restart the command to review again.");
     }
   } catch (error) {
+    if (folder) return finish(error.message === "423" ?
+      "Another read is running or a summary is pending. Check Home → Activity." :
+      "The review expired, changed in another tab or could not be confirmed. Check the folder and choose it again.");
     if (personal) return remoteFailure(error);
     if (error.message === "423") return finish("Project busy or awaiting review. Check Library → Activity before starting another read.");
     if (commit) return remoteFailure(error);
@@ -712,7 +753,7 @@ async function decide(approve, commit) {
 $("#approve").onclick = () => decide(true);
 $("#cancel").onclick = () => decide(false);
 let afterEnd;
-if (personal) await chooseRepository();
+if (personal) await chooseProject();
 else try {
   settings("/api", "folder", { ended: channel => afterEnd?.(channel) });
   const data = await request("GET");

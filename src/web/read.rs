@@ -9,7 +9,6 @@ use serde::Serialize;
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum Pending {
-    #[cfg(target_os = "linux")]
     Folder(crate::local::Review),
     #[cfg(target_os = "linux")]
     Repository(github::Target),
@@ -62,7 +61,6 @@ pub(super) fn read(
         _ => std::time::SystemTime::now(),
     };
     let source = match &review {
-        #[cfg(target_os = "linux")]
         Pending::Folder(local) => needhound::ReadSource::Folder(&local.identity, &local.root),
         Pending::GitHub(remote) => needhound::ReadSource::GitHub(&remote.github),
         #[cfg(target_os = "linux")]
@@ -71,21 +69,25 @@ pub(super) fn read(
     let (_lock, attempt) = if let Some(store) = &library {
         let db = store.lock().map_err(|_| FAILURE)?;
         let lock = db.manual_lock(source).map_err(|_| StatusCode::LOCKED)?;
-        if let (Destination::Personal(_, expected), needhound::ReadSource::GitHub(remote)) =
-            (&destination, source)
-            && db
-                .github_version(remote.repository_id)
-                .map_err(|_| FAILURE)?
-                != *expected
-        {
-            return Err(StatusCode::CONFLICT);
+        let expected = match &destination {
+            Destination::Personal(_, version) => Some(version),
+            #[cfg(target_os = "linux")]
+            Destination::Standalone(_) => None,
+        };
+        if let Some(expected) = expected {
+            let current = match source {
+                needhound::ReadSource::Folder(identity, _) => db.folder_version(identity),
+                needhound::ReadSource::GitHub(remote) => db.github_version(remote.repository_id),
+            };
+            if current.map_err(|_| FAILURE)? != *expected {
+                return Err(StatusCode::CONFLICT);
+            }
         }
         (lock, db.begin_read(source).map_err(|_| FAILURE)?)
     } else {
         (None, None)
     };
     let snapshot = match &review {
-        #[cfg(target_os = "linux")]
         Pending::Folder(local) => local.read(files).map_err(|_| StatusCode::CONFLICT),
         Pending::GitHub(remote) => remote.read(files).map_err(remote_error),
         #[cfg(target_os = "linux")]
@@ -113,7 +115,6 @@ pub(super) fn read(
         None => open()?,
     };
     let origin = match &review {
-        #[cfg(target_os = "linux")]
         Pending::Folder(folder) => ProjectSource::Folder {
             root: folder.root.clone(),
             identity: folder.identity.clone(),
@@ -143,7 +144,6 @@ pub(super) fn read(
         .map_err(|_| FAILURE)?;
     let github = match review {
         Pending::GitHub(remote) => Some(remote.github),
-        #[cfg(target_os = "linux")]
         _ => None,
     };
     let link = Link {
