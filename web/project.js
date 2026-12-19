@@ -253,6 +253,10 @@ function showPreview({ project_id, snapshot, recorded }) {
     $("#draft").value = snapshot.draft;
     $("#boundary").textContent = "Local only";
     $("#privacy").textContent = "Only the link, commit, file names and fingerprints are kept. No agent received this draft. Review again to rebuild it.";
+    $("#project-schedule").hidden = false;
+    $("#project-schedule").textContent = "Set up Review first";
+    $("#project-schedule").removeAttribute("aria-haspopup");
+    $("#project-schedule").onclick = () => location.assign(`/schedule#${encodeURIComponent(`project:${project_id}`)}`);
     if (recorded) {
       $("#unchanged").hidden = false;
       const button = document.createElement("button");

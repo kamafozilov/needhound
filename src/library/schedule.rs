@@ -80,6 +80,10 @@ fn next(due: i64, hours: i64, now: i64) -> i64 {
 }
 
 impl Library {
+    pub fn directory(&self) -> &std::path::Path {
+        &self.directory
+    }
+
     pub fn schedule(&self, topic: &str) -> Result<Schedule> {
         self.state("discover", topic).map(|(s, _)| s)
     }

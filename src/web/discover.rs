@@ -112,7 +112,7 @@ async fn decision(
     .await
 }
 
-fn view(collection: Collection) -> Value {
+pub(super) fn view(collection: Collection) -> Value {
     let status =
         |p: &Page| json!({"checked": p.checked, "error": p.error, "count": p.reports.len()});
     json!({
