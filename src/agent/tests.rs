@@ -36,18 +36,18 @@ async fn one_idea_per_connection_and_one_note_per_live_approval() -> Result<()> 
         };
         let offer = AnalysisOffer::idea(library.clone(), recipient, review)?;
         let channel = offer.status().channel;
-        let addr = address(channel.parse()?);
+        let id = channel.parse()?;
         for wrong in [
             Recipient::Report,
             Recipient::Result,
             Recipient::Discover,
             Recipient::Cli,
         ] {
-            let mut socket = UnixStream::connect(&addr).await?;
+            let mut socket = transport::connect(id).await?;
             socket.write_u8(wrong.marker()).await?;
             assert!(read(&mut socket).await.is_err());
         }
-        let mut socket = UnixStream::connect(&addr).await?;
+        let mut socket = transport::connect(id).await?;
         socket.write_u8(recipient.marker()).await?;
         assert!(read(&mut socket).await?.is_none());
         let approval = json!({"channel":channel, "recipient":recipient, "context":offer.preview(), "pid":std::process::id()});
@@ -173,10 +173,10 @@ async fn discover_approval_cannot_cross_reviews_or_survive_a_refresh() -> Result
         };
         let offer = AnalysisOffer::new(library.clone(), writer.review_reports(selection)?)?;
         let channel = offer.status().channel;
-        let mut wrong = UnixStream::connect(address(channel.parse()?)).await?;
+        let mut wrong = transport::connect(channel.parse()?).await?;
         wrong.write_u8(Recipient::Report.marker()).await?;
         assert!(read(&mut wrong).await.is_err());
-        let mut bridge = UnixStream::connect(address(channel.parse()?)).await?;
+        let mut bridge = transport::connect(channel.parse()?).await?;
         bridge.write_u8(Recipient::Discover.marker()).await?;
         assert!(read(&mut bridge).await?.is_none());
         let approval = json!({"channel":channel, "pid":std::process::id(), "recipient":"discover","context":offer.preview()});
@@ -253,7 +253,7 @@ async fn only_a_complete_cited_reply_can_create_an_idea() -> Result<()> {
         draft,
     };
     let offer = Offer::prepare(Recipient::Report, context.clone())?;
-    let mut bridge = UnixStream::connect(address(offer.channel.parse()?)).await?;
+    let mut bridge = transport::connect(offer.channel.parse()?).await?;
     bridge.write_u8(Recipient::Report.marker()).await?;
     assert!(read(&mut bridge).await?.is_none());
     let approval = json!({"context": context, "recipient":"report", "pid":std::process::id(), "channel": offer.channel});
@@ -357,7 +357,7 @@ async fn return_is_separate_exact_and_expires_or_revokes_with_the_read() -> Resu
         (Recipient::Report, true),
     ] {
         let offer = Offer::prepare(recipient, context.clone())?;
-        let mut bridge = UnixStream::connect(address(offer.channel.parse()?)).await?;
+        let mut bridge = transport::connect(offer.channel.parse()?).await?;
         bridge.write_u8(recipient.marker()).await?;
         assert!(read(&mut bridge).await?.is_none());
         let approval = json!({"context":context, "recipient":recipient, "pid":std::process::id(), "channel":offer.channel});
@@ -425,6 +425,75 @@ fn context() -> Context {
     }
 }
 
+#[test]
+fn reject_other_users_and_missing_process_ids() {
+    let uid = rustix::process::geteuid().as_raw();
+    assert!(check_peer(uid ^ 1, 1).is_err());
+    assert!(check_peer(uid, 0).is_err());
+    assert!(check_peer(uid, -1).is_err());
+}
+
+#[tokio::test]
+async fn queued_bytes_cannot_hide_a_disconnect() -> Result<()> {
+    let (mut client, server) = UnixStream::pair()?;
+    let peer = server.as_fd().try_clone_to_owned()?;
+    assert!(transport::connected(&peer));
+    client.write_u8(b'R').await?;
+    assert!(transport::connected(&peer));
+    client.shutdown().await?;
+    assert!(!transport::connected(&peer));
+    drop(client);
+    assert!(!transport::connected(&peer));
+    Ok(())
+}
+
+#[tokio::test]
+async fn disconnected_peer_cannot_release_or_commit_a_project_result() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut library = needhound::Library::open(dir.path())?;
+    let id = library.link_folder("repo", &dir.path().join("repo"), &["README.md"])?;
+    let link = Link {
+        started: std::time::SystemTime::now(),
+        github: None,
+        id: id.clone(),
+        facts: vec![],
+        library: Arc::new(Mutex::new(library)),
+    };
+    for release in [false, true] {
+        let context = Context {
+            project_id: id.clone(),
+            ..context()
+        };
+        let offer = Offer::prepare(Recipient::Report, context.clone())?;
+        let mut bridge = transport::connect(offer.channel.parse()?).await?;
+        bridge.write_u8(Recipient::Report.marker()).await?;
+        assert!(read(&mut bridge).await?.is_none());
+        let approval = || Approval {
+            channel: offer.channel.clone(),
+            recipient: Recipient::Report,
+            pid: std::process::id() as i32,
+            context: context.clone(),
+        };
+        if !release {
+            drop(bridge);
+            assert!(!offer.release(approval()));
+            continue;
+        }
+        assert!(offer.release(approval()));
+        let request = json!({"approval":{"channel":offer.channel, "recipient":"report",
+            "pid":std::process::id(), "context":context}, "evidence_ids":[]});
+        offer.allow_return(serde_json::from_value(request)?, &link)?;
+        let packet: Value = serde_json::from_str(&read(&mut bridge).await?.unwrap())?;
+        let bytes = serde_json::to_vec(&json!({"review_id":packet["review_id"],
+            "result":{"kind":"insufficient_evidence","reason":"No measurements"}}))?;
+        let permit = offer.gate.lock().unwrap().permit.clone().unwrap();
+        drop(bridge);
+        assert!(permit.submit(&offer.gate, &bytes).is_err());
+        assert!(link.library.lock().unwrap().results(&id)?.is_empty());
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn release_is_exact_single_recipient_and_checked_on_each_read() -> Result<()> {
     let offer = Offer::prepare(Recipient::Codex, context())?;
@@ -436,15 +505,15 @@ async fn release_is_exact_single_recipient_and_checked_on_each_read() -> Result<
         context: context(),
     };
     assert!(!offer.release(approval()));
-    let addr = address(offer.channel.parse()?);
-    let mut cli = UnixStream::connect(&addr).await?;
+    let channel = offer.channel.parse()?;
+    let mut cli = transport::connect(channel).await?;
     cli.write_u8(Recipient::Cli.marker()).await?;
     assert!(read(&mut cli).await.is_err());
 
-    let mut bridge = UnixStream::connect(&addr).await?;
+    let mut bridge = transport::connect(channel).await?;
     bridge.write_u8(Recipient::Codex.marker()).await?;
     assert!(read(&mut bridge).await?.is_none());
-    assert!(UnixStream::connect(&addr).await.is_err());
+    assert!(transport::connect(channel).await.is_err());
     assert!(!offer.release(Approval {
         pid: 0,
         ..approval()
@@ -484,7 +553,7 @@ async fn release_is_exact_single_recipient_and_checked_on_each_read() -> Result<
 #[tokio::test]
 async fn revocation_drops_the_only_connection() -> Result<()> {
     let offer = Offer::prepare(Recipient::Codex, context())?;
-    let mut bridge = UnixStream::connect(address(offer.channel.parse()?)).await?;
+    let mut bridge = transport::connect(offer.channel.parse()?).await?;
     bridge.write_u8(Recipient::Codex.marker()).await?;
     assert!(read(&mut bridge).await?.is_none());
     assert!(offer.release(Approval {
@@ -495,5 +564,52 @@ async fn revocation_drops_the_only_connection() -> Result<()> {
     }));
     drop(offer);
     assert!(read(&mut bridge).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "Run with tests/agent.py"]
+async fn serve_fixture() -> Result<()> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let dir = tempfile::tempdir()?;
+    let mut library = needhound::Library::open(dir.path())?;
+    let id = library.link_folder("repo", &dir.path().join("repo"), &["README.md"])?;
+    let link = Link {
+        started: std::time::SystemTime::now(),
+        github: None,
+        id: id.clone(),
+        facts: vec![],
+        library: Arc::new(Mutex::new(library)),
+    };
+    let context = Context {
+        project_id: id,
+        ..context()
+    };
+    let mut commands = BufReader::new(tokio::io::stdin()).lines();
+    for recipient in [Recipient::Report, Recipient::Cli] {
+        let offer = Offer::prepare(recipient, context.clone())?;
+        println!("\nchannel {}", offer.channel);
+        let pid = loop {
+            if let Some(pid) = offer.status().pid {
+                break pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        println!("paired {pid}");
+        let approval =
+            json!({"channel":offer.channel, "pid":pid, "recipient":recipient, "context":context});
+        assert_eq!(commands.next_line().await?.as_deref(), Some("release"));
+        assert!(offer.release(serde_json::from_value(approval.clone())?));
+        println!("released");
+        if recipient == Recipient::Report {
+            assert_eq!(commands.next_line().await?.as_deref(), Some("return"));
+            let request = json!({"approval":approval, "evidence_ids":[]});
+            offer.allow_return(serde_json::from_value(request)?, &link)?;
+            println!("return allowed");
+        }
+        assert_eq!(commands.next_line().await?.as_deref(), Some("end"));
+        assert_eq!(link.library.lock().unwrap().results(&link.id)?.len(), 1);
+    }
     Ok(())
 }

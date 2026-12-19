@@ -25,8 +25,10 @@ pub(crate) mod discover;
 mod project;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod read;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod runner;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod schedules;
 #[cfg(target_os = "linux")]
 mod sharing;
 #[cfg(test)]

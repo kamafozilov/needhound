@@ -22,11 +22,12 @@ Before asking `xdg-open` or `open` to open the loopback URL, the launcher checks
 
 ### Manual public reviews
 
-The [background router](../src/web/browsing.rs) serves Home, `/folder`, `/github` and `/discover` in one browser session. The same Host, Origin, request-size and session checks cover `/api/folder` and `/api/public`. There is no agent bridge, schedule setup or runner here. Navigation loads local records only. Neither a link nor history restores a prompt.
+The [background router](../src/web/browsing.rs) serves Home, `/folder`, `/github`, `/discover` and `/schedule` in one browser session. The same Host, Origin, request-size and session checks cover `/api/folder` and `/api/public`. There is no agent bridge or folder schedule here. Navigation loads local records only. Neither a link nor history restores a prompt.
 
 - `PUT` prepares the exact target offline. The service keeps up to 32 prompts per workflow in memory. Each expires after five minutes, has a random single-use ID and replaces any older prompt for that target. No prompt IDs in URLs or browser storage. `DELETE` cancels. Only a matching `POST` can contact a source.
 - GitHub has separate prompts for metadata and selected files. Check the repository, pinned commit, eligible names and local project review version before reading. Only one GitHub project operation runs at once. The [shared read](../src/web/read.rs) uses the same link, activity, pending-summary and fingerprint checks as the standalone preview. Only GitHub results open here, including exact prior results with their original provenance.
 - Discover uses the same source plan, topic revision, per-topic lock, partial checkpoints and bounded queries as the standalone launch. Local history includes earlier results, but no assessment or agent controls. Stale tabs must prepare another review.
+- Prompt lifetimes use a suspend-inclusive clock as well as wall time: `CLOCK_BOOTTIME` on Linux and `CLOCK_MONOTONIC_RAW` on macOS.
 
 ## One library
 
@@ -81,7 +82,9 @@ Version 4 adds `github_links` and migrates results in a transaction. Repository 
 
 Only a successful project review can prepare a release. The [browser API](../src/web/project.rs) holds one immutable `{project_id, draft}` in memory for the selected recipient. No other evidence, paths or raw files accompany the text. Blank drafts, slashes, control characters other than newlines and drafts over 4 KiB are refused. This is not a secret detector. Check edits before release.
 
-The [local service](../src/agent.rs) listens on a Linux abstract Unix socket for this review only. Its public channel number grants no access. Both ends check the peer user ID. The service closes the listener after pairing, shows the kernel-reported peer PID and requires a separate browser approval matching the connection, recipient, ID and exact text. The user must verify the expected process. This does not authenticate an executable, account, model or individual conversation. Use a dedicated session. Hostile local programs and independent client access to files are outside this boundary.
+The [local service](../src/agent.rs) listens for one review only. Its public channel number grants no access. Both ends require the same user and a valid kernel-reported process ID. The service closes the listener after pairing, shows the peer PID and requires a separate browser approval matching the connection, recipient, ID and exact text. The user must verify the expected process. This does not authenticate an executable, account, model or individual conversation. Use a dedicated session. Hostile local programs and independent client access to files are outside this boundary.
+
+[Linux](../src/agent/linux.rs) uses an abstract Unix socket and `CLOCK_BOOTTIME`. The experimental [macOS bridge](../src/agent/macos.rs) uses a [filesystem socket](../src/agent/filesystem.rs) (0600) in a new user-owned directory (0700) under `/private/tmp` for each review. The client checks the socket name against the service PID. Both ends use `getpeereid` and `LOCAL_PEERPID`. Pairing or cancelling removes the listener path. A crash can leave an unused path, never a grant. macOS uses `CLOCK_MONOTONIC`, which includes sleep on Darwin, and checks for disconnects with `kqueue` before release, reads and return commits. The Mac commands need a review from a service. No Mac browser route creates one yet. Starting NeedHound never starts an agent, signs in, reads a source or authorizes a return or spending.
 
 The [stdio MCP tool](../src/agent/mcp.rs) takes no arguments. Each read checks the live connection and a five-minute deadline including suspend time. The CLI uses the same response and requires its own approval for a single delivery. Ending a review closes the connection. A new connection cannot inherit approval. Revocation stops new reads, not delivery already in progress. Closing the browser does not stop the service. Reload to revoke or stop it in the terminal.
 
@@ -124,6 +127,14 @@ The [foreground Linux runner](../src/web/runner.rs) handles Discover only with `
 - Use the same anonymous reader, GitHub first. Recheck consent before admitting each request and again in the final write transaction. Stop rejects late completion, not a request already admitted. Suspend or a three-minute job timeout abandons the attempt. Source failure or a changed public scope requires fresh approval. No partial scheduled collection replaces a saved search.
 - Hold at most one local set of changed, nonempty reports per topic. Compare retained fields without check times. Discard remembers only the set’s digest until the accepted evidence changes. Keep writes a new complete search and clears the pending set together. Neither action changes an analysis, decision, ranking or agent grant. A new search revision invalidates old Discover reviews.
 
+### Browser schedules
+
+The [browser controller](../src/web/schedules.rs) puts Review first setup, pending reviews and a runner switch in the background session. Offers and pending reviews use the same per-target prompt store as manual public reviews: one random single-use ID per target, five minutes, never in a URL. An offer binds the kind, target, schedule version, interval and first slot, plus the search revision for a topic or the review revision and exact scope for a repository. A repository offer needs a successful read in this launch. Inspecting a pending review issues a separate ID for that version. Keep or discard checks it again in the write transaction. A stop, replacement, new search, new read or resolution in another tab or process therefore makes older IDs stale. They return 409 and contact no source.
+
+- **Runner:** off on every launch, never saved and independent of schedules. Start opens a second private SQLite connection and one worker thread. It polls every five seconds and runs Discover and GitHub project claims with the same functions as `run-schedules`. Folder rows are left for the Linux runner (`json_extract(scope,'$.source.kind')` filter), so their slots don’t advance. Adding folders later means adding `folder` to the source list and recording the folder review in this session. Stop clears the flag. The worker then admits no request and drops a late result. A local error stops the runner and shows a message.
+- **Time:** the runner starts at the current second plus one, so slots due before it started are skipped once they are 30 seconds late. A jump between the suspend-inclusive clock and the awake clock (`CLOCK_MONOTONIC` on Linux, `CLOCK_UPTIME_RAW` on macOS) resets the start after sleep. The same pair interrupts an admitted job.
+- **Locks:** the per-target lock is a nonblocking `flock` on a no-follow file in the private library directory. It excludes a manual read in the same process, the browser runner and any other process. A test holds a lock from a child process to check this on each platform.
+
 ### Project schedules
 
 Version 12 adds [project review bindings](../src/library/schedule/project.rs) without touching pending topics, decisions or saved results. Only a successful one-time file read can prepare a [recurring offer](../src/web/project/schedule.rs) in that launch. The five-minute offer binds the personal project ID, manual review revision, exact files used, source policy, schedule version, interval and first slot. A later manual read cannot silently change that policy.
@@ -165,6 +176,8 @@ Use isolated fixtures in automated checks. No personal accounts, paid services o
 6. **Shared decisions.** Chromium checks identity, decisions, notes, gap checks and original exports across revisions and restarts. Codex CLI 0.178.0 also read a synthetic saved idea and returned one scripted note through its signed-out app-server. [Home quality](#home-quality) uses fixed cases.
 7. **Public preview.** Chromium interrupts a search between sources, opens Activity offline, checks the retry scope and tests sharing controls across tabs and launches. Two fixture processes compete for a controlled slot. Chromium checks consent, discard and stop for Discover and both project sources. Project summaries open offline for a separate read and return approval. The [Linux package check](#linux-package) runs these workflows against the installed executable.
 
+To check the CLI and MCP bridge on Linux or macOS after `cargo +stable build --locked`, run `uv run --with playwright==1.66.0 tests/agent.py`. It uses the browser suite's scripted MCP client and a synthetic service, without launching a browser or a real agent.
+
 To repeat the optional browser check on Linux, install `uv` and Chromium (`chromium` on `PATH`). From the repository root:
 
 ```sh
@@ -172,10 +185,11 @@ cargo build --locked
 uv run --with playwright==1.66.0 tests/desktop.py
 uv run --with playwright==1.66.0 tests/public_reviews.py target/screenshots
 uv run --with playwright==1.66.0 tests/folder_reviews.py target/folder-screenshots
+uv run --with playwright==1.66.0 tests/schedules.py target/screenshots
 uv run --with playwright==1.66.0 tests/browser.py target/screenshots
 ```
 
-Only the tests need Playwright. `desktop.py` uses a recording opener and a fresh browser profile for the background library. Set `NEEDHOUND_TEST_CHROMIUM` to a Chromium executable if it is not on `PATH`. `public_reviews.py` checks the background router with synthetic GitHub and Discover responses, including offline results, cancellation, a partial search and a missing-source retry. `folder_reviews.py` uses a recording picker and temporary projects, not the system dialog. The full Linux test uses temporary homes and projects, blocks external page requests and writes PNGs. It builds GitHub and Discover fixtures with `cargo +stable` and runs them on loopback without contacting either public source. Its scripted MCP client and CLI check read-only sharing, return approval, citation failures, retries across restarts, insufficient evidence, offline ID parity and provenance after a failed refresh. It does not run Codex.
+Only the tests need Playwright. `desktop.py` uses a recording opener and a fresh browser profile for the background library. Set `NEEDHOUND_TEST_CHROMIUM` to a Chromium executable if it is not on `PATH`. `public_reviews.py` checks the background router with synthetic GitHub and Discover responses, including offline results, cancellation, a partial search and a missing-source retry. `folder_reviews.py` uses a recording picker and temporary projects, not the system dialog. `schedules.py` uses the same synthetic sources and a test clock. It enables a topic and a repository, starts and stops the runner, inspects both pending reviews, rejects a stale tab and checks that a restart leaves the runner off. The full Linux test uses temporary homes and projects, blocks external page requests and writes PNGs. It builds GitHub and Discover fixtures with `cargo +stable` and runs them on loopback without contacting either public source. Its scripted MCP client and CLI check read-only sharing, return approval, citation failures, retries across restarts, insufficient evidence, offline ID parity and provenance after a failed refresh. It does not run Codex.
 
 ## Linux package
 

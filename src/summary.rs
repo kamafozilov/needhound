@@ -65,7 +65,6 @@ impl Context {
 }
 
 pub struct Link {
-    #[cfg(target_os = "linux")]
     pub started: std::time::SystemTime,
     pub id: String,
     pub facts: Vec<String>,

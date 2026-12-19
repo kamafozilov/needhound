@@ -1,11 +1,13 @@
 use super::{
     read::{self, Destination, Pending, Preview},
+    runner::boot,
+    schedules::{Clock, Schedules, Selector},
     *,
 };
 use crate::github;
 use axum::routing::post;
 use serde_json::{Value, json};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 pub(super) mod folder;
 
@@ -16,13 +18,14 @@ struct Offer<T> {
     key: String,
     nonce: String,
     created: SystemTime,
-    started: Instant,
+    started: Duration,
     scope: T,
 }
 
 impl<T> Offer<T> {
     fn current(&self) -> bool {
-        self.started.elapsed() < LIFETIME && self.created.elapsed().is_ok_and(|age| age < LIFETIME)
+        boot().saturating_sub(self.started) < LIFETIME
+            && self.created.elapsed().is_ok_and(|age| age < LIFETIME)
     }
 }
 
@@ -47,7 +50,7 @@ impl<T> Reviews<T> {
             nonce: nonce.clone(),
             scope,
             created: SystemTime::now(),
-            started: Instant::now(),
+            started: boot(),
         });
         Ok(nonce)
     }
@@ -60,13 +63,12 @@ impl<T> Reviews<T> {
     }
 }
 
-type Selector = dyn Fn(&str) -> Result<github::Target> + Send + Sync;
-
 struct Repositories {
     store: Store,
-    select: Box<Selector>,
+    select: Arc<Selector>,
     reviews: Reviews<Step>,
     busy: Mutex<()>,
+    schedules: Arc<Schedules>,
 }
 
 enum Step {
@@ -81,8 +83,34 @@ pub(super) fn router(
     fetch: Box<crate::discover::Fetch>,
     picker: folder::Picker,
 ) -> Result<Router> {
+    with_clock(
+        host,
+        library,
+        select,
+        fetch,
+        picker,
+        Arc::new(super::runner::now),
+    )
+}
+
+pub(super) fn with_clock(
+    host: &str,
+    library: Library,
+    select: impl Fn(&str) -> Result<github::Target> + Send + Sync + 'static,
+    fetch: Box<crate::discover::Fetch>,
+    picker: folder::Picker,
+    clock: Arc<Clock>,
+) -> Result<Router> {
     let directory = library.directory().canonicalize()?;
     let store = Arc::new(Mutex::new(library));
+    let select: Arc<Selector> = Arc::new(select);
+    let fetch: Arc<crate::discover::Fetch> = Arc::from(fetch);
+    let schedules = Arc::new(Schedules::new(
+        store.clone(),
+        fetch.clone(),
+        select.clone(),
+        clock,
+    ));
     let public = Router::new()
         .route(
             "/github",
@@ -96,11 +124,16 @@ pub(super) fn router(
         .route("/github/{id}/results/{reference}", get(recorded))
         .with_state(Arc::new(Repositories {
             store: store.clone(),
-            select: Box::new(select),
+            select,
             reviews: Reviews::new(),
             busy: Mutex::default(),
+            schedules: schedules.clone(),
         }))
-        .merge(discover::manual(store.clone(), fetch));
+        .merge(discover::manual(
+            store.clone(),
+            Box::new(move |endpoint, path| fetch(endpoint, path)),
+        ))
+        .merge(super::schedules::routes(schedules));
     let api = library_api(store.clone())
         .nest("/public", public)
         .merge(folder::routes(store, directory, picker));
@@ -110,6 +143,7 @@ pub(super) fn router(
         .replace("{{public-nav}}", nav);
     let project = include_str!("../../web/project.html").replace("{{public-nav}}", nav);
     let discover = include_str!("../../web/discover.html").replace("{{public-nav}}", nav);
+    let schedule = include_str!("../../web/schedule.html").replace("{{public-nav}}", nav);
     pages(
         host,
         api,
@@ -122,6 +156,11 @@ pub(super) fn router(
                 "/discover",
                 &discover,
                 include_str!("../../web/discover.js"),
+            ),
+            (
+                "/schedule",
+                &schedule,
+                include_str!("../../web/schedule.js"),
             ),
         ],
     )
@@ -268,11 +307,14 @@ async fn files(
         {
             return Err(STALE);
         }
-        let (preview, _) = read::read(
+        let (preview, linked) = read::read(
             Pending::GitHub(review),
             &choice.files,
             Destination::Personal(&app.store, version),
         )?;
+        if let Some((_, reviewed)) = linked {
+            app.schedules.reviewed(reviewed)?;
+        }
         Ok(Json(preview))
     })
     .await

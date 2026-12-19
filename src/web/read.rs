@@ -55,7 +55,6 @@ pub(super) fn read(
         Destination::Standalone(path) if !path.exists() => None,
         _ => Some(open()?),
     };
-    #[cfg(target_os = "linux")]
     let started = match &review {
         Pending::GitHub(remote) => remote.started,
         _ => std::time::SystemTime::now(),
@@ -147,7 +146,6 @@ pub(super) fn read(
         _ => None,
     };
     let link = Link {
-        #[cfg(target_os = "linux")]
         started,
         id: reviewed.id.clone(),
         facts: snapshot.facts.clone(),

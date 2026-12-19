@@ -3,7 +3,6 @@ use needhound::{
     EvidenceNote, IdeaReview, Library,
     discover::{ConflictingReply, Reply, Reviewed},
 };
-use rustix::event::{PollFd, PollFlags, poll};
 use serde_json::{Value, json};
 
 enum Review {
@@ -158,17 +157,8 @@ impl Permit for Return {
         let authorize = || {
             let guard = gate.lock().unwrap();
             ensure!(
-                guard.pid == Some(self.pid) && guard.expires.is_some_and(|end| now() < end),
+                guard.pid == Some(self.pid) && guard.active(),
                 "Inactive grant"
-            );
-            let peer = guard
-                .peer
-                .upgrade()
-                .ok_or_else(|| anyhow::anyhow!("Disconnected"))?;
-            let mut fds = [PollFd::new(&*peer, PollFlags::RDHUP)];
-            ensure!(
-                poll(&mut fds, Some(&Default::default()))? == 0,
-                "Disconnected"
             );
             Ok(guard)
         };
