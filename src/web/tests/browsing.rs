@@ -7,6 +7,8 @@ use crate::{
 use needhound::Outcome;
 use serde_json::json;
 
+mod folders;
+
 const REPO: &str = "/api/public/github";
 const FILES: &str = "/api/public/github/files";
 const TOPIC: &str = "/api/public/discover";
@@ -25,7 +27,13 @@ fn write(path: &str, method: &str, session: &str) -> request::Builder {
 
 fn browser(db: Library, log: impl Fn(&str) + Clone + Send + Sync + 'static) -> Result<Router> {
     let search = sources::fixture("complete".into(), log.clone());
-    router(HOST, db, move |name| logged(name, log.clone()), search)
+    router(
+        HOST,
+        db,
+        move |name| logged(name, log.clone()),
+        search,
+        Box::new(|| panic!("unexpected folder dialog")),
+    )
 }
 
 #[test]
@@ -325,6 +333,15 @@ fn serve_fixture() -> Result<()> {
         db,
         move |name| logged(name, log),
         sources::fixture(mode, log),
+        Box::new(|| {
+            let mut command = tokio::process::Command::new("/bin/sh");
+            command.args([
+                "-c",
+                r#"echo opened >> dialogs
+if test -d "Demo project"; then printf '%s/Demo project/\n' "$PWD"; else echo; fi"#,
+            ]);
+            command
+        }),
     )?;
     listen(socket, app)
 }

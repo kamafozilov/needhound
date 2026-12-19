@@ -618,15 +618,17 @@ if (reviews) {
   $("#codex").remove();
   $("#cli").remove();
   if (browsing) {
+    const folder = element("button", "Review folder");
+    folder.onclick = () => $("#public-folder").click();
     const github = element("button", "Review GitHub");
     const discover = element("button", "Discover reports");
     github.onclick = () => $("#public-github").click();
     discover.onclick = () => $("#public-discover").click();
     const actions = element("div", "");
-    actions.append(github, discover);
+    actions.append(folder, github, discover);
     $("#start").replaceChildren(
       element("h3", "Your offline library"),
-      element("p", "Review one public repository or look for reports about a problem. You’ll see what each service receives before you connect."),
+      element("p", "Review a local folder, check a public repository or look for reports about a problem. You approve each read first."),
       actions,
       element("p", "Home shows recorded recommendations and supported ideas. A file summary or a public lead stays separate."),
     );

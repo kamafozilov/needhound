@@ -66,6 +66,7 @@ impl Fixture {
             db,
             select,
             fetch,
+            Box::new(|| panic!("unexpected folder dialog")),
             Arc::new(move || time.load(Ordering::SeqCst)),
         )?;
         let session = token(&app);
@@ -607,6 +608,7 @@ fn serve_fixture() -> Result<()> {
         db,
         select,
         fetch,
+        Box::new(|| panic!("unexpected folder dialog")),
         Arc::new(clock),
     )?;
     listen(socket, app)

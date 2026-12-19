@@ -4,7 +4,7 @@ export function publicNavigation(current) {
   const home = document.querySelector("#return-home");
   home.hidden = current === "home";
   home.onclick = () => location.assign("/");
-  for (const page of ["github", "discover", "schedule"]) {
+  for (const page of ["folder", "github", "discover", "schedule"]) {
     const button = document.querySelector(`#public-${page}`);
     button.setAttribute("aria-pressed", current === page);
     button.onclick = () => location.assign(`/${page}`);

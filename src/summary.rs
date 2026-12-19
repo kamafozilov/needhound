@@ -13,7 +13,6 @@ pub struct Snapshot {
     pub skipped: Vec<String>,
     pub facts: Vec<String>,
     pub draft: String,
-    #[cfg(target_os = "linux")]
     #[serde(skip)]
     pub rules: Vec<needhound::schedule::Rule>,
 }
@@ -33,7 +32,6 @@ impl Snapshot {
             skipped,
             facts,
             draft,
-            #[cfg(target_os = "linux")]
             rules: vec![],
         }
     }

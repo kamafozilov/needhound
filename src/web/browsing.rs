@@ -9,6 +9,8 @@ use axum::routing::post;
 use serde_json::{Value, json};
 use std::time::{Duration, SystemTime};
 
+pub(super) mod folder;
+
 const STALE: StatusCode = StatusCode::CONFLICT;
 const LIFETIME: Duration = Duration::from_secs(300);
 
@@ -79,8 +81,16 @@ pub(super) fn router(
     library: Library,
     select: impl Fn(&str) -> Result<github::Target> + Send + Sync + 'static,
     fetch: Box<crate::discover::Fetch>,
+    picker: folder::Picker,
 ) -> Result<Router> {
-    with_clock(host, library, select, fetch, Arc::new(super::runner::now))
+    with_clock(
+        host,
+        library,
+        select,
+        fetch,
+        picker,
+        Arc::new(super::runner::now),
+    )
 }
 
 pub(super) fn with_clock(
@@ -88,8 +98,10 @@ pub(super) fn with_clock(
     library: Library,
     select: impl Fn(&str) -> Result<github::Target> + Send + Sync + 'static,
     fetch: Box<crate::discover::Fetch>,
+    picker: folder::Picker,
     clock: Arc<Clock>,
 ) -> Result<Router> {
+    let directory = library.directory().canonicalize()?;
     let store = Arc::new(Mutex::new(library));
     let select: Arc<Selector> = Arc::new(select);
     let fetch: Arc<crate::discover::Fetch> = Arc::from(fetch);
@@ -122,12 +134,14 @@ pub(super) fn with_clock(
             Box::new(move |endpoint, path| fetch(endpoint, path)),
         ))
         .merge(super::schedules::routes(schedules));
-    let api = library_api(store).nest("/public", public);
+    let api = library_api(store.clone())
+        .nest("/public", public)
+        .merge(folder::routes(store, directory, picker));
     let nav = include_str!("../../web/public-nav.html");
     let home = include_str!("../../web/library.html")
         .replace("{{access}}", "")
         .replace("{{public-nav}}", nav);
-    let github = include_str!("../../web/project.html").replace("{{public-nav}}", nav);
+    let project = include_str!("../../web/project.html").replace("{{public-nav}}", nav);
     let discover = include_str!("../../web/discover.html").replace("{{public-nav}}", nav);
     let schedule = include_str!("../../web/schedule.html").replace("{{public-nav}}", nav);
     pages(
@@ -136,7 +150,8 @@ pub(super) fn with_clock(
         home,
         include_str!("../../web/library.js"),
         &[
-            ("/github", &github, include_str!("../../web/project.js")),
+            ("/folder", &project, include_str!("../../web/project.js")),
+            ("/github", &project, include_str!("../../web/project.js")),
             (
                 "/discover",
                 &discover,

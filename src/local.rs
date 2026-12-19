@@ -1,48 +1,40 @@
 use std::{
     fs::File,
     io::Read,
-    os::{fd::AsRawFd, unix::fs::MetadataExt},
+    os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
 };
 
 use anyhow::{Context, Result, ensure};
 use ignore::gitignore::GitignoreBuilder;
 use needhound::schedule::Rule;
-use rustix::{
-    fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, StatxFlags, openat2, statx},
-    io::Errno,
-};
+use rustix::io::Errno;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::summary::{self, LIMIT, SOURCES, Snapshot};
+#[cfg_attr(target_os = "linux", path = "local/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "local/darwin.rs")]
+mod platform;
 #[cfg(test)]
 mod tests;
 
 const RULES: [&str; 3] = [".git/info/exclude", ".gitignore", ".ignore"];
-fn check_ancestors(path: &Path) -> Result<()> {
-    for parent in path.ancestors().skip(1) {
-        for marker in [".git", ".gitignore", ".ignore"] {
-            let result = openat2(
-                CWD,
-                parent.join(marker),
-                OFlags::PATH | OFlags::CLOEXEC,
-                Mode::empty(),
-                ResolveFlags::NO_SYMLINKS,
-            );
-            ensure!(
-                matches!(result, Err(Errno::NOENT)),
-                "Choose a standalone project root without inherited ignore rules"
-            );
-        }
-    }
-    Ok(())
-}
+const EXCLUDED: [&str; 6] = [
+    ".git",
+    ".needhound",
+    "node_modules",
+    "vendor",
+    ".venv",
+    "target",
+];
 
 #[derive(Debug, PartialEq)]
 struct Stamp {
     device: u64,
     inode: u64,
+    #[cfg(target_os = "macos")]
+    created: std::time::SystemTime,
     changed: (i64, i64),
     modified: (i64, i64),
     size: u64,
@@ -58,6 +50,8 @@ impl Stamp {
         Ok(Self {
             device: m.dev(),
             inode: m.ino(),
+            #[cfg(target_os = "macos")]
+            created: m.created()?,
             changed: (m.ctime(), m.ctime_nsec()),
             modified: (m.mtime(), m.mtime_nsec()),
             size: m.len(),
@@ -73,19 +67,8 @@ struct Input {
     unavailable: bool,
 }
 
-fn pin(root: &File, name: &str) -> rustix::io::Result<File> {
-    openat2(
-        root,
-        name,
-        OFlags::PATH | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
-    )
-    .map(File::from)
-}
-
 fn inspect(root: &File, name: &'static str) -> Option<Input> {
-    let stamp = match pin(root, name) {
+    let stamp = match platform::pin(root, name) {
         Ok(file) => Stamp::checked(&file).ok(),
         Err(Errno::NOENT) => return None,
         Err(_) => None,
@@ -100,9 +83,7 @@ fn inspect(root: &File, name: &'static str) -> Option<Input> {
 impl Input {
     fn read(&self, root: &File) -> Result<Vec<u8>> {
         let stamp = self.stamp.as_ref().context("Unavailable input")?;
-        let handle = pin(root, self.name)?;
-        ensure!(&Stamp::checked(&handle)? == stamp, "Input changed");
-        let file = File::open(format!("/proc/self/fd/{}", handle.as_raw_fd()))?;
+        let file = platform::open(root, self.name, stamp)?;
         ensure!(&Stamp::checked(&file)? == stamp, "Input changed");
         let mut bytes = Vec::new();
         (&file).take(LIMIT + 1).read_to_end(&mut bytes)?;
@@ -114,17 +95,19 @@ impl Input {
     }
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct Review {
     pub root: PathBuf,
     #[serde(skip)]
     pub identity: String,
+    #[serde(skip)]
+    handle: File,
     rules: Vec<Input>,
     sources: Vec<Input>,
 }
 
 impl Review {
-    pub fn prepare(path: &Path) -> Result<Self> {
+    fn validate(path: &Path) -> Result<()> {
         ensure!(
             path.is_absolute()
                 && path.file_name().is_some()
@@ -136,51 +119,33 @@ impl Review {
             "Choose an absolute project path without parent references or control characters"
         );
         for part in path.components() {
+            let name = part.as_os_str().to_str().unwrap();
             ensure!(
-                !matches!(
-                    part.as_os_str().to_str(),
-                    Some(".git" | ".needhound" | "node_modules" | "vendor" | ".venv" | "target")
-                ),
+                !EXCLUDED.iter().any(|&excluded| name == excluded
+                    || cfg!(target_os = "macos") && name.eq_ignore_ascii_case(excluded)),
                 "Choose a project root, not a dependency or data directory"
             );
         }
-        Ok(Self::inspect(&path.components().collect::<PathBuf>())?.0)
+        Ok(())
     }
 
-    fn inspect(path: &Path) -> Result<(Self, File)> {
-        check_ancestors(path)?;
-        let root = File::from(
-            openat2(
-                CWD,
-                path,
-                OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-                Mode::empty(),
-                ResolveFlags::NO_SYMLINKS,
-            )
-            .context("Cannot open project folder without following links")?,
-        );
-        let info = statx(
-            &root,
-            "",
-            AtFlags::EMPTY_PATH,
-            StatxFlags::INO | StatxFlags::BTIME,
-        )?;
-        ensure!(
-            info.stx_mask & (StatxFlags::INO | StatxFlags::BTIME).bits()
-                == (StatxFlags::INO | StatxFlags::BTIME).bits(),
-            "This filesystem lacks stable folder identifiers or creation times"
-        );
-        let identity = format!(
-            "{}:{}:{}:{}:{}",
-            info.stx_dev_major,
-            info.stx_dev_minor,
-            info.stx_ino,
-            info.stx_btime.tv_sec,
-            info.stx_btime.tv_nsec
-        );
+    pub fn prepare(path: &Path) -> Result<Self> {
+        Self::prepare_outside(path, None)
+    }
+
+    pub fn prepare_outside(path: &Path, library: Option<&Path>) -> Result<Self> {
+        Self::validate(path)?;
+        let (root, identity, handle) = platform::root(path.components().collect())?;
+        Self::validate(&root)?;
+        if let Some(library) = library {
+            ensure!(
+                !library.starts_with(&root) && !root.starts_with(library),
+                "Keep the application library outside your project"
+            );
+        }
         let rules: Vec<_> = RULES
             .into_iter()
-            .filter_map(|name| inspect(&root, name))
+            .filter_map(|name| inspect(&handle, name))
             .collect();
         ensure!(
             rules.iter().all(|r| !r.unavailable),
@@ -188,17 +153,27 @@ impl Review {
         );
         let sources = SOURCES
             .into_iter()
-            .filter_map(|name| inspect(&root, name))
+            .filter_map(|name| inspect(&handle, name))
             .collect();
-        Ok((
-            Self {
-                root: path.to_owned(),
-                identity,
-                rules,
-                sources,
-            },
+        Ok(Self {
             root,
-        ))
+            identity,
+            handle,
+            rules,
+            sources,
+        })
+    }
+
+    fn recheck(&self) -> Result<()> {
+        let current = Self::prepare(&self.root)?;
+        ensure!(
+            current.root == self.root
+                && current.identity == self.identity
+                && current.rules == self.rules
+                && current.sources == self.sources,
+            "Review changed"
+        );
+        Ok(())
     }
 
     pub fn accepts(&self, names: &[String]) -> bool {
@@ -223,8 +198,7 @@ impl Review {
         allowed: impl Fn() -> bool,
     ) -> Result<Snapshot> {
         ensure!(self.accepts(names), "Invalid selection");
-        let (current, root) = Self::inspect(&self.root)?;
-        ensure!(&current == self, "Review changed");
+        self.recheck()?;
         if let Some(expected) = expected {
             ensure!(
                 self.rules
@@ -238,8 +212,8 @@ impl Review {
         let mut ignored = GitignoreBuilder::new("");
         let read = |input: &Input| {
             ensure!(allowed(), "Read stopped");
-            ensure!(&Self::inspect(&self.root)?.0 == self, "Review changed");
-            input.read(&root)
+            self.recheck()?;
+            input.read(&self.handle)
         };
         for rule in &self.rules {
             let bytes = read(rule)?;
@@ -285,7 +259,7 @@ impl Review {
             };
             skipped.push(format!("{name}: {reason}"));
         }
-        ensure!(&Self::inspect(&self.root)?.0 == self, "Review changed");
+        self.recheck()?;
         let mut snapshot = Snapshot::new(used, facts, skipped);
         snapshot.rules = rules;
         Ok(snapshot)

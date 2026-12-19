@@ -120,6 +120,19 @@ impl Library {
         Ok(entries)
     }
 
+    pub fn folder_version(&self, identity: &str) -> Result<Option<(String, i64)>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT l.project_id, coalesce(r.revision,0)
+             FROM local_links l LEFT JOIN project_reviews r USING(project_id)
+             WHERE l.identity=?1",
+                [identity],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?)
+    }
+
     pub fn github_version(&self, repository_id: i64) -> Result<Option<(String, i64)>> {
         Ok(self
             .db
