@@ -84,7 +84,6 @@ impl Target {
         if !allowed() {
             return Err(Error::Unavailable);
         }
-        #[cfg(target_os = "linux")]
         let started = std::time::SystemTime::now();
         let repo: Repository = self.metadata(&format!("/repos/{}", self.repository))?;
         if repo.private || repo.visibility != "public" {
@@ -138,7 +137,6 @@ impl Target {
             });
         }
         Ok(Review {
-            #[cfg(target_os = "linux")]
             started,
             github: GitHubRevision {
                 repository_id: repo.id,
@@ -210,7 +208,6 @@ struct Source {
 
 #[derive(Serialize)]
 pub struct Review {
-    #[cfg(target_os = "linux")]
     #[serde(skip)]
     pub started: std::time::SystemTime,
     pub github: GitHubRevision,
