@@ -1,4 +1,4 @@
-"""Use the real macOS browser opener and folder dialog. Only for a disposable CI desktop."""
+"""Hand over to the real browser and use the real folder dialog. Only for a disposable CI desktop."""
 
 import json
 import os
@@ -14,70 +14,101 @@ from tempfile import TemporaryDirectory
 BINARY = Path(os.environ.get("NEEDHOUND_TEST_BIN", "target/debug/needhound")).resolve()
 
 
-def run(*args, **options):
+def output(*args, **options):
+    return subprocess.check_output(args, text=True, timeout=60, **options)
+
+
+def until(check, message, seconds=60):
+    deadline = time.monotonic() + seconds
+    while not (value := check()):
+        assert time.monotonic() < deadline, message
+        time.sleep(0.2)
+    return value
+
+
+def verify(home, helper, shots):
+    env = {"HOME": home, "PATH": "/usr/bin:/bin"}
+
+    def desktop(*args):
+        return output(helper, *args)
+
+    def windows(title):
+        return [(owner, pid) for owner, pid, name in json.loads(desktop("windows")) if name == title]
+
+    def shot(name):
+        output("/usr/sbin/screencapture", "-x", shots / f"{name}.png")
+
+    printed = output(BINARY, cwd=home, env=env)
+    port = int(re.search(r"http://127\.0\.0\.1:(\d+)/", printed).group(1))
     try:
-        result = subprocess.run(args, capture_output=True, text=True, timeout=20, **options)
-        print("$", " ".join(map(str, args))[-200:], "->", result.returncode, result.stdout.strip()[:6000], result.stderr.strip()[:1500], flush=True)
-        return result
-    except subprocess.TimeoutExpired:
-        print("$", " ".join(map(str, args))[-200:], "TIMED OUT", flush=True)
+        [(browser, _)] = until(lambda: windows("Home | NeedHound"), "No browser window shows Home")
+        shot("browser")
+        print(f"Browser: open handed the address to {browser}, which shows Home", flush=True)
 
+        def call(method, path, body=None, headers={}):
+            connection = HTTPConnection("127.0.0.1", port, timeout=90)
+            connection.request(method, path, body, headers)
+            response = connection.getresponse()
+            return response.status, response.read().decode()
 
-def script(text):
-    return run("/usr/bin/osascript", "-e", text)
+        token = re.search(r'name="needhound-session" content="([^"]+)"', call("GET", "/")[1]).group(1)
+        headers = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json",
+                   "X-NeedHound-Session": token}
+        project = home / "Demo project"
+        project.mkdir()
+        (project / "README.md").write_text("Testing")
 
+        def dialog(answer):
+            assert not windows("Choose a Folder")
+            with ThreadPoolExecutor() as pool:
+                reply = pool.submit(call, "PUT", "/api/folder", "{}", headers)
+                try:
+                    [(owner, pid)] = until(lambda: windows("Choose a Folder"), "No folder dialog appeared")
+                    assert owner == "osascript"
+                    time.sleep(1)
+                    print("dialog", pid, "front", desktop("front").strip(), flush=True)
+                    assert call("PUT", "/api/folder", "{}", headers)[0] == 423
+                    answer(str(pid))
+                    result = until(lambda: reply.done() and reply.result(), "The dialog did not finish", 15)
+                except BaseException:
+                    shot("failure")
+                    subprocess.run(["/usr/bin/pkill", "-x", "osascript"])
+                    raise
+            until(lambda: not windows("Choose a Folder"), "The dialog stayed open")
+            return result
 
+        def choose(pid):
+            shot("dialog")
+            desktop("go-to")
+            time.sleep(2)
+            desktop("type", str(project))
+            time.sleep(2)
+            shot("typed")
+            desktop("return")
+            time.sleep(2)
+            shot("selected")
+            desktop("press", pid, "OKButton")
 
+        def attempt(name, answer):
+            try:
+                print(name, dialog(answer), flush=True)
+            except Exception as error:
+                print(name, "FAILED", repr(error), flush=True)
 
-def main(home, shots):
-    env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
-    probe = os.environ["PROBE"]
-    windows = lambda: run(probe, "windows")
-    run(probe, "access")
-    windows()
-    started = run(BINARY, cwd=home, env=env)
-    url = re.search(r"http://127\.0\.0\.1:(\d+)/", started.stdout)
-    port = int(url.group(1))
-    for i in range(2):
-        time.sleep(3)
-        run("/usr/sbin/lsof", "-nP", f"-iTCP@127.0.0.1:{port}")
-    run("/bin/ps", "-axo", "pid,ppid,command")
-    windows()
-    run("/usr/sbin/screencapture", "-x", str(shots / "browser.png"))
-
-    def call(method, path, body=None, headers={}):
-        c = HTTPConnection("127.0.0.1", port, timeout=120)
-        c.request(method, path, body, headers)
-        r = c.getresponse()
-        return r.status, r.read().decode()
-
-    token = re.search(r'name="needhound-session" content="([^"]+)"', call("GET", "/")[1]).group(1)
-    headers = {"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json",
-               "X-NeedHound-Session": token}
-    with ThreadPoolExecutor() as pool:
-        answer = pool.submit(call, "PUT", "/api/folder", "{}", headers)
-        for i in range(3):
-            time.sleep(3)
-            windows()
-        pid = run("/usr/bin/pgrep", "-x", "osascript").stdout.split()[-1]
-        run(probe, "tree", pid)
-        run("/usr/sbin/screencapture", "-x", str(shots / "dialog.png"))
-        print("second", call("PUT", "/api/folder", "{}", headers))
-        for act in [lambda: run(probe, "escape"), lambda: script('tell application "System Events" to key code 53')]:
-            act()
-            time.sleep(3)
-            print("done", answer.done(), answer.result() if answer.done() else "")
-            windows()
-        run("/usr/bin/pkill", "-x", "osascript")
-        time.sleep(1)
-        print("done", answer.done(), answer.result() if answer.done() else "")
-        windows()
-        run("/usr/sbin/screencapture", "-x", str(shots / "after.png"))
-    run(BINARY, "stop", cwd=home, env=env)
+        attempt("cancel", lambda pid: desktop("press", pid, "CancelButton"))
+        attempt("escape", lambda pid: desktop("escape"))
+        attempt("choose", choose)
+    finally:
+        output(BINARY, "stop", cwd=home, env=env)
 
 
 if __name__ == "__main__":
+    assert sys.platform == "darwin" and os.environ.get("CI"), "Run this only on a disposable macOS CI desktop"
     shots = Path(sys.argv[1])
     shots.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory() as d:
-        main(Path(d).resolve(), shots)
+    with TemporaryDirectory() as directory:
+        helper = Path(directory) / "desktop"
+        output("/usr/bin/swiftc", Path(__file__).with_suffix(".swift"), "-o", helper)
+        home = Path(directory).resolve() / "home"
+        home.mkdir()
+        verify(home, helper, shots)

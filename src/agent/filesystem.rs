@@ -138,9 +138,12 @@ mod tests {
         let (server, _) = listener.accept().await?;
         drop(listener);
         assert!(!dir.try_exists()?);
-        for socket in [client, server] {
-            assert_eq!(local_peer(&socket)?, std::process::id() as i32);
+        for socket in [&client, &server] {
+            assert_eq!(local_peer(socket)?, std::process::id() as i32);
         }
+        drop(client);
+        #[cfg(target_os = "macos")]
+        assert!(local_peer(&server).is_err());
         Ok(())
     }
 

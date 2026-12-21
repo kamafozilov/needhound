@@ -13,7 +13,8 @@ pub(crate) fn dialog() -> Command {
         let mut command = Command::new("/usr/bin/osascript");
         command.args([
             "-e",
-            r#"try
+            r#"activate
+try
     return POSIX path of (choose folder with prompt "Choose a project to review in NeedHound")
 on error number -128
     return ""
