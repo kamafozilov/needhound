@@ -145,6 +145,42 @@ mod tests {
     }
 
     #[tokio::test]
+    #[ignore = "needs passwordless sudo for a second account"]
+    async fn another_account_cannot_reach_or_pass_the_peer_check() -> Result<()> {
+        use std::process::{Command, Stdio};
+        let channel = getrandom::u64()?;
+        let listener = bind(channel)?;
+        let client = |program: &str, args: &[&str]| {
+            Command::new(program)
+                .args(args)
+                .args([
+                    "-MIO::Socket::UNIX",
+                    "-e",
+                    "IO::Socket::UNIX->new(Peer => $ARGV[0]) or exit 3; <STDIN>",
+                ])
+                .arg(&listener.path)
+                .stdin(Stdio::piped())
+                .spawn()
+        };
+        let mut own = client("/usr/bin/perl", &[])?;
+        let (socket, _) = listener.accept().await?;
+        assert_eq!(local_peer(&socket)?, own.id() as i32);
+        drop(own.stdin.take());
+        own.wait()?;
+        let mut other = client("sudo", &["-n", "-u", "nobody", "/usr/bin/perl"])?;
+        assert_eq!(other.wait()?.code(), Some(3));
+        let mut root = client("sudo", &["-n", "/usr/bin/perl"])?;
+        let (socket, _) = listener.accept().await?;
+        assert_eq!(
+            local_peer(&socket).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        drop(root.stdin.take());
+        root.wait()?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn reject_open_permissions_links_and_wrong_server_pid() -> Result<()> {
         let channel = getrandom::u64()?;
         let listener = bind(channel)?;

@@ -124,6 +124,56 @@ fn stale_content_scope_and_folder_identity_require_new_consent() -> Result<()> {
 }
 
 #[test]
+fn swaps_during_reads_never_expose_a_linked_file() -> Result<()> {
+    use std::{thread, time::Duration};
+    let dir = tempdir()?;
+    let base = dir.path().canonicalize()?;
+    let root = base.join("project");
+    let readme = root.join("README.md");
+    let private = base.join("private");
+    fs::create_dir(&root)?;
+    fs::write(&readme, "Testing")?;
+    fs::create_dir(&private)?;
+    fs::write(private.join("README.md"), "Usage")?;
+    let swaps = thread::spawn({
+        let (root, readme) = (root.clone(), readme.clone());
+        move || -> Result<()> {
+            let aside = base.join("aside");
+            for _ in 0..200 {
+                for (path, target) in [
+                    (&readme, private.join("README.md")),
+                    (&root, private.clone()),
+                ] {
+                    fs::rename(path, &aside)?;
+                    symlink(target, path)?;
+                    thread::sleep(Duration::from_micros(200));
+                    fs::remove_file(path)?;
+                    fs::rename(&aside, path)?;
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+            Ok(())
+        }
+    });
+    let (mut read, mut refused) = (0, 0);
+    while !swaps.is_finished() {
+        match Review::prepare(&root).and_then(|r| r.read(&["README.md".into()])) {
+            Ok(snapshot) => {
+                assert_eq!(
+                    snapshot.facts,
+                    ["README.md: word count 1. Mentions: Testing."]
+                );
+                read += 1;
+            }
+            Err(_) => refused += 1,
+        }
+    }
+    swaps.join().unwrap()?;
+    assert!(read > 0 && refused > 0, "read={read}, refused={refused}");
+    Ok(())
+}
+
+#[test]
 fn summaries_use_only_counts_and_fixed_vocabulary() -> Result<()> {
     let dir = tempdir()?;
     let root = dir.path();
@@ -229,17 +279,23 @@ fn a_new_link_or_replaced_ignore_directory_stops_the_read() -> Result<()> {
 #[cfg(target_os = "macos")]
 #[test]
 fn darwin_resolves_system_aliases_but_refuses_folded_inputs_and_private_roots() -> Result<()> {
+    for alias in ["/tmp", "/var/tmp"] {
+        let dir = tempfile::tempdir_in(format!("/private{alias}"))?;
+        let root = dir.path().join("Demo");
+        fs::create_dir(&root)?;
+        fs::write(root.join("README.md"), "Usage")?;
+        let alias = Path::new(alias)
+            .join(dir.path().file_name().unwrap())
+            .join("Demo");
+        let review = Review::prepare(&alias)?;
+        assert_eq!(review.root, root);
+        assert_eq!(review.identity, Review::prepare(&root)?.identity);
+        assert_eq!(review.read(&["README.md".into()])?.used, ["README.md"]);
+    }
     let dir = tempfile::tempdir_in("/private/var/tmp")?;
     let root = dir.path().join("Demo");
     fs::create_dir(&root)?;
     fs::write(root.join("README.md"), "Usage")?;
-    let alias = Path::new("/var/tmp")
-        .join(dir.path().file_name().unwrap())
-        .join("Demo");
-    let review = Review::prepare(&alias)?;
-    assert_eq!(review.root, root);
-    assert_eq!(review.identity, Review::prepare(&root)?.identity);
-    assert_eq!(review.read(&["README.md".into()])?.used, ["README.md"]);
     fs::remove_file(root.join("README.md"))?;
     fs::write(root.join("readme.md"), "private")?;
     assert!(!Review::prepare(&root)?.accepts(&["README.md".into()]));
