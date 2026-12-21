@@ -124,6 +124,31 @@ fn stale_content_scope_and_folder_identity_require_new_consent() -> Result<()> {
 }
 
 #[test]
+fn a_same_size_rewrite_right_after_the_preview_requires_new_consent() -> Result<()> {
+    let dir = tempdir()?;
+    for name in ["README.md", ".gitignore"] {
+        let path = dir.path().join(name);
+        for round in 0..50 {
+            fs::write(dir.path().join("README.md"), "Usage one")?;
+            fs::write(&path, "Usage one")?;
+            let modified = fs::metadata(&path)?.modified()?;
+            let review = Review::prepare(dir.path())?;
+            fs::write(&path, "Usage two")?;
+            File::options()
+                .write(true)
+                .open(&path)?
+                .set_modified(modified)?;
+            assert_eq!(fs::metadata(&path)?.modified()?, modified);
+            assert!(
+                review.read(&["README.md".into()]).is_err(),
+                "{name} {round}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn summaries_use_only_counts_and_fixed_vocabulary() -> Result<()> {
     let dir = tempdir()?;
     let root = dir.path();

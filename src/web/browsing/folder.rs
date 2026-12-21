@@ -57,9 +57,15 @@ struct Folders {
     picker: Picker,
     busy: Arc<Mutex<()>>,
     reviews: Reviews<(Review, Option<(String, i64)>)>,
+    schedules: Arc<Schedules>,
 }
 
-pub(super) fn routes(store: Store, directory: PathBuf, picker: Picker) -> Router {
+pub(super) fn routes(
+    store: Store,
+    directory: PathBuf,
+    picker: Picker,
+    schedules: Arc<Schedules>,
+) -> Router {
     Router::new()
         .route("/folder", put(choose).post(read_files).delete(cancel))
         .with_state(Arc::new(Folders {
@@ -68,6 +74,7 @@ pub(super) fn routes(store: Store, directory: PathBuf, picker: Picker) -> Router
             picker,
             busy: Arc::default(),
             reviews: Reviews::new(),
+            schedules,
         }))
 }
 
@@ -158,11 +165,14 @@ async fn read_files(
         if !review.accepts(&choice.files) {
             return Err(STALE);
         }
-        let (preview, _) = read::read(
+        let (preview, linked) = read::read(
             Pending::Folder(review),
             &choice.files,
             Destination::Personal(&app.store, version),
         )?;
+        if let Some((_, reviewed)) = linked {
+            app.schedules.reviewed(reviewed)?;
+        }
         Ok(Json(preview))
     })
     .await

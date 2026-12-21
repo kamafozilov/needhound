@@ -4,6 +4,10 @@ use rustix::fs::{AtFlags, CWD, Mode, OFlags, fstat, getpath, openat, statat};
 
 use super::*;
 
+pub(super) fn clock() -> Duration {
+    std::time::UNIX_EPOCH.elapsed().unwrap_or_default()
+}
+
 fn physical(file: &File) -> rustix::io::Result<PathBuf> {
     Ok(OsStr::from_bytes(getpath(file)?.as_bytes()).into())
 }

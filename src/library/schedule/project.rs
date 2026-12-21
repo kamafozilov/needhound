@@ -245,18 +245,6 @@ impl Library {
         self.due("project", now)
     }
 
-    pub fn due_projects_from(&self, now: i64, kinds: &[&str]) -> Result<Vec<String>> {
-        Ok(self
-            .db
-            .prepare(
-                "SELECT target FROM schedules WHERE kind='project' AND due<=?1 AND pending IS NULL
-                 AND json_extract(scope,'$.source.kind') IN (SELECT value FROM json_each(?2))
-                 ORDER BY due",
-            )?
-            .query_map(params![now, serde_json::to_string(kinds)?], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?)
-    }
-
     pub fn claim_project(
         &self,
         id: &str,
@@ -282,6 +270,12 @@ impl Library {
         let status = match result {
             Err(reason) => {
                 self.stop_project(&job.target, job.version)?;
+                if matches!(scope.source, ProjectSource::Folder { .. }) {
+                    tx.execute(
+                        "UPDATE project_reviews SET revision=revision+1 WHERE project_id=?1",
+                        [&job.target],
+                    )?;
+                }
                 format!("Paused. {reason}")
             }
             Ok((draft, key)) => {

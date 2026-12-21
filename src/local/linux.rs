@@ -1,8 +1,17 @@
 use std::os::fd::AsRawFd;
 
-use rustix::fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, StatxFlags, openat2, statx};
+use rustix::{
+    fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, StatxFlags, openat2, statx},
+    time::{ClockId, clock_gettime},
+};
 
 use super::*;
+
+pub(super) fn clock() -> Duration {
+    clock_gettime(ClockId::RealtimeCoarse)
+        .try_into()
+        .unwrap_or_default()
+}
 
 pub(super) fn root(path: PathBuf) -> Result<(PathBuf, String, File)> {
     let root = File::from(

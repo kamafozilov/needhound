@@ -3,6 +3,7 @@ use std::{
     io::Read,
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -56,6 +57,12 @@ impl Stamp {
             modified: (m.mtime(), m.mtime_nsec()),
             size: m.len(),
         })
+    }
+
+    fn settled(&self) -> Duration {
+        let (seconds, nanos) = self.changed;
+        let step = if nanos == 0 { 2000 } else { 10 };
+        Duration::new(seconds.max(0) as u64, nanos as u32) + Duration::from_millis(step)
     }
 }
 
@@ -134,6 +141,30 @@ impl Review {
     }
 
     pub fn prepare_outside(path: &Path, library: Option<&Path>) -> Result<Self> {
+        let started = Instant::now();
+        loop {
+            let now = platform::clock();
+            let review = Self::inspect(path, library)?;
+            let settled = review
+                .rules
+                .iter()
+                .chain(&review.sources)
+                .filter_map(|input| input.stamp.as_ref())
+                .map(Stamp::settled)
+                .max()
+                .unwrap_or_default();
+            if settled <= now {
+                return Ok(review);
+            }
+            ensure!(
+                started.elapsed() < Duration::from_secs(3),
+                "Project files are still changing or have a change time in the future"
+            );
+            std::thread::sleep((settled - now).min(Duration::from_millis(100)));
+        }
+    }
+
+    fn inspect(path: &Path, library: Option<&Path>) -> Result<Self> {
         Self::validate(path)?;
         let (root, identity, handle) = platform::root(path.components().collect())?;
         Self::validate(&root)?;
@@ -165,7 +196,7 @@ impl Review {
     }
 
     fn recheck(&self) -> Result<()> {
-        let current = Self::prepare(&self.root)?;
+        let current = Self::inspect(&self.root, None)?;
         ensure!(
             current.root == self.root
                 && current.identity == self.identity
