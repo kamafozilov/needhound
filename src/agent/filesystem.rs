@@ -156,7 +156,7 @@ mod tests {
                 .args([
                     "-MIO::Socket::UNIX",
                     "-e",
-                    "IO::Socket::UNIX->new(Peer => $ARGV[0]) or exit 3; <STDIN>",
+                    "$s = IO::Socket::UNIX->new(Peer => $ARGV[0]) or exit 3; <STDIN>",
                 ])
                 .arg(&listener.path)
                 .stdin(Stdio::piped())

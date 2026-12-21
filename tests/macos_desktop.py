@@ -15,36 +15,33 @@ BINARY = Path(os.environ.get("NEEDHOUND_TEST_BIN", "target/debug/needhound")).re
 
 
 def run(*args, **options):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=60, **options)
-    print("$", " ".join(map(str, args))[:300], "->", result.returncode, result.stdout.strip()[:3000], result.stderr.strip()[:1500], flush=True)
-    return result
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=20, **options)
+        print("$", " ".join(map(str, args))[-200:], "->", result.returncode, result.stdout.strip()[:6000], result.stderr.strip()[:1500], flush=True)
+        return result
+    except subprocess.TimeoutExpired:
+        print("$", " ".join(map(str, args))[-200:], "TIMED OUT", flush=True)
 
 
 def script(text):
     return run("/usr/bin/osascript", "-e", text)
 
 
-WINDOWS = """
-import CoreGraphics
-for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] {
-    print(w["kCGWindowOwnerName"] ?? "", w["kCGWindowOwnerPID"] ?? "", w["kCGWindowLayer"] ?? "", w["kCGWindowName"] ?? "", w["kCGWindowBounds"] ?? "")
-}
-"""
 
 
 def main(home, shots):
     env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
-    (home / "w.swift").write_text(WINDOWS)
-    run("/usr/bin/swiftc", str(home / "w.swift"), "-o", str(home / "w"))
-    windows = lambda: run(str(home / "w"))
+    probe = os.environ["PROBE"]
+    windows = lambda: run(probe, "windows")
+    run(probe, "access")
     windows()
     started = run(BINARY, cwd=home, env=env)
     url = re.search(r"http://127\.0\.0\.1:(\d+)/", started.stdout)
     port = int(url.group(1))
-    for i in range(6):
+    for i in range(2):
         time.sleep(3)
         run("/usr/sbin/lsof", "-nP", f"-iTCP@127.0.0.1:{port}")
-    script('tell application "Safari" to get {URL, name} of front document')
+    run("/bin/ps", "-axo", "pid,ppid,command")
     windows()
     run("/usr/sbin/screencapture", "-x", str(shots / "browser.png"))
 
@@ -59,16 +56,18 @@ def main(home, shots):
                "X-NeedHound-Session": token}
     with ThreadPoolExecutor() as pool:
         answer = pool.submit(call, "PUT", "/api/folder", "{}", headers)
-        for i in range(4):
+        for i in range(3):
             time.sleep(3)
             windows()
-            script('tell application "System Events" to get {name, unix id, visible, count of windows} of every process whose background only is false')
-        script('tell application "System Events" to tell (first process whose name is "osascript") to get {name, role, subrole, description, name of every button} of every window')
+        pid = run("/usr/bin/pgrep", "-x", "osascript").stdout.split()[-1]
+        run(probe, "tree", pid)
         run("/usr/sbin/screencapture", "-x", str(shots / "dialog.png"))
         print("second", call("PUT", "/api/folder", "{}", headers))
-        script('tell application "System Events" to key code 53')
-        time.sleep(3)
-        print("done", answer.done(), answer.result() if answer.done() else "")
+        for act in [lambda: run(probe, "escape"), lambda: script('tell application "System Events" to key code 53')]:
+            act()
+            time.sleep(3)
+            print("done", answer.done(), answer.result() if answer.done() else "")
+            windows()
         run("/usr/bin/pkill", "-x", "osascript")
         time.sleep(1)
         print("done", answer.done(), answer.result() if answer.done() else "")
