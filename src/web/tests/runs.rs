@@ -352,6 +352,10 @@ fn a_program_that_the_person_did_not_choose_waits_for_them() -> Result<()> {
         &read(&joined(app, "my-agent")),
         "Another program already reads",
     );
+    no(
+        &send_result(&joined(app, CLAUDE), &review, nothing()),
+        "Another program already reads",
+    );
     assert!(send_result(&mine, &review, nothing()).ok);
     assert_eq!(app.ends(&run, "nothing")["client"]["name"], "my-agent");
     Ok(())
@@ -368,6 +372,9 @@ fn no_name_claims_a_review_for_another_agent() -> Result<()> {
         assert_eq!(app.run(&run)["client"], Value::Null);
         let waits = thread::spawn(move || read(&link));
         soon(name, || app.run(&run)["asking"] != Value::Null);
+        let shown = app.run(&run)["asking"]["name"].clone();
+        assert!(shown.as_str().unwrap().is_ascii() && shown != "", "{shown}");
+        assert_eq!(shown == CLAUDE, name == CLAUDE);
         assert_eq!(app.run(&run)["read_at"], Value::Null);
         app.stop(&run);
         no(&waits.join().unwrap(), NOT_OPEN);
@@ -387,6 +394,11 @@ fn no_name_claims_a_review_for_another_agent() -> Result<()> {
         json!({"client":"allow", "name":CLAUDE}),
         "stale",
     );
+    let link = joined(app, "next");
+    let waits = thread::spawn(move || read(&link));
+    soon("next", || app.run(&run)["asking"]["name"] == "next");
+    app.judge(&run, "refuse", "next");
+    no(&waits.join().unwrap(), "did not allow this program");
     Ok(())
 }
 
@@ -632,6 +644,21 @@ fn a_run_ends_when_its_records_change() -> Result<()> {
         "disconnected",
     );
     db.execute("UPDATE project_state SET state='linked'", [])?;
+
+    // Nobody asks. The run still ends when its records change.
+    let run = scene.share("claude", true);
+    db.execute("UPDATE project_state SET state='disconnected'", [])?;
+    let ended = app.ends(&run, "stopped");
+    assert_eq!(ended["read_at"], Value::Null);
+    db.execute("UPDATE project_state SET state='linked'", [])?;
+    for _ in 0..5 {
+        let run = scene.share("claude", true);
+        let link = joined(app, CLAUDE);
+        db.execute("UPDATE project_state SET state='disconnected'", [])?;
+        no(&read(&link), NOT_OPEN);
+        assert_eq!(app.ends(&run, "stopped")["read_at"], Value::Null);
+        db.execute("UPDATE project_state SET state='linked'", [])?;
+    }
 
     // An offer that the person already saw stops too.
     let offer = scene.prepare(None);

@@ -139,6 +139,12 @@ fn a_wrong_greeting_a_huge_frame_and_noise_change_nothing() -> Result<()> {
         let _ = io::Read::read_to_end(&mut socket, &mut heard);
         assert_eq!(heard, GREETING);
     }
+    let mut socket = UnixStream::connect(dir.path().join(SOCKET))?;
+    socket.set_read_timeout(Some(SLOW))?;
+    let hello = format!("{{\"name\":\"{}\"}}", "x".repeat(70_000));
+    socket.write_all(&(hello.len() as u32).to_be_bytes())?;
+    let _ = socket.write_all(hello.as_bytes());
+    let _ = io::Read::read_to_end(&mut socket, &mut Vec::new());
     assert!(book.entered.lock().unwrap().is_empty());
 
     let link = open(dir.path()).unwrap();
