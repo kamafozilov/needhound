@@ -1,7 +1,7 @@
-import { h, put, button, go, act, outside, tabs, back, icon, badge, kind, page, card, empty, said, mark, facts, time, dialog, field, notice, copy, focus } from '../ui.js'
+import { h, put, button, go, act, outside, tabs, back, icon, badge, kind, page, card, empty, said, mark, facts, time, say, dialog, field, notice, copy, focus, redraw } from '../ui.js'
 import { approve } from '../api.js'
 import { need, refresh, store } from '../state.js'
-import { idea, open, kindOf, DECIDED } from '../model.js'
+import { idea, open, gone, moved, target, cite, TEXTS, DECIDED } from '../model.js'
 import { decide, fresh } from '../decide.js'
 import { when, at as on, weight, mid } from '../format.js'
 import { origin } from '../draft.js'
@@ -10,16 +10,19 @@ export const section = 'ideas'
 export const title = data => data?.item?.title ?? 'Idea'
 const at = (id, page = '') => `/ideas/${encodeURIComponent(id)}${page}`
 
+const PAGES = ['changes', 'history']
 export const load = async ({ params }) => {
+  if (params.page && !PAGES.includes(params.page)) throw Object.assign(new Error('page'), { status: 404, what: '' })
   await need('library', 'projects')
   const all = store.library.ideas.map(raw => idea(raw, store.library.projects))
   let item = all.find(one => one.id === params.id)
   // An ID that was linked to another idea opens that idea.
   if (!item) { const target = store.library.ideas.find(raw => raw.linked?.includes(params.id)); if (target) return { move: at(target.id, params.page ? `/${params.page}` : '') } }
+  if (!item && store.library.pending.some(raw => raw.snapshot === params.id)) return { move: `/updates/${encodeURIComponent(params.id)}` }
   if (!item) throw Object.assign(new Error('idea'), { status: 404, what: 'idea' })
-  // Previous and next follow the list that the idea was opened from.
-  const list = origin.ids.includes(item.id) ? origin.ids.map(id => all.find(one => one.id === id)).filter(Boolean) : open(all)
-  return { item, list, page: params.page }
+  // Previous and next follow the list that the idea was opened from. A decided idea leaves that list, except in the lists of decided ideas.
+  const listed = origin.ids.includes(item.id) && origin.ids.map(id => all.find(one => one.id === id)).filter(Boolean)
+  return { item, list: listed ? listed.filter(one => one === item || origin.href.startsWith('/library/') || !gone(one)) : open(all), page: params.page }
 }
 
 // Long text is cut to six lines with a button, so the page stays readable.
@@ -34,15 +37,16 @@ const proof = (source, item) => h('li.proof', h('div.proof-head', h('h3', source
   h('blockquote', cut(source.text, source.quote)), h('p.proof-foot', said(item.example ? 'report' : source.kind), h('span', source.where), source.date && time(source.date, value => mid(when(value).split(',')[0]))))
 
 // The content of one idea. A Discover candidate and the example use it as well.
+// The need, what exists and what is missing stand together, so one look is enough. The evidence follows.
 export const story = (item, { mine, below, side }) => {
   const known = item.need.replace(/[.]$/, '') === item.needLine
   return h('div.columns', h('div.column-main',
     h('p.proposal', { class: weight(item.proposal) > 320 && 'is-long' }, item.proposal),
-    card('The need', {}, h('div.card-pad.need', h('p.need-line', item.needLine), !known && cut(item.need), h('p.has-it', icon('users'), h('span', h('span.faint', 'Who has it: '), item.audience || h('span.faint', 'Not recorded'))))),
-    card('Evidence', { note: String(item.evidence.length) }, h('ol.proofs', { 'aria-label': 'Evidence' }, item.evidence.map(source => proof(source, item)))),
-    h('div.card.versus',
-      h('section', h('h2', 'Closest existing solution'), h('p.versus-name', item.alternative.name), cut(item.alternative.does), item.alternative.url && h('p', outside('Link from the agent, not checked', item.alternative.url)), h('div.versus-foot', below ?? said('claim'))),
-      h('section.is-gap', h('h2', item.resolved ? 'The gap was here' : item.check?.kind === 'solved' ? 'The gap it named' : 'The gap that remains'), h('p.versus-name', item.gapLine), item.gap.replace(/[.]$/, '') === item.gapLine ? null : cut(item.gap), h('div.versus-foot', mine)))),
+    h('div.card.case',
+      h('section.case-need', h('h2', 'The need'), h('p.case-line', item.needLine), !known && cut(item.need), h('p.has-it', icon('users'), h('span', h('span.faint', 'Who has it: '), item.audience || h('span.faint', 'Not recorded')))),
+      h('section', h('h2', 'Closest existing solution'), h('p.case-line', item.alternative.name), cut(item.alternative.does), item.alternative.url && h('p', outside('Link from the agent, not checked', item.alternative.url)), h('div.case-foot', below ?? said('claim'))),
+      h('section.is-gap', h('h2', item.resolved ? 'The gap was here' : item.check?.kind === 'solved' ? 'The gap it named' : 'The gap that remains'), h('p.case-line', item.gapLine), item.gap.replace(/[.]$/, '') === item.gapLine ? null : cut(item.gap), h('div.case-foot', mine))),
+    card('Evidence', { note: String(item.evidence.length) }, h('ol.proofs', { 'aria-label': 'Evidence' }, item.evidence.map(source => proof(source, item))))),
   h('aside.column-side', { 'aria-label': 'About this idea' }, side))
 }
 const commit = github => github && h('span.mono', github.commit.slice(0, 7))
@@ -52,12 +56,10 @@ const chose = (item, index) => CHOSE[item.history[index].state] ?? (item.history
 
 const agentName = agent => ({ claude: 'Claude Code', codex: 'Codex', other: 'Another MCP client' })[agent?.name ?? agent] ?? agent?.name ?? agent
 
-
 export const render = (data, ctx) => {
   if (data.move) { ctx.go(data.move, { replace: true }); return h('div') }
   let { item, list, page: tab } = data, just = null
   // Back in the list, the row after a decided idea is the current one.
-  const gone = one => one.resolved || !['active', 'saved'].includes(one.decision)
   const place = () => { const index = list.findIndex(one => one.id === item.id); origin.last = gone(item) ? (list[index + 1] ?? list[index - 1])?.id : item.id }
   place()
   const root = h('div.fill')
@@ -75,7 +77,7 @@ export const render = (data, ctx) => {
   const status = () => {
     const state = STATUS[item.decision]
     return [item.resolved && h('span.state.is-good', icon('done', 14), h('span', 'Resolved ', time(item.checks[0].checked, on))),
-      (just || state) && h('span.decided', { role: 'status' }, h('span.state', icon(state?.[0] ?? 'check', 14), h('span', just ? DECIDED[just] : [state[1], ' ', time(item.decided, on)])), just && act('Undo', () => run('undo')))]
+      (just || state) && h('span.decided', { role: 'status' }, h('span.state', icon(state?.[0] ?? 'check', 14), h('span', just ? DECIDED[just] : [state[1], ' ', item.decided ? time(item.decided, on) : 'on a date that was not recorded'])), just && act('Undo', () => run('undo')))]
   }
   const head = () => {
     const index = list.findIndex(one => one.id === item.id), before = list[index - 1], after = list[index + 1], { from } = item
@@ -88,8 +90,6 @@ export const render = (data, ctx) => {
   const side = () => {
     const { from } = item
     return [card('Details', {}, facts([
-        ['Type', kindOf(item) ?? h('span.faint', 'Not recorded')],
-        item.kind === 'discover' ? ['Topic', from.topic] : ['Project', from.name],
         from.github && ['Commit', commit(from.github)],
         ['Returned by', item.agent ? agentName(item.agent) : h('span.faint', 'Agent not recorded')],
         ['Returned', time(item.received)],
@@ -100,44 +100,68 @@ export const render = (data, ctx) => {
         h('div.card-pad.row-btns', go('Ask an agent to check this', `/runs/new?idea=${encodeURIComponent(item.id)}`, { glyph: 'agent', keep: 'ask' }))),
       h('p.after-cards', act('Copy as JSON', event => copy(JSON.stringify(item.raw, null, 2), event.currentTarget)))]
   }
-  const draw = () => {
-    const mine = item.resolved ? [said('you'), h('p', `Closed by: ${item.checks[0].source}`, h('span.faint', ', ', time(item.checks[0].checked, on))), h('p', act('Reopen the gap', () => upstream(true)))]
-      : [item.check?.kind === 'supported' && [said('you'), h('p', item.check.observation), h('p.small.faint', item.check.source, ', ', time(item.check.at, on))], h('p', act('Mark the gap as closed', () => upstream(false)))]
+  const draw = (into = put) => {
+    const mine = item.resolved ? [said('you'), h('p', `Closed by: ${item.checks[0].source}`, h('span.faint', ', ', time(item.checks[0].checked, on))), h('p', act('Reopen the gap', () => upstream()))]
+      : [item.check?.kind === 'supported' && [said('you'), h('p', item.check.observation), h('p.small.faint', item.check.source, ', ', time(item.check.at, on))], h('p', act('Mark the gap as closed', () => upstream()))]
     const body = tab === 'changes' ? changes(item) : tab === 'history' ? history(item, () => run('undo'))
-      : story(item, { mine, side: side(), below: item.kind === 'discover' && item.alternative.comparison ? [said('report'), h('blockquote', h('p.text', item.alternative.comparison.quote))] : null })
-    put(root, page(head(), body))
+      : story(item, { mine, side: side(), below: item.kind === 'discover' && item.alternative.comparison ? [said('report'), h('blockquote', h('p.text', h('mark', item.alternative.comparison.quote)))] : null })
+    into(root, page(head(), body))
   }
-  const upstream = closed => {
-    const input = h('input.input', { type: 'text', autocomplete: 'off', placeholder: 'For example: KeyWatch 2.4 release notes' })
+  // The dialog acts on the idea as it shows it. If another window changed it, the person sees the new one first.
+  const upstream = () => {
+    let seen = item, confirm
+    const closed = item.resolved, gap = h('p.soft', seen.gap), problem = h('div', { role: 'alert' })
+    const input = h('input.input', { type: 'text', autocomplete: 'off', placeholder: 'For example: KeyWatch 2.4 release notes', onkeydown: event => { if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); confirm.click() } } })
     const source = field('Which release or document closes the gap?', input, 'NeedHound saves the name and does not open it.')
+    const wrong = text => { if (!closed) return source.wrong(text); put(problem, say(text, { kind: 'alert' })); focus(problem.firstChild) }
     const save = async close => {
       const text = input.value.trim()
-      if (!closed && !text) return source.wrong('Name the release or document.')
-      if (!closed && weight(text) > 160) return source.wrong(`Shorten this to 160 bytes. It has ${weight(text)}.`)
+      if (!closed && !text) return wrong('Name the release or document.')
+      if (!closed && weight(text) > 160) return wrong(`Shorten this to 160 bytes. It has ${weight(text)}.`)
       try {
-        await approve('/library/check-gap', { target: { idea_id: item.id, revision: item.revision, project_id: item.raw.project_id ?? null, decision_version: item.version }, version: item.checks[0]?.version ?? 0, source: closed ? null : text })
-        await refresh('state', 'library'); item = fresh(item.id); close(); draw(); focus(root.querySelector('h1'))
-        notice(closed ? 'The gap is open again, and so is the idea.' : 'The idea moved to Resolved. Your decision did not change.')
+        await approve('/library/check-gap', { target: target(seen), version: seen.checks[0]?.version ?? 0, source: closed ? null : text })
       } catch (error) {
-        if (error.code === 'stale') { await refresh('state', 'library'); item = fresh(item.id); draw(); source.wrong('This idea changed in another window. Your text is still here. Check the idea, then press the button again.') } else source.wrong(`Not saved. ${error.message}`)
+        if (error.code !== 'stale') return wrong(`Not saved. ${error.message.replace(' Nothing was saved.', '')}`)
+        await refresh('state', 'library')
+        const next = fresh(seen.id)
+        if (!next) { close(); return ctx.reload() }
+        item = seen = next; just = null; draw(); put(gap, seen.gap)
+        if (seen.resolved === closed) return wrong(closed ? 'This idea changed in another window. Check it, then press the button again.' : 'This idea changed in another window. Your text is still here. Check the idea, then press the button again.')
+        confirm.disabled = true
+        return wrong(closed ? 'Another window already reopened this gap.' : `Another window already closed this gap: ${seen.checks[0].source}. Your text was not saved.`)
       }
+      close()
+      try { await refresh('state', 'library') } catch (error) { if (error.code !== 'lost' && error.code !== 'session') notice(`The gap was saved, but this screen could not load it. ${error.message}`, { kind: 'alert' }); return }
+      item = fresh(seen.id) ?? item; draw(); focus(root.querySelector('h1'))
+      notice(closed ? (gone(item) ? 'The gap is open again. Your decision did not change.' : 'The gap is open again, and so is the idea.') : 'The idea moved to Resolved. Your decision did not change.')
     }
     dialog(closed ? 'Reopen the gap?' : 'Does another tool close this gap now?', close => [
-      h('p.soft', item.gap),
+      gap,
       !closed && h('p', 'If it does, the idea leaves the ideas to decide and moves to Resolved. You can reopen the gap later.'),
-      closed ? h('p', 'The idea returns to your open ideas. The earlier check stays in its history.') : source,
+      closed ? [h('p', gone({ ...seen, resolved: false }) ? 'The idea stays in its list with your decision. The earlier check stays in its history.' : 'The idea returns to your open ideas. The earlier check stays in its history.'), problem] : source,
       item.checks.length > 0 && h('section', h('h3.label', 'Earlier checks'), h('ul.notes', item.checks.map(check => h('li', check.source ? `Closed by ${check.source}` : 'Gap reopened', h('span.small.faint', ', ', time(check.checked, on)))))),
-      h('div.row-btns', button(closed ? 'Reopen the gap' : 'Mark as closed', () => save(close), { kind: 'main' }), button('Cancel', () => close(), { kind: 'quiet' }))])
+      h('div.row-btns', confirm = button(closed ? 'Reopen the gap' : 'Mark as closed', () => save(close), { kind: 'main' }), button('Cancel', () => close(), { kind: 'quiet' }))])
   }
-  ctx.changed = async () => { await refresh('library'); const next = fresh(item.id); if (!next) return ctx.reload(); if (next.version !== item.version || next.revision !== item.revision) { item = next; just = null; draw(); notice('This idea changed in another window. It now shows the latest version.') } }
+  ctx.changed = async () => {
+    await refresh('library')
+    if (!ctx.active()) return
+    const next = fresh(item.id)
+    if (!next) return ctx.reload()
+    const other = moved(item, next), noted = next.notes.length > item.notes.length
+    if (!other && !noted) return
+    item = next; if (other) just = null
+    draw(redraw)
+    notice(other ? 'This idea changed in another window. It now shows the latest version.' : 'An agent added a note to this idea.')
+  }
   ctx.keys = { Escape: () => ctx.go(origin.href, { back: true }) }
   draw()
   return root
 }
 
+const onlyRepeated = changes => changes.some(change => change.repeated) && !changes.some(change => change.after && !change.repeated && !TEXTS.includes(change.id))
 const changes = item => !item.updates.length ? h('section.card', empty('history', 'No updates yet', 'When a later result adds evidence to this idea, the difference appears here.'))
-  : h('div.stack-cards', item.updates.map(update => card(time(update.date, value => when(value).split(',')[0]), { note: `Revision ${update.revision}${update.changes.every(change => change.repeated) ? ', only repeated evidence' : ''}` }, update.changes.map(change => h('div.diff',
-    h('div', h('p.label', `${change.id}, before`), change.before ? h('p', change.before) : h('p.none', 'Not in the earlier revision')),
+  : h('div.stack-cards', item.updates.map(update => card(time(update.date, value => when(value).split(',')[0]), { note: `Revision ${update.revision}${onlyRepeated(update.changes) ? ', only repeated evidence' : ''}` }, update.changes.map(change => h('div.diff',
+    h('div', h('p.label', `${cite(change.id)}, before`), change.before ? h('p', change.before) : h('p.none', 'Not in the earlier revision')),
     h('div', h('p.label', change.repeated ? 'After, the same evidence again' : 'After'), change.after ? h('p', change.after) : h('p.none', 'Removed')))))))
 
 const history = (item, undo) => !item.history.length ? h('section.card', empty('history', 'No decision yet', 'Save, dismiss or mark the idea as implemented with the buttons above.'))

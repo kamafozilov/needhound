@@ -1,6 +1,6 @@
 import { h, put, button, go, page, card, empty, tabs, select, time, redraw } from '../ui.js'
 import { need, refresh, store } from '../state.js'
-import { idea, waits } from '../model.js'
+import { idea, waits, newest } from '../model.js'
 import { ideaRows, rowsHead } from '../rows.js'
 import { count, day, number } from '../format.js'
 import { origin, from } from '../draft.js'
@@ -21,7 +21,7 @@ const SORTS = [['', 'Newest first'], ['oldest', 'Oldest first'], ['title', 'Titl
 export const title = data => data.tab === 'decide' ? 'Ideas' : `${TABS[data.tab].name} ideas`
 export const load = async ({ params }) => {
   const tab = params.tab ?? 'decide'
-  if (!Object.hasOwn(TABS, tab)) throw Object.assign(new Error(), { status: 404, what: 'page' })
+  if (!Object.hasOwn(TABS, tab)) throw Object.assign(new Error(), { status: 404, what: '' })
   await need('library', 'projects')
   return { tab }
 }
@@ -32,15 +32,15 @@ export const render = ({ tab }, ctx) => {
   const search = more => { const all = new URLSearchParams(Object.entries({ ...picked, ...more }).filter(([, value]) => value)); return all.size ? `?${all}` : '' }
   const filter = more => ctx.go(pathOf(tab) + search(more), { replace: true, hold: true })
   const fits = item => (!picked.project || item.from.id === picked.project) && (!picked.type || item.type === picked.type) && (!picked.source || (item.kind === 'discover') === (picked.source === 'reports'))
-  const order = picked.sort === 'title' ? (a, b) => a.title.localeCompare(b.title) : (a, b) => (when(a) ?? '') < (when(b) ?? '') === (picked.sort !== 'oldest') ? 1 : -1
+  const order = picked.sort === 'title' ? (a, b) => a.title.localeCompare(b.title) : picked.sort === 'oldest' ? (a, b) => newest(when)(b, a) : newest(when)
   const mine = every().filter(here.has), items = mine.filter(fits).sort(order), filtered = Boolean(picked.project || picked.type || picked.source)
   from(tab === 'decide' ? 'Ideas' : here.name, pathOf(tab) + search(), items)
 
-  const known = new Set(store.library.ideas.map(raw => `${raw.id}:${raw.revision}`)), waiting = store.library.pending.length
+  const known = new Set(items.map(item => item.id)), compares = new Set(store.library.pending.map(one => one.snapshot))
   let left = items.length, fresh = 0
   const total = h('p.total', { role: 'status' }), acts = h('div.slot'), places = h('div.slot')
   const say = () => { total.textContent = filtered ? `${number(left)} of ${count(mine.length, 'idea')}` : count(left, 'idea') }
-  const list = items.length ? ideaRows({ items, current: origin.last, label: `${here.name}, ${count(items.length, 'idea')}`, leaves: item => !here.has(item), date: here.when ? item => time(when(item), day) : undefined, missing: tab === 'resolved' ? item => `Closed by ${item.checks[0].source}` : undefined,
+  const list = items.length ? ideaRows({ items, current: origin.last, label: `${here.name}, ${count(items.length, 'idea')}`, leaves: item => !here.has(item), date: here.when ? item => when(item) ? time(when(item), day) : 'Not recorded' : undefined, missing: tab === 'resolved' ? item => item.resolved ? `Closed by ${item.checks[0].source}` : item.gapLine : undefined,
     onchange: ({ current, items: now }) => { origin.last = current?.id; left = now.filter(here.has).length; say(); draw() } }) : null
   const choices = [['', 'All projects'], ...store.library.projects.map(one => [String(one.id), one.name])]
   const bar = h('div.toolbar', select('Project', choices, picked.project, project => filter({ project, source: project ? '' : picked.source })), select('Type', TYPES, picked.type, type => filter({ type })), select('Source', SOURCES, picked.source, source => filter({ source, project: source === 'reports' ? '' : picked.project })),
@@ -57,7 +57,9 @@ export const render = ({ tab }, ctx) => {
   }
   ctx.changed = async () => {
     await refresh('library')
-    fresh = store.library.ideas.filter(raw => !known.has(`${raw.id}:${raw.revision}`)).length + Math.max(0, store.library.pending.length - waiting)
+    if (!ctx.active()) return
+    list?.sync()
+    fresh = every().filter(item => here.has(item) && fits(item) && !known.has(item.id)).length + store.library.pending.filter(one => !compares.has(one.snapshot)).length
     draw()
   }
   if (ctx.back && origin.last) ctx.focus = () => list?.focusCurrent()

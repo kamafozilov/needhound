@@ -30,10 +30,25 @@ export const sources = item => { const many = item.evidence.length, word = item.
 export const kindOf = item => KIND_NAMES[item.type]
 // Two parts for the line under a title: the type, then who has the problem. Never a guess.
 export const forWhom = item => !item.type && !item.audience ? [null, 'Type and audience not recorded'] : [kindOf(item) ?? 'Type not recorded', item.audience || 'Audience not recorded']
+// Newest first. Records without a date come last, and equal dates keep their order.
+export const newest = when => (a, b) => { const one = when(a) ?? '', two = when(b) ?? ''; return one === two ? 0 : one < two ? 1 : -1 }
+// What another window did to an idea since this one drew it. Only a decision can be undone from a list.
+export const moved = (before, item) => before.version !== item.version || before.revision !== item.revision || before.resolved !== item.resolved || before.removed !== item.removed
+export const elsewhere = (before, item) => {
+  const decided = !item.removed && before.version !== item.version
+  const what = item.removed ? 'Removed' : decided ? { saved: 'Saved', dismissed: 'Dismissed', implemented: 'Marked as implemented' }[item.decision] ?? (before.decision === 'saved' ? 'Removed from Saved' : 'Restored') : before.resolved !== item.resolved ? (item.resolved ? 'Gap closed' : 'Gap reopened') : 'Updated'
+  return { text: `${what} in another window`, final: !decided }
+}
+// What the server needs to know which idea a person looked at.
+export const target = item => ({ idea_id: item.id, revision: item.revision, project_id: item.raw.project_id ?? null, decision_version: item.version })
+// The parts of an idea that are not evidence, as the server names them in a list of changes.
+export const TEXTS = ['Title', 'Proposal', 'Gap']
+// The name of a source as people know it.
+export const cite = id => id.startsWith('github:') ? `GitHub issue ${id.slice(7)}` : id.replace(/^(hn|ask):/, 'Ask HN ')
 // Home shows active and saved ideas whose gap is still open, newest meaningful update first.
-export const open = items => items.filter(item => !item.resolved && (item.decision === 'active' || item.decision === 'saved')).sort((a, b) => a.updated < b.updated ? 1 : -1)
+export const open = items => items.filter(item => !item.resolved && (item.decision === 'active' || item.decision === 'saved')).sort(newest(item => item.updated))
 export const waits = item => !item.resolved && item.decision === 'active'
-export const gone = item => item.resolved || item.decision === 'dismissed' || item.decision === 'implemented'
+export const gone = item => item.resolved || item.removed || item.decision === 'dismissed' || item.decision === 'implemented'
 // The numbers in the sidebar, straight from the records, because they are drawn often.
 export const tally = (raws = []) => {
   const found = { decide: 0, projects: {} }

@@ -1,9 +1,8 @@
-.waits { margin: var(--s4) 0; }
-.agents { display: grid; gap: var(--s4); margin-top: var(--s5) !important; }
-.agent > * + * { margin-top: var(--s4); }
-.agent .stages { margin: var(--s4) 0 var(--s5); }
-.agent .stages:last-child { margin-bottom: 0; }
-.agent .stages .small { padding-right: var(--s3); }
-.agent .link { font-size: inherit; }
-.stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s3) var(--s4); }
-.stages li { display: grid; align-content: start; min-width: 0; } .stages .small { color: var(--soft); }
+/* One card for each agent: four facts, then what to do */
+.agent > .card-head > svg { color: var(--faint); } .agent > .card-head .state { margin-left: auto; margin-right: 6px; }
+.stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid var(--line); }
+.stages li { display: grid; align-content: start; min-width: 0; padding: 12px var(--s4) 13px 34px; position: relative; } .stages li + li { border-left: 1px solid var(--line); }
+.stages li::before { content: ""; position: absolute; left: var(--s4); top: 18px; width: 8px; height: 8px; border-radius: 50%; background: var(--good); } .stages .is-never::before { background: none; box-shadow: inset 0 0 0 1.5px var(--edge); } .stages .is-stop::before { background: var(--bad); border-radius: 2px; }
+.stages .strong { font-size: var(--t1); } .stages .small { color: var(--faint); } .stages .is-stop .small { color: var(--bad); }
+.agent > .card-pad:empty { display: none; } .agent > .stages:has(+ .card-pad:empty) { border-bottom: 0; }
+@media (max-width: 899px) { .stages { grid-template-columns: 1fr 1fr; } .stages li:nth-child(3) { border-left: 0; } .stages li:nth-child(n + 3) { border-top: 1px solid var(--line); } }

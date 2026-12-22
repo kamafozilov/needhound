@@ -1,5 +1,5 @@
 // Search and commands. It only opens places. It never saves, shares, deletes or contacts anything.
-import { h, put, button, badge, icon, waiting, say } from '../ui.js'
+import { h, put, button, badge, icon, waiting, say, notice } from '../ui.js'
 import { need, store } from '../state.js'
 import { prepare } from '../api.js'
 import { refresh } from '../state.js'
@@ -22,16 +22,17 @@ export const search = async ctx => {
   node.shut = () => close(false)
   let data = null, failed = null, options = [], at = 0
   const open = one => { close(false); one.run ? one.run() : ctx.go(one.href) }
-  const theme = value => async () => { try { await prepare('/settings', { theme: value }); await refresh('state') } catch {} }
+  const theme = value => async () => { try { await prepare('/settings', { theme: value }); await refresh('state') } catch (error) { if (error.code !== 'lost' && error.code !== 'session') notice(`The theme did not change. ${error.message}`, { kind: 'alert' }) } }
   const dark = () => store.state.settings.theme === 'dark' || (store.state.settings.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
 
   const find = text => {
     const words = plain(text).split(/\s+/).filter(Boolean)
-    const rank = (...fields) => { const all = fields.map(plain); if (!words.every(word => all.some(field => field.includes(word)))) return 0; return all[0].startsWith(words[0]) ? 3 : words.every(word => all[0].includes(word)) ? 2 : 1 }
+    const rank = (...fields) => ranked(fields.map(plain))
+    const ranked = all => { if (!words.every(word => all.some(field => field.includes(word)))) return 0; return all[0].startsWith(words[0]) ? 3 : words.every(word => all[0].includes(word)) ? 2 : 1 }
     const pick = rows => rows.filter(row => row.rank).sort((a, b) => b.rank - a.rank)
     const commands = [...COMMANDS.map(([name, href, glyph, also]) => ({ name, href, glyph, rank: rank(name, also) })), dark() ? { name: 'Use the light theme', glyph: 'settings', run: theme('light'), rank: rank('Use the light theme', 'switch dark appearance') } : { name: 'Use the dark theme', glyph: 'settings', run: theme('dark'), rank: rank('Use the dark theme', 'switch light appearance') }]
     return [
-      ['Ideas', data.ideas.map(item => ({ name: item.title, sub: item.gapLine, from: item.from, aside: STATE(item), href: `/ideas/${encodeURIComponent(item.id)}`, rank: rank(item.title, item.needLine, item.need, item.audience, item.gap, item.gapLine, item.proposal, item.alternative.name, item.from.topic ?? item.from.name) })), 6],
+      ['Ideas', data.ideas.map(item => ({ name: item.title, sub: item.gapLine, from: item.from, aside: STATE(item), href: `/ideas/${encodeURIComponent(item.id)}`, rank: ranked(item.words) })), 6],
       ['Projects', data.projects.map(one => ({ name: one.name, sub: one.root ?? 'GitHub', from: one, href: `/projects/${one.id}`, rank: rank(one.name, one.root) })), 5],
       ['Topics', data.topics.map(one => ({ name: one.name, sub: 'Public reports', from: {}, href: `/discover/${encodeURIComponent(one.name)}`, rank: rank(one.name) })), 5],
       ['Places and commands', [...PLACES.map(([name, href, glyph]) => ({ name, href, glyph, rank: rank(name) })), ...commands], 5]].map(([name, rows, limit]) => { const all = pick(rows); return [name, all.slice(0, limit), all.length] }).filter(([, rows]) => rows.length)
@@ -53,7 +54,7 @@ export const search = async ctx => {
     mark(0)
   }
   const mark = place => { options[at]?.item.setAttribute('aria-selected', 'false'); at = place; const one = options[at]; if (!one) return input.removeAttribute('aria-activedescendant'); one.item.setAttribute('aria-selected', 'true'); input.setAttribute('aria-activedescendant', one.item.id); one.item.scrollIntoView({ block: 'nearest' }) }
-  const load = async () => { failed = null; draw(); try { await need('library', 'projects', 'schedule'); data = { ideas: store.library.ideas.map(raw => idea(raw, store.library.projects)), projects: store.projects, topics: store.schedule.targets.filter(one => one.kind === 'discover') } } catch (error) { if (error.code === 'lost' || error.code === 'session') return close(false); failed = error.message } if (shown) draw() }
+  const load = async () => { failed = null; draw(); try { await need('library', 'projects', 'schedule'); data = { ideas: store.library.ideas.map(raw => idea(raw, store.library.projects)).map(item => ({ ...item, words: [item.title, item.needLine, item.need, item.audience, item.gap, item.gapLine, item.proposal, item.alternative.name, item.from.topic ?? item.from.name].map(plain) })), projects: store.projects, topics: store.schedule.targets.filter(one => one.kind === 'discover') } } catch (error) { if (error.code === 'lost' || error.code === 'session') return close(false); failed = error.message } if (shown) draw() }
   input.addEventListener('input', () => data && draw())
   node.addEventListener('keydown', event => {
     if (event.isComposing) return

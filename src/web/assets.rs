@@ -26,7 +26,6 @@ pub(super) const FILES: &[(&str, &[u8])] = assets![
     "css/shell.css"
     "css/step.css"
     "css/updates.css"
-    "css/welcome.css"
     "fonts/geist-OFL.txt"
     "fonts/geist-mono.woff2"
     "fonts/geist.woff2"

@@ -1,15 +1,16 @@
-import { h, put, button, go, link, icon, badge, time, page, card, empty, waiting as busy } from '../ui.js'
+import { h, put, button, go, link, icon, badge, time, page, card, empty, waiting as busy, redraw } from '../ui.js'
 import { get } from '../api.js'
 import { need, refresh, store } from '../state.js'
-import { idea, open, waits, tally } from '../model.js'
+import { idea, newest, waits, tally } from '../model.js'
 import { ideaRows } from '../rows.js'
-import { count, at, next, number, every, left, now, day } from '../format.js'
+import { count, at, next, number, every, left, now, brisk } from '../format.js'
 import { AGENTS, reader } from '../gates.js'
+import { nextStep } from './projects.js'
 import { origin, from } from '../draft.js'
 
 export const section = 'home'
 export const title = () => 'Home'
-const NEWEST = 8, SOME = 6
+const NEWEST = 8, SOME = 5
 export const load = async () => {
   const [log] = await Promise.all([get('/activity').catch(error => { if (error.code === 'not_built') return null; throw error }), need('library', 'projects', 'schedule')])
   return { log }
@@ -17,31 +18,44 @@ export const load = async () => {
 const ideas = () => store.library.ideas.map(raw => idea(raw, store.library.projects))
 
 // One number that opens the list behind it.
-const stat = (glyph, name, value, text, href, waits, more) => h('a.stat', { href, class: waits ? 'is-on' : null, 'data-keep': `stat-${name}` }, h('span.stat-name', icon(glyph), name), h('span.stat-value', more, value), h('span.stat-note.clip', text))
+const stat = (glyph, name, value, text, href, waits) => h('a.stat', { href, class: waits && 'is-on', 'data-keep': `stat-${name}` }, h('span.stat-name', icon(glyph), name), h('span.stat-value', number(value)), h('span.stat-note.clip', text))
+const latestOf = (items, word) => { const last = items.map(item => item.decided).filter(Boolean).sort().at(-1); return last ? [`${word} `, time(last, at)] : `${word} on a date that was not recorded` }
 
 export const render = ({ log }, ctx) => {
   const root = h('div.fill')
   let events = log?.events ?? [], fresh = 0
-  const known = new Set(store.library.ideas.map(raw => `${raw.id}:${raw.revision}`)), pendingBefore = store.library.pending.length
-  const items = open(ideas()).filter(waits), shown = items.slice(0, NEWEST), heading = h('span.card-note', { role: 'status' })
+  const items = ideas().filter(waits).sort(newest(item => item.updated)), shown = items.slice(0, NEWEST), heading = h('span.card-note', { role: 'status' })
+  const known = new Set(items.map(item => item.id)), compares = new Set(store.library.pending.map(one => one.snapshot)), plans = new Set(store.schedule.targets.filter(one => one.schedule.pending).map(one => one.target))
   from('Home', '/', items)
   const list = shown.length ? ideaRows({ items: shown, current: origin.last, label: 'Newest ideas', leaves: item => !waits(item), onchange: ({ current }) => { origin.last = current?.id; draw() } }) : null
-  const strip = h('nav.stats', { 'aria-label': 'What needs you' }), acts = h('div.slot'), side = h('div.home-side')
+  const strip = h('nav.stats', { 'aria-label': 'Your ideas' }), acts = h('div.slot'), side = h('div.home-side'), live = h('div.slot')
 
   const numbers = all => {
-    const decide = all.filter(waits), newest = open(decide)[0], compare = store.library.pending, reviews = store.schedule.targets.filter(one => one.schedule.pending), run = store.state.run, last = store.state.last_run
+    const decide = all.filter(waits).sort(newest(item => item.updated)), saved = all.filter(item => item.decision === 'saved'), built = all.filter(item => item.decision === 'implemented')
+    const compare = store.library.pending.length, reviews = store.schedule.targets.filter(one => one.schedule.pending)
     return [
-      stat('ideas', 'To decide', number(decide.length), newest ? ['Newest ', time(newest.updated, at)] : all.length ? 'You decided on every idea' : 'No ideas yet', '/ideas', decide.length > 0),
-      stat('compare', 'Results to compare', number(compare.length), compare.length ? 'They look like ideas you have' : 'Nothing waits', '/updates', compare.length > 0),
-      stat('calendar', 'Reads to review', number(reviews.length), reviews.length ? reviews.map(one => one.name).join(', ') : 'Nothing waits', reviews.length === 1 ? `/schedule/${reviews[0].kind}/${encodeURIComponent(reviews[0].target)}` : '/schedule', reviews.length > 0),
-      run ? stat('agent', 'Agent run', h('span', { 'data-until': run.expires }, left(run.expires - now())), `${run.state === 'working' ? `${reader(run)} is working` : `Waiting for ${AGENTS[run.agent]}`}, ${run.target.name}`, `/runs/${run.id}`, true)
-        : stat('agent', 'Agent run', 'None', last ? ['Last ', time(last.ended, at)] : 'Get ideas from a project to start one', last ? `/runs/${last.id}` : '/projects', false)]
+      stat('ideas', 'To decide', decide.length, decide.length ? ['Newest ', time(decide[0].updated, at)] : all.length ? 'You decided on every idea' : 'No ideas yet', '/ideas', decide.length > 0),
+      stat('tray', 'To review', compare + reviews.length, compare + reviews.length ? [compare && count(compare, 'result to compare', 'results to compare'), reviews.length && count(reviews.length, 'scheduled read')].filter(Boolean).join(', ') : 'Nothing is waiting',
+        compare || !reviews.length ? '/updates' : reviews.length === 1 ? `/schedule/${reviews[0].kind}/${encodeURIComponent(reviews[0].target)}` : '/schedule', compare + reviews.length > 0),
+      stat('bookmark', 'Saved', saved.length, saved.length ? latestOf(saved, 'Last saved') : 'Ideas you want to keep', '/library/saved'),
+      stat('built', 'Implemented', built.length, built.length ? latestOf(built, 'Last marked') : 'Ideas you have built', '/library/implemented')]
   }
+  // An open run needs attention only while it is open.
+  const band = () => {
+    const { run } = store.state
+    return run && h('section.band', { 'aria-label': 'Open run' }, h('span.band-mark', icon('agent', 18)), h('div.band-text', h('p.strong', run.state === 'working' ? `${reader(run)} is working on ${run.target.name}` : `${run.target.name} is waiting for ${run.agent === 'other' ? 'your agent' : AGENTS[run.agent]}`), h('p.small', run.state === 'working' ? 'The result appears here when it is ready.' : 'Start the agent before the time runs out.')),
+      h('p.band-time', h('b', { 'data-until': run.expires }, left(run.expires - now())), h('small', 'left')), go('Open the run', `/runs/${run.id}`, { kind: 'main', keep: 'open-run' }))
+  }
+  // What to do next with each project. Those that wait for something come first.
   const projects = () => {
-    const open = tally(store.library.ideas).projects, all = store.projects
-    return card('Projects', { more: h('a.btn.icon.slim.quiet', { href: '/add', 'aria-label': 'Add a project', title: 'Add a project', 'data-keep': 'add' }, icon('plus')), foot: all.length > SOME && link(`All ${number(all.length)} projects`, '/projects') },
-      all.length ? h('ul.lines', [...all].sort((a, b) => (b.last_read ?? 0) - (a.last_read ?? 0)).slice(0, SOME).map(one => h('li', h('a.line', { href: `/projects/${one.id}`, 'data-keep': `home-${one.id}` }, badge({ mark: one.mark, off: one.state === 'disconnected' }), h('span.line-main', h('span.clip', one.name), h('small.clip', one.state === 'disconnected' ? 'Disconnected' : one.state === 'not_found' ? 'Not found at the last read' : one.last_read ? ['Read ', time(one.last_read, at)] : 'Not read yet')), h('span.line-end', open[one.id] ? count(open[one.id], 'idea') : 'No ideas')))))
-        : h('p.card-text', 'Link a folder or a public GitHub repository to get ideas for it.'))
+    const open = tally(store.library.ideas).projects, all = store.projects, decide = new Map()
+    for (const item of ideas()) if (waits(item) && item.from.id) decide.set(item.from.id, (decide.get(item.from.id) ?? 0) + 1)
+    // Deciding on what is already there comes before asking for more.
+    const steps = new Map(all.map(one => { const next = nextStep(one, open[one.id]), some = decide.get(one.id); return [one, next[1] === 'Get ideas' && some ? [next[0], `Decide on ${number(some)}`, `/ideas?project=${one.id}`] : next] }))
+    const rank = one => one.state === 'disconnected' ? 3 : steps.get(one)[3] || one.schedule.pending ? 0 : !one.last_read ? 1 : 2
+    return card('Next for your projects', { more: all.length > SOME && link(`All ${number(all.length)}`, '/projects') },
+      all.length ? h('ul.lines', all.toSorted((a, b) => rank(a) - rank(b) || (b.last_read ?? 0) - (a.last_read ?? 0)).slice(0, SOME).map(one => { const [state, action, href, bad] = steps.get(one); return h('li.line', badge({ mark: one.mark, off: one.state === 'disconnected' }), h('span.line-main', h('a.quiet-link.clip', { href: `/projects/${one.id}`, 'data-keep': `home-${one.id}` }, one.name), h('small.clip', { class: bad && 'is-bad', title: bad ? state : null }, bad || one.state === 'disconnected' || one.schedule.pending ? state : one.last_read ? ['Read ', time(one.last_read, at)] : 'Not read yet')), go(action, href, { kind: 'slim', keep: `next-${one.id}`, 'aria-label': `${action}: ${one.name}` })) }))
+        : [h('p.card-text', 'Link a folder or a public GitHub repository to get ideas for it.'), h('div.card-pad.row-btns', go('Add a project', '/add', { keep: 'side-add' }))])
   }
   const reads = () => {
     const set = store.schedule.targets.filter(one => one.schedule.mode === 'review_first'), on = store.schedule.runner.active
@@ -52,30 +66,33 @@ export const render = ({ log }, ctx) => {
   }
   const KIND = { read: ['file', 'Read'], search: ['discover', 'Search'], run: ['agent', 'Agent run'], check: ['check', 'Your check'], schedule: ['calendar', 'Scheduled read'], project: ['folder', 'Project change'] }
   const latest = () => events.length > 0 && card('Latest activity', { more: link('Activity', '/activity') },
-    h('ul.lines', events.slice(0, 4).map(one => h('li', h('a.line', { href: one.link, 'data-keep': `event-${one.id}` }, h('span.line-mark', icon(KIND[one.kind][0])), h('span.line-main', h('span.clip', `${KIND[one.kind][1]}, ${one.target.name}`), one.ended ? h('small.clip', { title: one.text }, one.text) : busy(one.text)), h('span.line-end', time(one.started, day)))))))
+    h('ul.lines', events.slice(0, 4).map(one => h('li', h('a.line', { href: one.link, 'data-keep': `event-${one.id}` }, h('span.line-mark', icon(KIND[one.kind][0])), h('span.line-main', h('span.clip', `${KIND[one.kind][1]}, ${one.target.name}`), one.ended ? h('small.clip', { title: one.text }, one.text) : busy(one.text)), h('span.line-end', time(one.started, brisk)))))))
   const draw = () => {
     const all = ideas(), rest = all.filter(waits).length
-    put(strip, numbers(all)); put(side, projects(), reads(), latest())
+    redraw(live, band()); redraw(strip, numbers(all)); redraw(side, projects(), reads(), latest())
     put(heading, `${number(rest)} to decide`)
-    put(acts, fresh > 0 && button(`Show ${count(fresh, 'update')}`, () => ctx.reload(), { glyph: 'again', keep: 'updates' }), go('Search public reports', '/discover', { glyph: 'discover' }), go('Add a project', '/add', { glyph: 'plus', kind: 'main' }))
+    redraw(acts, fresh > 0 && button(`Show ${count(fresh, 'update')}`, () => ctx.reload(), { glyph: 'again', keep: 'updates' }), go('Search public reports', '/discover', { glyph: 'discover' }), go('Add a project', '/add', { glyph: 'plus', kind: 'main' }))
   }
   // New data never moves the rows. The user asks for it.
   ctx.changed = async () => {
+    const before = JSON.stringify([store.library, store.projects])
     await refresh('library', 'schedule', 'projects')
     events = (await get('/activity').catch(() => null))?.events ?? events
-    fresh = store.library.ideas.filter(raw => !known.has(`${raw.id}:${raw.revision}`)).length + Math.max(0, store.library.pending.length - pendingBefore)
-    const keep = root.contains(document.activeElement) && document.activeElement.dataset.keep
+    if (!ctx.active()) return
+    if (!list && JSON.stringify([store.library, store.projects]) !== before) return ctx.reload({ hold: true })
+    list?.sync()
+    fresh = ideas().filter(item => waits(item) && !known.has(item.id)).length + store.library.pending.filter(one => !compares.has(one.snapshot)).length + store.schedule.targets.filter(one => one.schedule.pending && !plans.has(one.target)).length
     draw()
-    if (keep && document.activeElement === document.body) [...root.querySelectorAll('[data-keep]')].find(node => node.dataset.keep === keep)?.focus({ preventScroll: true })
   }
   if (ctx.back && origin.last) ctx.focus = () => list?.focusCurrent()
 
   const start = (glyph, name, text, href, action) => h('li.start', h('span.empty-mark', icon(glyph, 20)), h('h3', name), h('p', text), go(action, href, { kind: 'main' }))
   const linked = store.projects.length, decided = store.library.ideas.length
+  const first = one => { const [state, action, href] = nextStep(one), off = one.state !== 'linked'; return h('li.line', badge({ mark: one.mark, off: one.state === 'disconnected' }, true), h('span.line-main', h('span', one.name), h('small', off ? state : one.last_read ? ['Read ', time(one.last_read, at)] : 'Not read yet')), go(action, href, { keep: `get-${one.id}`, 'aria-label': `${action} for ${one.name}` })) }
   const main = list ? card('Newest ideas', { more: heading, kind: 'is-list', foot: link('See all ideas', '/ideas') }, list)
-    : decided ? card('Newest ideas', {}, empty('done', 'You decided on every idea', 'New ideas appear here after your agent looks at a project or at public reports.', go('Saved ideas', '/library/saved'), go('Dismissed ideas', '/library/dismissed')))
-    : linked ? card('Get your first ideas', {}, h('p.card-text', 'Your projects are linked. Choose what your agent may read to get the first ideas.'), h('ul.lines.is-tall', store.projects.slice(0, NEWEST).map(one => h('li.line', badge(one, true), h('span.line-main', h('span', one.name), h('small', one.last_read ? ['Read ', time(one.last_read, at)] : 'Not read yet')), go('Get ideas', `/projects/${one.id}?next=read`, { keep: `get-${one.id}`, 'aria-label': `Get ideas for ${one.name}` })))))
-    : card('Start with one of these', { more: link('See an example', '/example') }, h('ul.starts', start('folder', 'Improve a project', 'Link a folder or a public GitHub repository and get ideas with evidence. You approve every read first.', '/add', 'Add a project'), start('discover', 'Find something new', 'Search public reports for a need that nobody has met yet. You see every request first.', '/discover', 'Search public reports')))
+    : decided ? card('Newest ideas', {}, empty('done', 'You decided on every idea', 'New ideas appear here after your agent looks at a project or at public reports.', go('Saved ideas', '/library/saved', { keep: 'saved' }), go('Dismissed ideas', '/library/dismissed')))
+    : linked ? card('Get your first ideas', { foot: linked > NEWEST && link(`All ${number(linked)} projects`, '/projects') }, h('p.card-text', 'Your projects are linked. Choose what your agent may read to get the first ideas.'), h('ul.lines.is-tall', store.projects.slice(0, NEWEST).map(first)))
+    : card('Where should NeedHound look?', { more: link('See an example', '/example') }, h('ul.starts', start('folder', 'Improve a project', 'Link a folder or a public GitHub repository and get ideas with evidence. You approve every read first.', '/add', 'Add a project'), start('discover', 'Find something new', 'Search public reports for a need that nobody has met yet. You see every request first.', '/discover', 'Search public reports')))
   draw()
-  return put(root, page({ title: 'Home', acts }, strip, h('div.home-grid', main, side)))
+  return put(root, page({ title: 'Home', acts }, live, strip, h('div.home-grid', main, side)))
 }

@@ -35,5 +35,8 @@ pre.sheet { margin: 0; padding: var(--s4); background: var(--sunk); font: 400 13
 @media (max-width: 1119px) { .step { grid-template-columns: minmax(0, 1fr) 330px; } }
 @media (max-width: 899px) { .step { grid-template-columns: minmax(0, 1fr); } .step-side { position: static; } .sheet { max-height: 46vh; } .steps li:not([aria-current]) span { display: none; } }
 
-/* Adding a project */
-.ways { display: grid; gap: var(--s5); } .way { display: grid; gap: var(--s4); padding: var(--s5); border: 1px solid var(--line); border-radius: var(--round-card); background: var(--panel); box-shadow: var(--low); } .way-head { display: flex; gap: 12px; } .way-head svg { width: 20px; color: var(--faint); }
+/* Adding a project, and showing where it went */
+.way { display: grid; gap: var(--s4); padding: var(--s5); } .way-head { display: flex; align-items: center; gap: 13px; } .way-head h2 { font-size: var(--t3); } .way-head p { color: var(--soft); } .way-head .empty-mark { flex: none; margin: 0; }
+/* One field with its button on the same line, and the help below both */
+.input-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--s2); } .input-line > .field { display: contents; } .input-line > .field > .label { grid-column: 1 / -1; } .input-line > .field > :is(.help, .wrong) { grid-column: 1 / -1; order: 1; } .input-line > .btn { align-self: start; } .input-line > :is(.small, .busy) { grid-column: 1 / -1; order: 2; margin-top: 8px; }
+.places-two { display: grid; grid-template-columns: 1fr 1fr; } .places-two > div { padding: 14px var(--s4) var(--s4); } .places-two > div + div { border-left: 1px solid var(--line); }
