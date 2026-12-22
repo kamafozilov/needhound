@@ -81,6 +81,9 @@ class App:
         runner = self.page.get_by_role("switch")
         expect(runner).to_be_checked(checked=not on)
         runner.click()
+        # The box changes at once. The text changes when NeedHound has answered.
+        answered = expect(self.page.locator(".runner"))
+        (answered.not_to_contain_text if on else answered.to_contain_text)("Schedules are off")
         expect(runner).to_be_checked(checked=on)
 
     def advance(self):
