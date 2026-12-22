@@ -76,6 +76,7 @@ jobs:
         run: |
           python tests/breaks.py
           python tests/flows.py
+          python tests/ideas.py
       - name: Measure Home
         if: runner.os == 'Linux'
         run: python tests/home_quality.py

@@ -254,20 +254,25 @@ def addresses(s):
     s.see("There is nothing at this address")
 
 
-@check("300 ideas stay quick", mock_only=True, alone=True)
+@check("300 ideas stay quick", many=True, alone=True)
 def quick(s):
-    for name in ("S06.9", "S12.4"):
-        s.state(name)
-        took = s.page.evaluate("""async () => {
+    """The first rows can be used at once. The rest of a long list may follow, but not much later."""
+    limits = (200, 400) if s.engine == "chromium" else (300, 600)
+    places = [("/", ".row-title")] if s.real else [("S06.9", ".row-title"), ("S12.4", ".entry-title")]
+    for place, title in places:
+        s.open(place) if s.real else s.state(place)
+        first, whole = s.page.evaluate("""async title => {
             const { go } = await import('/assets/js/router.js'), here = location.pathname + location.search
-            const rest = ms => new Promise(done => setTimeout(done, ms))
+            const rest = ms => new Promise(done => setTimeout(done, ms)), shown = () => document.querySelectorAll(title).length
             go('/settings'); await rest(300)
             const start = performance.now(); go(here)
-            while (document.querySelectorAll('.row, .entry').length < 50) await rest(1)
+            while (shown() < 15) await rest(1)
             await new Promise(done => requestAnimationFrame(() => setTimeout(done)))
-            return performance.now() - start
-        }""")
-        assert took < 200, f"{name} took {took:.0f} ms"
+            const first = performance.now() - start
+            while (shown() < 300) await rest(1)
+            return [first, performance.now() - start]
+        }""", title)
+        assert first < limits[0] and whole < limits[1], f"{place} took {first:.0f} ms, all rows {whole:.0f} ms"
 
 
 @check("Connect Codex on the way to sharing, and come back to the same text", "/projects/{rivet}", waits="Slice 8")

@@ -87,6 +87,20 @@ fn v8_project_revisions_preserve_exports_notes_and_decisions() -> Result<()> {
         })
         .is_err()
     );
+    let compare = || Placement::Compare {
+        gap_version: 0,
+        target: target(1, 1),
+    };
+    let preview = db.place(&key, compare())?;
+    assert_eq!(preview["can_advance"], false);
+    assert_eq!(
+        preview["changes"],
+        json!([
+            { "id":"Title", "before":"Compare cache keys", "after":"Check the key", "repeated":false },
+            { "id":"Proposal", "before":"Help maintainers compare runs",
+              "after":"Compare keys for maintainers", "repeated":false },
+        ])
+    );
     assert!(db.place(&key, same(1, 1, true)).is_err());
     db.place(&key, same(1, 1, false))?;
     assert_eq!(db.personal()?["ideas"][0]["linked"], json!([key]));
@@ -97,13 +111,7 @@ fn v8_project_revisions_preserve_exports_notes_and_decisions() -> Result<()> {
     db.record_result(&project, &[3; 32], new("Three misses")?, || Ok(()))?;
     let key = pending(&db)?;
     assert!(db.place(&key, same(1, 0, true)).is_err());
-    let preview = db.place(
-        &key,
-        Placement::Compare {
-            gap_version: 0,
-            target: target(1, 1),
-        },
-    )?;
+    let preview = db.place(&key, compare())?;
     assert_eq!(preview["changes"][0]["before"], "Two misses");
     assert_eq!(preview["changes"][0]["after"], "Three misses");
     db.place(&key, same(1, 1, true))?;

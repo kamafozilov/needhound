@@ -150,19 +150,22 @@ on('POST', '/library/check-gap', (_, body) => {
 })
 on('PUT', '/library/review/{snapshot}', ({ snapshot }, body) => {
   const place = db.pending.findIndex(one => one.snapshot === snapshot); if (place < 0) fail(409, 'stale', STALE)
-  const raw = db.pending[place], idea = body.target && db.ideas.find(one => one.id === body.target)
-  if (body.action === 'compare') return { target: body.target, can_advance: !raw.repeated, changes: changesOf(idea, raw) }
+  const raw = db.pending[place], { target } = body, idea = target && db.ideas.find(one => one.id === target.idea_id)
+  if (target && (!idea || idea.revision !== target.revision || (idea.project_id ?? null) !== target.project_id || (idea.history[0]?.version ?? 0) !== target.decision_version || (idea.checks[0]?.version ?? 0) !== body.gap_version)) fail(409, 'stale', STALE)
+  if (body.action === 'compare') return { revision: 0, date: raw.recorded_at, can_advance: !raw.repeated, changes: changesOf(idea, raw) }
   db.pending.splice(place, 1)
   if (body.action === 'separate') { const id = hex(snapshot, 32); db.ideas.unshift({ id, revision: 1, recorded_at: raw.recorded_at, project_id: raw.project_id, github: raw.github, recommendation: raw.recommendation, analysis: raw.analysis, history: [], checks: [], notes: [], agent: 'claude' }); touch(); return { id } }
-  if (body.advance) { idea.updates = [{ revision: idea.revision + 1, date: stamp(), can_advance: true, changes: changesOf(idea, raw) }, ...(idea.updates ?? [])]; idea.revision++; if (raw.analysis) idea.analysis = raw.analysis; else idea.recommendation = { ...raw.recommendation, reports: [...idea.recommendation.reports, ...raw.recommendation.reports.filter(one => !idea.recommendation.reports.some(old => old.text === one.text))].slice(0, 4) } }
+  if (body.advance) { idea.updates = [{ revision: idea.revision + 1, date: stamp(), can_advance: true, changes: changesOf(idea, raw) }, ...(idea.updates ?? [])]; idea.revision++; if (raw.analysis) idea.analysis = raw.analysis; else idea.recommendation = raw.recommendation }
   else idea.linked = [...(idea.linked ?? []), hex(snapshot, 32)]
   touch(); return { id: idea.id }
 })
-const plainOf = raw => raw.recommendation ?? { summary: { gap: raw.analysis.reply.gap }, reports: raw.analysis.reviewed.reports.map(one => ({ id: one.id, text: one.excerpt })) }
+const plainOf = ({ recommendation, analysis }) => recommendation ? { texts: { Title: recommendation.summary.title, Proposal: recommendation.summary.proposal, Gap: recommendation.summary.gap }, reports: recommendation.reports } : { texts: { Title: analysis.reply.title, Proposal: analysis.reply.proposal, Gap: analysis.reply.gap }, reports: analysis.reviewed.reports.map(one => ({ id: one.id, text: one.excerpt })) }
+// As the real server does, this lists only what differs.
 const changesOf = (idea, raw) => {
-  const before = plainOf(idea), after = plainOf(raw), rows = after.reports.map(one => { const old = before.reports.find(item => item.id === one.id); return { id: one.id, before: old?.text ?? null, after: one.text, repeated: old?.text === one.text } })
-  if (before.summary.gap !== after.summary.gap) rows.push({ id: 'Gap', before: before.summary.gap, after: after.summary.gap, repeated: false })
-  return rows
+  const before = plainOf(idea), after = plainOf(raw), had = text => before.reports.some(one => one.text === text)
+  return [...after.reports.filter(one => before.reports.find(old => old.id === one.id)?.text !== one.text).map(one => ({ id: one.id, before: before.reports.find(old => old.id === one.id)?.text ?? null, after: one.text, repeated: had(one.text) })),
+    ...before.reports.filter(old => !after.reports.some(one => one.id === old.id)).map(old => ({ id: old.id, before: old.text })),
+    ...Object.keys(after.texts).filter(name => before.texts[name] !== after.texts[name]).map(name => ({ id: name, before: before.texts[name], after: after.texts[name], repeated: false }))]
 }
 on('GET', '/projects', () => db.projects.map(item => ({ ...item, ideas: openIdeas().filter(idea => idea.project_id === item.id).length })))
 on('GET', '/projects/{id}/results', ({ id }) => { project(id); return db.results[id] ?? [] })

@@ -8,8 +8,6 @@ const fresh = id => { const raw = store.library.ideas.find(item => item.id === i
 export const decide = async (item, action, again) => {
   try {
     await prepare(`/library/${encodeURIComponent(item.id)}`, { revision: item.revision, version: item.version, action })
-    await refresh('state', 'library')
-    return { item: fresh(item.id) }
   } catch (error) {
     if (error.code === 'lost' || error.code === 'session') return { error }
     if (error.code === 'stale') {
@@ -17,8 +15,13 @@ export const decide = async (item, action, again) => {
       notice('This idea changed in another window. It now shows the latest decision. Choose again if you still want to change it.', { kind: 'alert' })
       return { error, item: fresh(item.id) }
     }
-    notice(`Your decision was not saved. ${error.message}`, { kind: 'alert', action: error.status !== 404 && ['Try again', again] })
+    notice(`Your decision was not saved. ${error.message.replace(' Nothing was saved.', '')}`, { kind: 'alert', action: error.status !== 404 && ['Try again', again] })
     return { error }
   }
+  try { await refresh('state', 'library') } catch (error) {
+    if (error.code !== 'lost' && error.code !== 'session') notice(`Your decision was saved, but this screen could not load it. ${error.message}`, { kind: 'alert' })
+    return { error }
+  }
+  return { item: fresh(item.id) }
 }
 export { fresh }
