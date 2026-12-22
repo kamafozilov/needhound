@@ -25,6 +25,7 @@ use super::{
     error::{BUSY, STALE, invalid},
     *,
 };
+use crate::summary::secrets;
 
 const LIMIT: Duration = Duration::from_secs(10);
 /// How long to wait for more output after a program has ended, because its own helpers may keep the pipe open.
@@ -32,6 +33,7 @@ const REST: Duration = Duration::from_millis(300);
 const OUTPUT: u64 = 64 * 1024;
 const MESSAGE: usize = 500;
 const FACTS: &str = "agents";
+const HIDDEN: &str = "(NeedHound hides this line, because it can hold a key or an account.)";
 
 struct Client {
     agent: Agent,
@@ -610,7 +612,7 @@ impl Output {
 
     fn message(&self) -> String {
         let text = [&self.errors, &self.text]
-            .map(|text| plain(text))
+            .map(|text| plain(&public(text)))
             .into_iter()
             .find(|text| !text.is_empty());
         text.unwrap_or_else(|| match self.code {
@@ -618,6 +620,26 @@ impl Output {
             None => "It was stopped before it finished.".into(),
         })
     }
+}
+
+/// The text without what a program repeats from its settings: numbered lines of a file, and lines that look
+/// like a key or name an account.
+fn public(text: &str) -> String {
+    let private = |line: &str| {
+        let numbered = line.split_once('|').is_some_and(|(number, _)| {
+            let number = number.trim();
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        });
+        let account = |word: &str| {
+            word.split_once('@')
+                .is_some_and(|(name, host)| !name.is_empty() && host.contains('.'))
+        };
+        numbered || secrets::found(line) || line.split_whitespace().any(account)
+    };
+    text.lines()
+        .map(|line| if private(line) { HIDDEN } else { line })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Text without colours and control characters, short enough for a message.
