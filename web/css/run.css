@@ -1,0 +1,26 @@
+.fill { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.act { padding-top: var(--s5); border-top: 1.5px solid var(--line); display: grid; gap: var(--s3); }
+.clock { display: flex; align-items: baseline; gap: 12px; font-size: var(--t3); color: var(--soft); }
+.clock strong { font-size: 56px; line-height: 1; font-weight: 700; color: var(--ink); letter-spacing: -.02em; }
+.tick.is-fixed { cursor: default; } .tick.is-fixed:hover { background: none; }
+.stages { display: flex; max-width: 1320px; margin: var(--s5) 0; }
+.stages li { position: relative; flex: 1; display: grid; gap: 2px; padding: 34px var(--s5) 0 0; }
+.stages li::before { content: ""; position: absolute; left: 0; top: 2px; z-index: 1; width: 20px; height: 20px; border-radius: 50%; background: var(--ink); }
+.stages li:not(:last-child)::after { content: ""; position: absolute; left: 10px; right: -10px; top: 10px; height: 4px; background: var(--ink); }
+.stages .small { color: var(--faint); }
+.stages .is-stop::before { width: 6px; height: 28px; border-radius: 3px; top: -2px; left: 4px; }
+.stages .is-stop:not(:last-child)::after { background: none; }
+.stages li:has(+ .is-never)::after { right: 8px; left: 28px; height: 8px; top: 8px; background: radial-gradient(circle at 50% 50%, var(--grey) 2.5px, transparent 3.1px) 0 0 / 16px 8px round; }
+.stages .is-never { color: var(--faint); }
+.stages .is-never::before { background: none; border: 2px dashed var(--grey); }
+.stages:has(.is-stop:last-child) li:nth-last-child(2)::after { right: -6px; }
+.stages li { align-content: start; }
+.run-top > .back { margin-bottom: var(--s1); } .run-top > .head { margin-bottom: 0; }
+.run-top .lead { margin-top: var(--s2); max-width: 64ch; }
+.run-band { z-index: 3 !important; background: var(--far); border-bottom: 1.5px solid var(--ink); padding: var(--s4) var(--edge-x) var(--s2); margin-bottom: var(--s4); }
+.run-foot { z-index: 3 !important; margin-top: auto; background: var(--far); border-top: 1.5px solid var(--ink); padding: var(--s5) var(--edge-x); display: flex; flex-wrap: wrap; gap: var(--s5) var(--s8); align-items: flex-start; }
+.run-record h2 { font-size: var(--t2); margin-bottom: var(--s3); }
+.run-record .facts { font-size: 14px; }
+.plain > .run-record { margin-top: var(--s6); padding-top: var(--s5); border-top: 1.5px solid var(--line); }
+.run-map .rows { margin-bottom: var(--s6); }
+@media (max-width: 899px) { .clock strong { font-size: 44px; } .run-foot { display: block; } .run-foot .run-record { margin-top: var(--s5); } }

@@ -41,7 +41,7 @@ fn only_selected_unignored_files_are_read() -> Result<()> {
         "package.json".into(),
     ])?;
     assert_eq!(preview.used, ["README.md"]);
-    assert!(preview.draft.contains("Mentions: Installation, Usage."));
+    assert!(preview.facts[0].contains("Mentions: Installation, Usage."));
     assert!(!serde_json::to_string(&preview)?.contains("private"));
     assert_eq!(
         preview.skipped,
@@ -229,7 +229,6 @@ fn summaries_use_only_counts_and_fixed_vocabulary() -> Result<()> {
             "pyproject.toml: Python. Tool sections: 1. Project dependencies: 1.",
         ]
     );
-    assert!(preview.draft.ends_with(&preview.facts.join("\n")));
     assert!(!serde_json::to_string(&preview)?.contains("private"));
     assert!(!root.join("private").exists());
     Ok(())
@@ -252,7 +251,7 @@ fn inherited_rules_and_nested_roots_fail_closed() -> Result<()> {
 }
 
 #[test]
-fn bad_inputs_produce_no_draft() -> Result<()> {
+fn bad_inputs_produce_no_items() -> Result<()> {
     let dir = tempdir()?;
     for (name, bytes) in SOURCES
         .into_iter()
@@ -261,7 +260,7 @@ fn bad_inputs_produce_no_draft() -> Result<()> {
         fs::write(dir.path().join(name), bytes)?;
     }
     let preview = Review::prepare(dir.path())?.read(&SOURCES.map(String::from))?;
-    assert!(preview.used.is_empty() && preview.draft.is_empty());
+    assert!(preview.used.is_empty() && preview.items.is_empty());
     assert_eq!(preview.skipped.len(), 4);
     Ok(())
 }

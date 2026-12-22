@@ -1,222 +1,20 @@
-use super::*;
+use anyhow::Context;
+use needhound::{GitHubRevision, ReadSource, schedule::Mode};
+use std::{
+    io::{BufRead, BufReader},
+    process::{Command, Stdio},
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
+
+use super::{fixture::*, *};
 use crate::{
-    github::tests::{UPDATED, logged, scheduled},
+    github::tests::{UPDATED, scheduled},
     web::{
-        browsing::{folder::Picker, with_clock},
         runner,
         schedules::{Run, work},
     },
 };
-use needhound::{GitHubRevision, ReadSource, schedule::Mode};
-use serde_json::json;
-use std::{
-    fs,
-    io::{BufRead, BufReader},
-    path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::atomic::{AtomicBool, AtomicI64, Ordering},
-    time::{Duration, Instant},
-};
-
-const START: i64 = 1_800_000_000;
-const SLOT: i64 = 6 * 3600;
-const SCHEDULE: &str = "/api/public/schedule";
-const TOPIC: &str = "webhook retries";
-
-type Calls = Arc<Mutex<Vec<String>>>;
-
-struct Fixture {
-    app: Router,
-    session: String,
-    clock: Arc<AtomicI64>,
-    calls: Calls,
-    updated: Arc<AtomicBool>,
-    remote: Arc<AtomicBool>,
-}
-
-impl Fixture {
-    fn new(db: Library) -> Result<Self> {
-        Self::with_picker(db, Box::new(|| panic!("unexpected folder dialog")))
-    }
-
-    fn with_folder(db: Library, root: &Path) -> Result<Self> {
-        let root = root.to_owned();
-        Self::with_picker(
-            db,
-            Box::new(move || {
-                let mut picker = tokio::process::Command::new("/usr/bin/printf");
-                picker.arg("%s/\n").arg(&root);
-                picker
-            }),
-        )
-    }
-
-    fn with_picker(db: Library, picker: Picker) -> Result<Self> {
-        let calls = Calls::default();
-        let clock = Arc::new(AtomicI64::new(START));
-        let updated = Arc::new(AtomicBool::new(false));
-        let remote = Arc::new(AtomicBool::new(false));
-        let record = |calls: &Calls| {
-            let calls = calls.clone();
-            move |path: &str| calls.lock().unwrap().push(path.to_owned())
-        };
-        let complete = sources::fixture("complete".into(), record(&calls));
-        let changed = sources::fixture("updated".into(), record(&calls));
-        let flag = updated.clone();
-        let fetch: Box<crate::discover::Fetch> = Box::new(move |endpoint, path| {
-            if flag.load(Ordering::SeqCst) {
-                changed(endpoint, path)
-            } else {
-                complete(endpoint, path)
-            }
-        });
-        let (log, flag) = (record(&calls), remote.clone());
-        let select = move |name: &str| {
-            if flag.load(Ordering::SeqCst) {
-                Ok(scheduled("changed".into(), log.clone()))
-            } else {
-                logged(name, log.clone())
-            }
-        };
-        let time = clock.clone();
-        let app = with_clock(
-            HOST,
-            db,
-            select,
-            fetch,
-            picker,
-            Arc::new(move || time.load(Ordering::SeqCst)),
-        )?;
-        let session = token(&app);
-        Ok(Self {
-            app,
-            session,
-            clock,
-            calls,
-            updated,
-            remote,
-        })
-    }
-
-    fn call(&self, method: &str, path: &str, body: Value, status: StatusCode) -> Value {
-        let request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("host", HOST)
-            .header("origin", ORIGIN)
-            .header("content-type", "application/json")
-            .header(SESSION, &self.session);
-        let text = send(&self.app, request, &body.to_string(), status);
-        serde_json::from_str(&text).unwrap_or(Value::Null)
-    }
-
-    fn state(&self) -> Value {
-        let request = get(SCHEDULE).header(SESSION, &self.session);
-        serde_json::from_str(&send(&self.app, request, "", StatusCode::OK)).unwrap()
-    }
-
-    fn target(&self, kind: &str) -> Value {
-        self.state()["targets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|t| t["kind"] == kind && t["source"] != "folder")
-            .unwrap()
-            .clone()
-    }
-
-    fn calls(&self) -> usize {
-        self.calls.lock().unwrap().len()
-    }
-
-    fn search(&self) {
-        let ticket = self.call(
-            "PUT",
-            "/api/public/discover",
-            json!({"topic":TOPIC,"retry":false}),
-            StatusCode::OK,
-        );
-        self.call(
-            "POST",
-            "/api/public/discover",
-            ticket,
-            StatusCode::NO_CONTENT,
-        );
-    }
-
-    fn read(&self) -> String {
-        let choice = self.call(
-            "PUT",
-            "/api/public/github",
-            json!({"repository":"example/tide"}),
-            StatusCode::OK,
-        );
-        let plan = self.call("POST", "/api/public/github", choice, StatusCode::OK);
-        let preview = self.call(
-            "POST",
-            "/api/public/github/files",
-            json!({"nonce":plan["nonce"],"repository":plan["github"]["repository"],
-                "commit":plan["github"]["commit"],"files":["README.md"]}),
-            StatusCode::OK,
-        );
-        preview["project_id"].as_str().unwrap().to_owned()
-    }
-
-    fn folder(&self, files: &[&str]) -> String {
-        let plan = self.call("PUT", "/api/folder", json!({}), StatusCode::OK);
-        let preview = self.call(
-            "POST",
-            "/api/folder",
-            json!({"nonce":plan["nonce"],"files":files}),
-            StatusCode::OK,
-        );
-        preview["project_id"].as_str().unwrap().to_owned()
-    }
-
-    fn listed(&self, id: &str) -> Value {
-        self.state()["targets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|t| t["target"] == id)
-            .unwrap()
-            .clone()
-    }
-
-    fn offer(&self, kind: &str, target: &str, version: i64, status: StatusCode) -> Value {
-        self.call(
-            "PUT",
-            &format!("{SCHEDULE}/review"),
-            json!({"kind":kind,"target":target,"version":version,"hours":6}),
-            status,
-        )
-    }
-
-    fn enable(&self, offer: &Value, status: StatusCode) {
-        self.call(
-            "POST",
-            &format!("{SCHEDULE}/review"),
-            json!({"kind":offer["kind"],"target":offer["target"],"nonce":offer["nonce"]}),
-            status,
-        );
-    }
-
-    fn runner(&self, active: bool) -> Value {
-        self.call(
-            "PUT",
-            &format!("{SCHEDULE}/runner"),
-            json!({"active":active}),
-            StatusCode::OK,
-        )
-    }
-}
-
-fn private() -> Result<tempfile::TempDir> {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempdir()?;
-    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
-    Ok(dir)
-}
 
 fn until(what: &str, check: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -251,7 +49,7 @@ fn schedule_offers_are_one_use_versioned_and_bound_to_this_launch() -> Result<()
     let initial = app.state();
     assert_eq!(initial["runner"], json!({"active":false}));
     assert_eq!(initial["targets"], json!([]));
-    app.offer("discover", TOPIC, 0, StatusCode::CONFLICT);
+    app.no_offer("discover", TOPIC, 0, "busy");
     app.search();
     let id = app.read();
     let searched = app.calls();
@@ -260,24 +58,24 @@ fn schedule_offers_are_one_use_versioned_and_bound_to_this_launch() -> Result<()
     assert_eq!(topic["eligible"], true);
     assert_eq!(project["eligible"], true);
     assert_eq!(project["files"], json!(["README.md"]));
-    app.offer("discover", TOPIC, 1, StatusCode::CONFLICT);
-    app.call(
+    app.no_offer("discover", TOPIC, 1, "stale");
+    app.refuse(
         "PUT",
         &format!("{SCHEDULE}/review"),
         json!({"kind":"discover","target":TOPIC,"version":0,"hours":12}),
-        StatusCode::CONFLICT,
+        "invalid",
     );
-    let replaced = app.offer("discover", TOPIC, 0, StatusCode::OK);
-    let cancelled = app.offer("discover", TOPIC, 0, StatusCode::OK);
-    app.enable(&replaced, StatusCode::CONFLICT);
+    let replaced = app.offer("discover", TOPIC, 0);
+    let cancelled = app.offer("discover", TOPIC, 0);
+    app.not_enabled(&replaced, "stale");
     app.call(
         "DELETE",
         &format!("{SCHEDULE}/review"),
         json!({"kind":"discover","target":TOPIC,"nonce":cancelled["nonce"]}),
         StatusCode::NO_CONTENT,
     );
-    app.enable(&cancelled, StatusCode::CONFLICT);
-    let offer = app.offer("discover", TOPIC, 0, StatusCode::OK);
+    app.not_enabled(&cancelled, "used");
+    let offer = app.offer("discover", TOPIC, 0);
     assert_eq!(offer["consent"]["first"], START + SLOT);
     assert!(
         offer["consent"]["scope"]["query"]
@@ -287,18 +85,18 @@ fn schedule_offers_are_one_use_versioned_and_bound_to_this_launch() -> Result<()
     );
     let mut swapped = offer.clone();
     swapped["kind"] = json!("project");
-    app.enable(&swapped, StatusCode::CONFLICT);
-    let offer = app.offer("discover", TOPIC, 0, StatusCode::OK);
+    app.not_enabled(&swapped, "stale");
+    let offer = app.offer("discover", TOPIC, 0);
     swapped = offer.clone();
     swapped["target"] = json!("other topic");
-    app.enable(&swapped, StatusCode::CONFLICT);
-    let offer = app.offer("discover", TOPIC, 0, StatusCode::OK);
+    app.not_enabled(&swapped, "stale");
+    let offer = app.offer("discover", TOPIC, 0);
     app.clock.store(START + 300, Ordering::SeqCst);
-    app.enable(&offer, StatusCode::CONFLICT);
+    app.not_enabled(&offer, "expired");
     app.clock.store(START, Ordering::SeqCst);
-    let offer = app.offer("discover", TOPIC, 0, StatusCode::OK);
-    app.enable(&offer, StatusCode::OK);
-    app.enable(&offer, StatusCode::CONFLICT);
+    let offer = app.offer("discover", TOPIC, 0);
+    app.enable(&offer);
+    app.not_enabled(&offer, "used");
     let db = Library::open(dir.path())?;
     assert!(matches!(
         db.schedule(TOPIC)?.mode,
@@ -307,39 +105,39 @@ fn schedule_offers_are_one_use_versioned_and_bound_to_this_launch() -> Result<()
             due
         } if due == START + SLOT
     ));
-    let replace = app.offer("discover", TOPIC, 1, StatusCode::OK);
+    let replace = app.offer("discover", TOPIC, 1);
     app.call(
         "POST",
         &format!("{SCHEDULE}/stop"),
         json!({"kind":"discover","target":TOPIC,"version":1}),
         StatusCode::OK,
     );
-    app.call(
+    app.refuse(
         "POST",
         &format!("{SCHEDULE}/stop"),
         json!({"kind":"discover","target":TOPIC,"version":1}),
-        StatusCode::CONFLICT,
+        "stale",
     );
-    app.enable(&replace, StatusCode::CONFLICT);
+    app.not_enabled(&replace, "stale");
     assert!(matches!(db.schedule(TOPIC)?.mode, Mode::Manual));
-    let project = app.offer("project", &id, 0, StatusCode::OK);
+    let project = app.offer("project", &id, 0);
     assert_eq!(
         project["consent"]["project"]["scope"]["source"]["repository"],
         "Example/tide"
     );
     let other = Fixture::new(Library::open(dir.path())?)?;
     assert_eq!(other.target("project")["eligible"], false);
-    other.offer("project", &id, 0, StatusCode::CONFLICT);
-    other.enable(&project, StatusCode::CONFLICT);
-    app.enable(&project, StatusCode::OK);
+    other.no_offer("project", &id, 0, "busy");
+    other.not_enabled(&project, "stale");
+    app.enable(&project);
     assert!(matches!(
         db.project_schedule(&id)?.mode,
         Mode::ReviewFirst { .. }
     ));
     assert_eq!(app.target("project")["eligible"], true);
-    let stale = app.offer("project", &id, 1, StatusCode::OK);
+    let stale = app.offer("project", &id, 1);
     app.read();
-    app.enable(&stale, StatusCode::CONFLICT);
+    app.not_enabled(&stale, "stale");
     assert_eq!(db.project_schedule(&id)?.version, 1);
     assert_eq!(app.calls(), searched + 4);
     assert_eq!(other.calls(), 0);
@@ -354,8 +152,8 @@ fn browser_runner_skips_missed_and_busy_slots_and_pauses_an_unlinked_folder() ->
     app.search();
     let id = app.read();
     for (kind, target) in [("discover", TOPIC), ("project", id.as_str())] {
-        let offer = app.offer(kind, target, 0, StatusCode::OK);
-        app.enable(&offer, StatusCode::OK);
+        let offer = app.offer(kind, target, 0);
+        app.enable(&offer);
     }
     let db = Library::open(dir.path())?;
     rusqlite::Connection::open(dir.path().join("needhound.sqlite3"))?.execute(
@@ -370,11 +168,11 @@ fn browser_runner_skips_missed_and_busy_slots_and_pauses_an_unlinked_folder() ->
         db.due_projects(START + SLOT)?
             .contains(&"folder-marker".to_owned())
     );
-    let history = db.github_history()?;
+    let project = &db.projects()?[0];
     let revision = GitHubRevision {
-        repository_id: history[0]["repository_id"].as_str().unwrap().parse()?,
+        repository_id: project["repository_id"].as_str().unwrap().parse()?,
         repository: "Example/tide".into(),
-        commit: history[0]["commit"].as_str().unwrap().into(),
+        commit: project["commit"].as_str().unwrap().into(),
     };
     let busy = Library::open(dir.path())?;
     let lock = busy.manual_lock(ReadSource::GitHub(&revision))?;
@@ -414,47 +212,29 @@ fn browser_runner_skips_missed_and_busy_slots_and_pauses_an_unlinked_folder() ->
     let pending = app.target("discover");
     assert_eq!(pending["schedule"]["pending"], true);
     let version = pending["schedule"]["version"].as_i64().unwrap();
-    let inspect = |version: i64, status| {
-        app.call(
-            "PUT",
-            &format!("{SCHEDULE}/pending"),
-            json!({"kind":"discover","target":TOPIC,"version":version}),
-            status,
-        )
-    };
-    let resolve = |ticket: &Value, keep: bool, status| {
-        app.call(
-            "POST",
-            &format!("{SCHEDULE}/pending"),
-            json!({"kind":ticket["kind"],"target":ticket["target"],"nonce":ticket["nonce"],"keep":keep}),
-            status,
-        )
-    };
-    inspect(version - 1, StatusCode::CONFLICT);
-    let first = inspect(version, StatusCode::OK);
+    let path = format!("{SCHEDULE}/pending");
+    let choice = |version: i64| json!({"kind":"discover","target":TOPIC,"version":version});
+    let inspect = |version| app.call("PUT", &path, choice(version), StatusCode::OK);
+    let keep = |ticket: &Value| json!({"kind":ticket["kind"],"target":ticket["target"],"nonce":ticket["nonce"],"keep":true});
+    let refuse = |ticket: &Value, code| app.refuse("POST", &path, keep(ticket), code);
+    app.refuse("PUT", &path, choice(version - 1), "stale");
+    let first = inspect(version);
     assert!(first["view"]["leads"].to_string().contains("still fail"));
-    let second = inspect(version, StatusCode::OK);
-    resolve(&first, true, StatusCode::CONFLICT);
+    let second = inspect(version);
+    refuse(&first, "stale");
     db.stop_schedule(TOPIC, version)?;
-    resolve(&second, true, StatusCode::CONFLICT);
+    refuse(&second, "stale");
     let current = db.schedule(TOPIC)?.version;
     let revision = db.search(TOPIC)?.revision;
-    let ticket = inspect(current, StatusCode::OK);
-    assert_eq!(resolve(&ticket, true, StatusCode::OK), Value::Null);
-    resolve(&ticket, true, StatusCode::CONFLICT);
+    let ticket = inspect(current);
+    let kept = app.call("POST", &path, keep(&ticket), StatusCode::OK);
+    assert_eq!(kept, Value::Null);
+    refuse(&ticket, "used");
+    app.refuse("PUT", &path, choice(current), "already_reviewed");
     assert!(!db.schedule(TOPIC)?.pending);
     assert_eq!(db.search(TOPIC)?.revision, revision + 1);
     assert_eq!(app.calls(), calls);
     Ok(())
-}
-
-fn tide(dir: &Path) -> Result<PathBuf> {
-    let root = dir.canonicalize()?.join("tide");
-    fs::create_dir(&root)?;
-    fs::write(root.join("README.md"), "Testing private-marker")?;
-    fs::write(root.join("package.json"), "{}")?;
-    fs::write(root.join(".gitignore"), "Cargo.toml\n# private-marker")?;
-    Ok(root)
 }
 
 #[test]
@@ -462,36 +242,36 @@ fn a_folder_schedule_reads_only_approved_files_and_waits_for_review() -> Result<
     let dir = private()?;
     let data = private()?;
     let root = tide(dir.path())?;
-    let app = Fixture::with_folder(Library::open(data.path())?, &root)?;
-    let id = app.folder(&["README.md"]);
+    let app = Fixture::new(Library::open(data.path())?)?;
+    let id = app.folder(&root, &["README.md"]);
     let listed = app.listed(&id);
     assert_eq!(listed["source"], "folder");
     assert_eq!(listed["eligible"], true);
     assert_eq!(listed["files"], json!(["README.md"]));
     assert_eq!(listed["schedule"]["mode"], "manual");
     for hours in [1, 12, 25] {
-        app.call(
+        app.refuse(
             "PUT",
             &format!("{SCHEDULE}/review"),
             json!({"kind":"project","target":id,"version":0,"hours":hours}),
-            StatusCode::CONFLICT,
+            "invalid",
         );
     }
-    let stale = app.offer("project", &id, 0, StatusCode::OK);
-    app.folder(&["README.md"]);
-    app.enable(&stale, StatusCode::CONFLICT);
-    let offer = app.offer("project", &id, 0, StatusCode::OK);
+    let stale = app.offer("project", &id, 0);
+    app.folder(&root, &["README.md"]);
+    app.not_enabled(&stale, "stale");
+    let offer = app.offer("project", &id, 0);
     let scope = &offer["consent"]["project"]["scope"];
     assert_eq!(scope["files"], json!(["README.md"]));
     assert_eq!(scope["source"]["root"], json!(root));
     assert_eq!(scope["source"]["rules"][0]["name"], ".gitignore");
     assert!(!offer.to_string().contains("private-marker"));
-    app.enable(&offer, StatusCode::OK);
-    app.enable(&offer, StatusCode::CONFLICT);
+    app.enable(&offer);
+    app.not_enabled(&offer, "used");
     let other = Fixture::new(Library::open(data.path())?)?;
     assert_eq!(other.listed(&id)["eligible"], false);
     assert_eq!(other.state()["runner"]["active"], false);
-    other.offer("project", &id, 1, StatusCode::CONFLICT);
+    other.no_offer("project", &id, 1, "busy");
 
     let db = Library::open(data.path())?;
     fs::write(root.join("README.md"), "Deployment private-marker")?;
@@ -520,12 +300,12 @@ fn a_folder_schedule_reads_only_approved_files_and_waits_for_review() -> Result<
         }
         assert!(matches!(events.next(), Err(rustix::io::Errno::WOULDBLOCK)));
     }
-    let plan = app.call("PUT", "/api/folder", json!({}), StatusCode::OK);
-    app.call(
+    let plan = app.call("PUT", "/api/folder", json!({"path":root}), StatusCode::OK);
+    app.refuse(
         "POST",
         "/api/folder",
         json!({"nonce":plan["nonce"],"files":["README.md"]}),
-        StatusCode::LOCKED,
+        "pending_review",
     );
     let listed = app.listed(&id);
     assert_eq!(listed["eligible"], false);
@@ -568,12 +348,9 @@ fn a_changed_folder_pauses_and_needs_a_new_review() -> Result<()> {
         let dir = private()?;
         let data = private()?;
         let root = tide(dir.path())?;
-        let app = Fixture::with_folder(Library::open(data.path())?, &root)?;
-        let id = app.folder(&["README.md"]);
-        app.enable(
-            &app.offer("project", &id, 0, StatusCode::OK),
-            StatusCode::OK,
-        );
+        let app = Fixture::new(Library::open(data.path())?)?;
+        let id = app.folder(&root, &["README.md"]);
+        app.enable(&app.offer("project", &id, 0));
         let outside = dir.path().join("outside");
         match change {
             "root" => {
@@ -606,13 +383,10 @@ fn a_changed_folder_pauses_and_needs_a_new_review() -> Result<()> {
             "{change}"
         );
         let version = listed["schedule"]["version"].as_i64().unwrap();
-        app.offer("project", &id, version, StatusCode::CONFLICT);
+        app.no_offer("project", &id, version, "busy");
         if change == "rules" {
-            assert_eq!(app.folder(&["README.md"]), id);
-            app.enable(
-                &app.offer("project", &id, version, StatusCode::OK),
-                StatusCode::OK,
-            );
+            assert_eq!(app.folder(&root, &["README.md"]), id);
+            app.enable(&app.offer("project", &id, version));
         }
     }
     Ok(())
@@ -624,8 +398,8 @@ fn stopping_the_runner_blocks_further_requests_and_late_results() -> Result<()> 
     let app = Fixture::new(Library::open(dir.path())?)?;
     app.search();
     let id = app.read();
-    let offer = app.offer("project", &id, 0, StatusCode::OK);
-    app.enable(&offer, StatusCode::OK);
+    let offer = app.offer("project", &id, 0);
+    app.enable(&offer);
     let db = Library::open(dir.path())?;
     let run = Run::new(START + 1);
     let calls = Calls::default();
@@ -653,8 +427,8 @@ fn a_ready_summary_is_inspected_and_used_once_without_source_calls() -> Result<(
     let dir = private()?;
     let app = Fixture::new(Library::open(dir.path())?)?;
     let id = app.read();
-    let offer = app.offer("project", &id, 0, StatusCode::OK);
-    app.enable(&offer, StatusCode::OK);
+    let offer = app.offer("project", &id, 0);
+    app.enable(&offer);
     app.remote.store(true, Ordering::SeqCst);
     app.runner(true);
     app.clock.store(START + SLOT, Ordering::SeqCst);
@@ -682,12 +456,7 @@ fn a_ready_summary_is_inspected_and_used_once_without_source_calls() -> Result<(
     let choice = json!({"kind":"project","target":id,"nonce":ticket["nonce"],"keep":true});
     let mut other = choice.clone();
     other["kind"] = json!("discover");
-    app.call(
-        "POST",
-        &format!("{SCHEDULE}/pending"),
-        other,
-        StatusCode::CONFLICT,
-    );
+    app.refuse("POST", &format!("{SCHEDULE}/pending"), other, "stale");
     let ticket = app.call(
         "PUT",
         &format!("{SCHEDULE}/pending"),
@@ -703,23 +472,17 @@ fn a_ready_summary_is_inspected_and_used_once_without_source_calls() -> Result<(
     );
     assert_eq!(summary["github"]["commit"], UPDATED);
     assert!(
-        summary["snapshot"]["draft"]
-            .as_str()
-            .unwrap()
+        summary["snapshot"]["facts"]
+            .to_string()
             .contains("Deployment")
     );
     assert_eq!(summary["recorded"], Value::Null);
-    app.call(
-        "POST",
-        &format!("{SCHEDULE}/pending"),
-        choice,
-        StatusCode::CONFLICT,
-    );
-    app.call(
+    app.refuse("POST", &format!("{SCHEDULE}/pending"), choice, "used");
+    app.refuse(
         "PUT",
         &format!("{SCHEDULE}/pending"),
         body,
-        StatusCode::CONFLICT,
+        "already_reviewed",
     );
     let state = db.project_schedule(&id)?;
     assert!(!state.pending);
@@ -764,65 +527,4 @@ fn hold_lock() -> Result<()> {
     println!("held");
     std::io::stdin().lines().for_each(drop);
     Ok(())
-}
-
-#[test]
-#[ignore = "loopback fixture for tests/schedules.py"]
-fn serve_fixture() -> Result<()> {
-    use std::io::Write;
-    if std::env::var("NEEDHOUND_BROWSER_FIXTURE").is_err() {
-        return Ok(());
-    }
-    let home = std::env::current_dir()?;
-    let db = private_library(&home.join(".needhound"))?;
-    let path = home.clone();
-    let log = move |request: &str| {
-        let mut output = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(path.join("requests"))
-            .unwrap();
-        writeln!(output, "{request}").unwrap();
-    };
-    let switched = {
-        let home = home.clone();
-        move || home.join("scheduled").exists()
-    };
-    let complete = sources::fixture("complete".into(), log.clone());
-    let changed = sources::fixture("updated".into(), log.clone());
-    let (scheduled_now, select_now) = (switched.clone(), switched);
-    let fetch: Box<crate::discover::Fetch> = Box::new(move |endpoint, path| {
-        if scheduled_now() {
-            changed(endpoint, path)
-        } else {
-            complete(endpoint, path)
-        }
-    });
-    let select = move |name: &str| {
-        if select_now() {
-            Ok(scheduled("changed".into(), log.clone()))
-        } else {
-            logged(name, log.clone())
-        }
-    };
-    let clock = move || {
-        let offset = std::fs::read_to_string(home.join("offset")).unwrap_or_default();
-        runner::now() + offset.trim().parse::<i64>().unwrap_or(0)
-    };
-    let socket = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    socket.set_nonblocking(true)?;
-    let app = with_clock(
-        &socket.local_addr()?.to_string(),
-        db,
-        select,
-        fetch,
-        Box::new(|| {
-            let mut picker = tokio::process::Command::new("/bin/sh");
-            picker.args(["-c", r#"printf '%s/Demo project/\n' "$PWD""#]);
-            picker.current_dir(std::env::current_dir().unwrap());
-            picker
-        }),
-        Arc::new(clock),
-    )?;
-    listen(socket, app)
 }

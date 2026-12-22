@@ -131,6 +131,29 @@ impl Library {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn topic_list(&self) -> Result<Vec<serde_json::Value>> {
+        let mut list = Vec::new();
+        for topic in self.topics()? {
+            let search = self.search(&topic)?;
+            let analyses: i64 = self.db.query_row(
+                "SELECT count(*) FROM discover_analyses WHERE topic=?1",
+                [&topic],
+                |r| r.get(0),
+            )?;
+            let schedule = self.schedule(&topic)?;
+            let last = search.partial.as_ref().or(search.complete.as_ref());
+            let checked = last.and_then(|c| c.github.as_ref().or(c.ask.as_ref()));
+            list.push(serde_json::json!({
+                "topic":topic, "checked":checked.map(|page| &page.checked),
+                "leads":last.map_or(0, |c| c.leads().len()), "analyses":analyses,
+                "partial":search.partial.is_some(),
+                "scheduled":matches!(schedule.mode, super::schedule::Mode::ReviewFirst { .. }),
+                "pending":schedule.pending
+            }));
+        }
+        Ok(list)
+    }
+
     pub fn search(&self, topic: &str) -> Result<Search> {
         let mut query = self.db.prepare(
             "SELECT revision, partial, complete, unchanged FROM discover WHERE topic = ?1",

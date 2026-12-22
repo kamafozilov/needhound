@@ -1,0 +1,122 @@
+/* The map: near bank, river, far bank. Everything here is CSS. Nothing is measured in script. */
+.map { position: relative; isolation: isolate; flex: 1; display: flex; flex-direction: column; background: linear-gradient(to right, var(--near) calc(var(--at) + var(--wide) / 2), var(--far) 0); --at: 35%; --wide: 20%; --line-y: 26px; }
+.map > * { position: relative; }
+.river { position: absolute !important; z-index: 1; top: 0; bottom: 0; left: var(--at); width: var(--wide); pointer-events: none; }
+.river::before, .river::after { content: ""; position: absolute; inset: 0; background: var(--water); -webkit-mask: url("../icons/river.svg") 0 0 / 100% 720px repeat-y; mask: url("../icons/river.svg") 0 0 / 100% 720px repeat-y; }
+.river::after { background: var(--deep); -webkit-mask-image: url("../icons/deep.svg"); mask-image: url("../icons/deep.svg"); }
+.over { z-index: 2; }
+.near { color: var(--ink); }
+.far { color: var(--ink); }
+.water { color: var(--water-ink); z-index: 2; }
+
+/* Trail: a solid line is evidence. Its nodes are the sources: filled is a public report, a ring is your own file. */
+.trail { position: relative; flex: 1 1 auto; align-self: center; display: flex; align-items: center; gap: 5px; height: 14px; min-width: 28px; padding-left: 12px; }
+.trail::before { content: ""; position: absolute; left: 0; right: 0; top: 5.5px; height: 3px; border-radius: 2px 0 0 2px; background: var(--c); }
+.node { position: relative; flex: none; width: 12px; height: 12px; border-radius: 50%; border: 3px solid var(--c); background: var(--c); }
+.node.is-file { background: var(--near); }
+.node.is-claim { border: 2px dashed var(--grey); background: var(--near); }
+.stop { position: relative; flex: none; width: 4px; height: 22px; border-radius: 2px; background: var(--ink); }
+
+/* Stones: a proposal, not built. */
+.stones { height: 8px; background: radial-gradient(circle at 50% 50%, var(--c) 3.5px, transparent 4.1px) 0 0 / 22px 8px round no-repeat; }
+.stones.is-two { width: 26px; background: radial-gradient(circle at 4px 4px, var(--c) 3.5px, transparent 4.1px) 0 0 / 18px 8px repeat-x; }
+
+/* Signpost: the idea or stop you are on. */
+.sign { --tip: 20px; display: inline-flex; align-items: center; min-height: 40px; padding: 6px calc(var(--tip) + 10px) 6px 16px; color: var(--ink); clip-path: polygon(0 0, calc(100% - var(--tip)) 0, 100% 50%, calc(100% - var(--tip)) 100%, 0 100%); transition: background var(--quick); }
+.sign.is-on { background: var(--sign); color: var(--on-sign); }
+.sign.is-open { position: relative; background: var(--ink); }
+.sign.is-open::before { content: ""; position: absolute; z-index: -1; inset: 2px; background: var(--far); clip-path: polygon(0 0, calc(100% - var(--tip) + 1px) 0, calc(100% - 1px) 50%, calc(100% - var(--tip) + 1px) 100%, 0 100%); }
+.sign.is-open { isolation: isolate; }
+.sign.is-off { background: var(--line); color: var(--ink); }
+
+/* Idea rows, used on Home, a project, and a finished run */
+.map-bar { z-index: 4 !important; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: var(--s4) var(--edge-x) var(--s2); }
+.map-bar .push { margin-left: auto; display: flex; gap: var(--s2); flex-wrap: wrap; }
+.map-bar .push:has(> .quiet:last-child), .topic-head .row-btns:has(> .quiet:last-child) { margin-right: -12px; }
+.cols { display: grid; grid-template-columns: var(--at) var(--wide) minmax(0, 1fr); }
+.map-head { z-index: 2; align-items: end; padding: var(--s2) 0 var(--s2); }
+.map-head > :nth-child(1) { padding-left: var(--edge-x); }
+.map-head > :nth-child(2) { text-align: center; color: var(--water-ink); }
+.map-head > :nth-child(3) { padding-left: 24px; }
+.map-head h1 { font-size: var(--t4); }
+.map-head p { font-weight: 600; }
+.rows { z-index: 2; }
+.row { position: relative; min-height: 72px; align-items: start; padding: 6px 0; }
+.rows.is-long .row { content-visibility: auto; contain-intrinsic-size: auto 72px; }
+.row-near { z-index: 0; display: flex; align-items: flex-start; gap: 12px; padding: 0 0 0 var(--edge-x); min-width: 0; margin-right: -8px; }
+.row-near .badge { margin-top: 8px; }
+.row-near .trail { align-self: flex-start; margin-top: 13px; }
+.row-need { flex: 0 1 auto; min-width: 0; padding-top: 10px; }
+.row-need p { font-weight: 500; line-height: 1.35; text-wrap: pretty; }
+.row-need small { display: block; margin-top: 1px; font-size: var(--t1); line-height: 1.4; color: var(--faint); }
+.row-gap { display: grid; grid-template-columns: 26px minmax(0, 1fr) 26px; align-items: start; gap: 10px; padding: 0 6px 0 14px; font-size: 14.5px; line-height: 1.35; font-weight: 600; text-align: center; color: var(--water-ink); text-wrap: balance; z-index: 2; position: relative; }
+.row-idea { display: flex; align-items: flex-start; gap: var(--s3); padding: 0 var(--edge-x) 0 8px; min-width: 0; }
+.row-gap .stones { margin-top: 16px; }
+.row-gap > :nth-child(2) { display: grid; align-items: center; min-height: 40px; }
+.row-main { flex: 1; min-width: 0; }
+.row-title { max-width: 100%; font-size: var(--t4); line-height: 1.22; font-weight: 700; text-decoration: none; letter-spacing: -.005em; }
+.row-title > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; }
+.row-title::after { content: ""; position: absolute; inset: 0; }
+.row:hover .row-title:not(.is-on) { background: var(--sign-soft); }
+.row-title:focus-visible { outline: 0; }
+.row:has(.row-title:focus-visible)::before { content: ""; position: absolute; inset: 1px calc(var(--edge-x) / 2); border: 3px solid var(--ink); border-radius: 10px; pointer-events: none; z-index: 3; }
+.row-sub { display: flex; align-items: center; gap: 0 10px; padding-left: 16px; font-size: 14px; line-height: 1.4; color: var(--soft); }
+.row-sub span { white-space: nowrap; }
+.row-sub span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.row-sub .link { position: relative; z-index: 2; }
+.row-side { position: relative; z-index: 2; flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 96px; min-height: 40px; }
+.row-side time { font-size: 14px; color: var(--faint); white-space: nowrap; }
+.row-side .saved { display: grid; place-items: center; width: 32px; height: 32px; margin-right: -6px; }
+.row-acts { display: none; margin-right: -7px; }
+.row:hover .row-acts, .row.is-on .row-acts, .row:focus-within .row-acts { display: flex; }
+.row:hover .row-date, .row.is-on .row-date, .row:focus-within .row-date { display: none; }
+.rows:has(.row:hover) .row.is-on:not(:hover):not(:focus-within) .row-acts { display: none; margin-right: -7px; }
+.rows:has(.row:hover) .row.is-on:not(:hover):not(:focus-within) .row-date { display: flex; }
+.row-date { display: flex; align-items: center; gap: 8px; }
+.row.is-gone { min-height: 60px; }
+.row.is-gone .row-need p { color: var(--faint); } .row.is-gone .badge:not(.is-off) { background: var(--grey); }
+.row.is-gone .trail::before { background: repeating-linear-gradient(90deg, var(--grey) 0 6px, transparent 6px 12px); }
+.row.is-gone .node { border-color: var(--grey); }
+.receipt { flex: 1; display: flex; align-items: center; gap: 10px; min-height: 40px; min-width: 0; padding-left: 16px; font-weight: 500; }
+.receipt b { font-weight: 700; }
+.map-foot { z-index: 2; margin-top: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: var(--s4) var(--edge-x); font-size: var(--t1); color: var(--soft); }
+.map-foot .push { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.key { display: inline-flex; align-items: center; gap: 7px; }
+
+@media (max-width: 1199px) {
+  .home > .map-bar, .idea > .idea-bar { background: var(--far); border-bottom: 1.5px solid var(--ink); padding-bottom: var(--s4); }
+  .home > .map-bar + .map-head { padding-top: var(--s4); }
+  .map { --at: 34%; --wide: 22%; }
+  .row-title { font-size: 20px; }
+  .row-gap { font-size: 14px; grid-template-columns: 8px minmax(0, 1fr) 8px; gap: 8px; padding-inline: 10px 2px; }
+  .stones.is-two { width: 8px; }
+  
+}
+@media (max-width: 899px) {
+  .map { --at: 31%; --wide: 22%; }
+  .row-near { gap: 8px; }
+  .row-near .trail { min-width: 10px; padding-left: 2px; }
+  .row-near .trail .node { display: none; }
+  .row-near .badge { width: 20px; height: 20px; border-radius: 5px; margin-top: 10px; }
+  .row-need p { font-size: 14px; }
+  .row-gap { font-size: 13px; padding-inline: 8px 0; gap: 5px; }
+  .row-title { font-size: 18px; }
+  .row-idea { gap: 6px; padding-left: 4px; }
+  .row-title { padding-left: 12px; } .row-sub { padding-left: 12px; } .map-head > :nth-child(3) { padding-left: 16px; }
+  .map-bar .push .btn { font-size: 0; gap: 0; width: var(--control); padding: 0; }
+  .row-sub { font-size: 13px; }
+  .row-side { min-width: 64px; } .row-acts .btn { width: 28px; }
+  .row-side time { font-size: 13px; }
+  .map-foot .guide { display: none; }
+}
+@media (max-width: 620px) {
+  .map { --at: 0%; --wide: 24px; }
+  .map-head > :nth-child(-n+2) { display: none; }
+  .cols.row { display: block; padding: 8px 0 8px 24px; }
+  .cols.map-head { display: block; padding-left: 24px; }
+  .row-near { padding-left: 24px; }
+  .row-gap { display: block; text-align: start; padding: 0 24px; }
+  .row-gap .stones { display: none; }
+  .row-idea { padding-left: 8px; flex-wrap: wrap; }
+}
+@media (forced-colors: active) { .sign.is-on { outline: 3px solid Highlight; } .river::before, .river::after { forced-color-adjust: none; } }

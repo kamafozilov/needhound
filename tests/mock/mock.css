@@ -1,0 +1,5 @@
+.design-bar { position: fixed; z-index: 70; right: 12px; bottom: 12px; display: flex; gap: 12px; padding: 5px 12px; border-radius: 6px; background: var(--ink); color: var(--on-ink); font-size: 12px; opacity: .8; } .design-bar:hover { opacity: 1; }
+.gallery { columns: 300px; column-gap: 40px; } .gallery section { break-inside: avoid; margin-bottom: 28px; } .gallery h2 { font-size: 18px; margin-bottom: 6px; }
+.gallery a { display: grid; grid-template-columns: 64px 1fr; padding: 4px 0; text-decoration: none; } .gallery a:hover span:last-child { text-decoration: underline; } .gallery a span:first-child { color: var(--faint); }
+.gallery { font-size: 14px; }
+html[data-shot] .design-bar { display: none; }

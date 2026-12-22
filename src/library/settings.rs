@@ -14,6 +14,16 @@ pub enum Theme {
     Dark,
 }
 
+impl Theme {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct Settings {
     pub theme: Theme,

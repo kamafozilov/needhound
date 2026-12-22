@@ -40,7 +40,7 @@ fn v11_preserves_a_pending_topic_and_stopped_history_without_project_consent() -
     let mut db = enabled(dir.path())?;
     let project = db.link_folder("identity", &dir.path().join("private"), &["README.md"])?;
     let outcome = Outcome::Recommendation {
-        recommendation: demo::sample()?,
+        recommendation: Box::new(demo::sample()?),
     };
     let result = db
         .record_result(&project, &[1; 32], outcome, || Ok(()))?

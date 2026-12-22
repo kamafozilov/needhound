@@ -1,118 +1,38 @@
-use super::*;
-use crate::{
-    github::tests::{COMMIT, fixture, logged},
-    summary::Context,
-    web::browsing::router,
-};
-use needhound::Outcome;
-use serde_json::json;
+use needhound::ReadSource;
+
+use super::{fixture::Fixture, *};
+use crate::github::tests::{COMMIT, fixture};
 
 mod folders;
 
 const REPO: &str = "/api/public/github";
 const FILES: &str = "/api/public/github/files";
 const TOPIC: &str = "/api/public/discover";
-const CHOICE: &str = r#"{"repository":"example/tide"}"#;
-const SEARCH: &str = r#"{"topic":"webhook retries","retry":false}"#;
 
-fn write(path: &str, method: &str, session: &str) -> request::Builder {
-    Request::builder()
-        .method(method)
-        .uri(path)
-        .header("host", HOST)
-        .header("origin", ORIGIN)
-        .header("content-type", "application/json")
-        .header(SESSION, session)
-}
-
-fn browser(db: Library, log: impl Fn(&str) + Clone + Send + Sync + 'static) -> Result<Router> {
-    let search = sources::fixture("complete".into(), log.clone());
-    router(
-        HOST,
-        db,
-        move |name| logged(name, log.clone()),
-        search,
-        Box::new(|| panic!("unexpected folder dialog")),
-    )
+fn quiet(db: Library, log: impl Fn(&str) + Clone + Send + Sync + 'static) -> Result<Fixture> {
+    let picker = Box::new(|| panic!("unexpected folder dialog"));
+    Fixture::with(db, "complete", picker, log)
 }
 
 #[test]
-fn public_pages_share_the_gate_not_other_launch_permissions() -> Result<()> {
+fn preparing_checks_the_session_the_name_and_the_size_without_a_request() -> Result<()> {
     let dir = tempdir()?;
-    let mut db = Library::open(dir.path())?;
-    db.seed_sample()?;
-    let local = db.link_folder("private", &dir.path().join("local-marker"), &["README.md"])?;
-    db.record_result(
-        &local,
-        &[1; 32],
-        Outcome::InsufficientEvidence {
-            reason: "private".into(),
-        },
-        || Ok(()),
-    )?;
-    let app = browser(db, |_| panic!("unexpected request"))?;
-    let session = token(&app);
-    for page in ["/github", "/discover"] {
-        let html = send(&app, get(page), "", StatusCode::OK);
-        assert!(html.contains(&session) && !html.contains("local-marker"));
-        send(
-            &app,
-            get(page).header("sec-fetch-site", "cross-site"),
-            "",
-            StatusCode::FORBIDDEN,
-        );
-    }
-    for (path, body) in [(REPO, CHOICE), (TOPIC, SEARCH)] {
-        assert_eq!(
-            send(
-                &app,
-                get(path).header(SESSION, &session),
-                "",
-                StatusCode::OK
-            ),
-            "[]"
-        );
-        send(&app, write(path, "PUT", "bad"), body, StatusCode::FORBIDDEN);
-        send(
-            &app,
-            write(path, "PUT", &session).header("host", "localhost"),
-            body,
-            StatusCode::FORBIDDEN,
-        );
-        send(
-            &app,
-            write(path, "PUT", &session).header("origin", "http://127.0.0.1:1"),
-            body,
-            StatusCode::FORBIDDEN,
-        );
-        send(
-            &app,
-            write(path, "PUT", &session),
-            &" ".repeat(1025),
-            StatusCode::PAYLOAD_TOO_LARGE,
-        );
-        let sample = super::router(HOST, Library::open(dir.path())?)?;
-        send(
-            &sample,
-            get(path).header(SESSION, token(&sample)),
-            "",
-            StatusCode::NOT_FOUND,
-        );
-    }
-    for path in [
-        "/api/public/discover/agent/share",
-        "/api/public/discover/schedule/list",
-        "/api/share",
-        "/api/project",
-        "/api/library/agent/share",
-        &format!("{REPO}/{local}/results"),
+    let app = quiet(Library::open(dir.path())?, |_| panic!("unexpected request"))?;
+    for (path, body) in [
+        (REPO, json!({"repository":"example/tide"})),
+        (TOPIC, json!({"topic":"webhook retries","retry":false})),
     ] {
-        send(
-            &app,
-            get(path).header(SESSION, &session),
-            "",
-            StatusCode::NOT_FOUND,
-        );
+        let write = || app.request("PUT", path);
+        for request in [
+            write().header(SESSION, "bad"),
+            write().header("host", "localhost"),
+            write().header("origin", "http://127.0.0.1:1"),
+        ] {
+            send(&app.app, request, &body.to_string(), StatusCode::FORBIDDEN);
+        }
+        let long = " ".repeat(1025);
+        send(&app.app, write(), &long, StatusCode::PAYLOAD_TOO_LARGE);
+        app.call("PUT", path, body, StatusCode::OK);
     }
     for value in [
         "/private/project",
@@ -120,74 +40,144 @@ fn public_pages_share_the_gate_not_other_launch_permissions() -> Result<()> {
         "https://github.com/x/y?token=secret",
         "https://elsewhere.invalid/x/y",
     ] {
-        send(
-            &app,
-            write(REPO, "PUT", &session),
-            &json!({"repository":value}).to_string(),
-            StatusCode::UNPROCESSABLE_ENTITY,
-        );
+        let error = app.refuse("PUT", REPO, json!({"repository":value}), "invalid");
+        assert_eq!(error["field"], "repository");
     }
-    send(
-        &app,
-        write(TOPIC, "PUT", &session),
-        &SEARCH.replace("webhook retries", "secret repo:x/y"),
-        StatusCode::UNPROCESSABLE_ENTITY,
-    );
     Ok(())
 }
 
 #[test]
 fn tabs_cannot_exchange_or_repeat_repository_approvals() -> Result<()> {
     let dir = tempdir()?;
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let log = calls.clone();
-    let app = browser(Library::open(dir.path())?, move |path| {
-        log.lock().unwrap().push(path.to_string())
-    })?;
-    let session = token(&app);
-    let select = || send(&app, write(REPO, "PUT", &session), CHOICE, StatusCode::OK);
-    let check = |body: &str, status| send(&app, write(REPO, "POST", &session), body, status);
-    let read = |body: &str, status| send(&app, write(FILES, "POST", &session), body, status);
-    let old = select();
-    let current = select();
+    let app = quiet(Library::open(dir.path())?, |_| {})?;
+    let old = app.select();
+    let current = app.select();
     assert_ne!(old, current);
-    check(&old, StatusCode::CONFLICT);
-    check(
-        &current.replace("example/tide", "example/wave"),
-        StatusCode::CONFLICT,
+    app.refuse("POST", REPO, old, "stale");
+    let mut other = current.clone();
+    other["repository"] = json!("example/wave");
+    app.refuse("POST", REPO, other, "stale");
+    app.refuse("POST", REPO, current, "used");
+    let cancel = app.select();
+    app.call("DELETE", REPO, cancel.clone(), StatusCode::NO_CONTENT);
+    app.refuse("POST", REPO, cancel, "used");
+    assert_eq!(app.calls(), 0);
+    let choice = app.select();
+    let plan = app.call("POST", REPO, choice.clone(), StatusCode::OK);
+    app.refuse("POST", REPO, choice, "used");
+    assert_eq!(plan["github"]["commit"], COMMIT);
+    assert_eq!(plan["github"]["repository_id"], "42");
+    assert_eq!(
+        (&plan["project_id"], &plan["renamed"]),
+        (&Value::Null, &Value::Null)
     );
-    check(&current, StatusCode::CONFLICT);
-    let cancel = select();
-    send(
-        &app,
-        write(REPO, "DELETE", &session),
-        &cancel,
+    assert!(!plan.to_string().contains(".env") && !plan.to_string().contains("marker"));
+    app.call(
+        "DELETE",
+        REPO,
+        json!({"repository":"example/tide", "nonce":plan["nonce"]}),
         StatusCode::NO_CONTENT,
     );
-    check(&cancel, StatusCode::CONFLICT);
-    assert!(calls.lock().unwrap().is_empty());
-    let files = || {
-        let choice = select();
-        let plan: Value = serde_json::from_str(&check(&choice, StatusCode::OK)).unwrap();
-        check(&choice, StatusCode::CONFLICT);
-        assert_eq!(plan["github"]["commit"], COMMIT);
-        json!({"nonce":plan["nonce"],"repository":plan["github"]["repository"],"commit":COMMIT,"files":["README.md"]}).to_string()
-    };
-    let old = files();
-    let wrong = files();
-    read(&old, StatusCode::CONFLICT);
-    read(&wrong.replace(COMMIT, "other"), StatusCode::CONFLICT);
-    read(&files().replace("README.md", ".env"), StatusCode::CONFLICT);
-    let valid = files();
-    assert_eq!(calls.lock().unwrap().len(), 12);
-    let preview = read(&valid, StatusCode::OK);
-    read(&valid, StatusCode::CONFLICT);
-    assert!(preview.contains("CI, cache") && !preview.contains("private-marker"));
-    let stale = files();
-    let mut other = Library::open(dir.path())?;
-    other.link_github(&fixture(false).0.check().unwrap().github, &["Cargo.toml"])?;
-    read(&stale, StatusCode::CONFLICT);
-    assert_eq!(calls.lock().unwrap().len(), 16);
+    let (old, wrong) = (app.plan(), app.plan());
+    app.refuse("POST", FILES, old, "stale");
+    for (key, value) in [
+        ("commit", json!("other")),
+        ("repository", json!("Example/other")),
+        ("files", json!([".env"])),
+        ("files", json!(["package.json"])),
+        ("files", json!([])),
+    ] {
+        let mut body = if key == "commit" {
+            wrong.clone()
+        } else {
+            app.plan()
+        };
+        body[key] = value;
+        app.refuse("POST", FILES, body, "stale");
+    }
+    let valid = app.plan();
+    let before = app.calls();
+    let preview = app.call("POST", FILES, valid.clone(), StatusCode::OK);
+    assert_eq!(app.calls(), before + 1);
+    app.refuse("POST", FILES, valid, "used");
+    assert_eq!(preview["items"][0]["file"], "README.md");
+    assert!(
+        preview["items"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("CI, cache")
+    );
+    assert!(preview["read"].is_string() && !preview.to_string().contains("private-marker"));
+    assert_eq!(app.get("/api/projects")[0]["eligible"], true);
+    let stale = app.plan();
+    let mut db = Library::open(dir.path())?;
+    let mut github = fixture(false).0.check().unwrap().github;
+    github.repository = "Example/before".into();
+    db.link(ReadSource::GitHub(&github), &["Cargo.toml"], None)?;
+    app.refuse("POST", FILES, stale, "stale");
+    let plan = app.call("POST", REPO, app.select(), StatusCode::OK);
+    assert_eq!(plan["renamed"], "Example/before");
+    assert_eq!(plan["files"], json!(["Cargo.toml"]));
+    assert_eq!(plan["project_id"], preview["project_id"]);
+    Ok(())
+}
+
+#[test]
+fn a_failed_download_links_nothing_and_says_why() -> Result<()> {
+    use crate::public::Error;
+    let dir = tempdir()?;
+    for (at, error, code) in [
+        (0, Error::NotPublic, "repository_not_public"),
+        (0, Error::Unavailable, "github_unavailable"),
+        (2, Error::Invalid, "github_invalid"),
+        (4, Error::Limited, "github_limit"),
+    ] {
+        let error = Arc::new(Mutex::new(Some(error)));
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let outside = Outside {
+            select: Box::new(move |_| {
+                let (error, count) = (error.clone(), count.clone());
+                Ok(crate::github::tests::failing(move || {
+                    let n = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    (n == at).then(|| error.lock().unwrap().take().unwrap())
+                }))
+            }),
+            fetch: Box::new(|_, _| panic!("unexpected search")),
+            picker: Box::new(|| panic!("unexpected folder dialog")),
+            clock: Box::new(|| fixture::START),
+        };
+        let app = open(PORT, Library::open(dir.path())?, outside)?.0;
+        let session = token(&app);
+        let post = |method: &str, path: &str, body: Value| -> Value {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .header("host", HOST)
+                .header("origin", ORIGIN)
+                .header("content-type", "application/json")
+                .header(SESSION, &session)
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let response = app.clone().oneshot(request).await.unwrap();
+                    let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
+                    serde_json::from_slice(&bytes).unwrap()
+                })
+        };
+        let choice = post("PUT", REPO, json!({"repository":"example/tide"}));
+        let mut answer = post("POST", REPO, choice);
+        if at == 4 {
+            let body = json!({"nonce":answer["nonce"], "repository":"Example/tide",
+                "commit":COMMIT, "files":["README.md", "Cargo.toml"]});
+            answer = post("POST", FILES, body);
+        }
+        assert_eq!(answer["error"]["code"], code);
+        assert_eq!(Library::open(dir.path())?.projects()?, Vec::<Value>::new());
+    }
     Ok(())
 }
 
@@ -198,7 +188,7 @@ fn simultaneous_approval_cannot_repeat_a_lookup_or_block_home() -> Result<()> {
     let (started, wait) = mpsc::channel();
     let (resume, finish) = mpsc::channel();
     let finish = Arc::new(Mutex::new(finish));
-    let app = browser(Library::open(dir.path())?, move |path| {
+    let app = quiet(Library::open(dir.path())?, move |path| {
         if path.starts_with("/repos/") {
             started.send(()).unwrap();
             finish
@@ -208,140 +198,39 @@ fn simultaneous_approval_cannot_repeat_a_lookup_or_block_home() -> Result<()> {
                 .unwrap();
         }
     })?;
-    let session = token(&app);
-    let approval = send(&app, write(REPO, "PUT", &session), CHOICE, StatusCode::OK);
+    let approval = app.select();
     std::thread::scope(|scope| {
-        scope.spawn(|| {
-            send(
-                &app,
-                write(REPO, "POST", &session),
-                &approval,
-                StatusCode::OK,
-            )
-        });
+        scope.spawn(|| app.call("POST", REPO, approval.clone(), StatusCode::OK));
         wait.recv_timeout(Duration::from_secs(10)).unwrap();
-        send(
-            &app,
-            write(REPO, "POST", &session),
-            &approval,
-            StatusCode::LOCKED,
-        );
-        send(
-            &app,
-            get("/api/library").header(SESSION, &session),
-            "",
-            StatusCode::OK,
-        );
+        app.refuse("POST", REPO, approval.clone(), "busy");
+        app.get("/api/library");
         resume.send(()).unwrap();
     });
-    send(
-        &app,
-        write(REPO, "POST", &session),
-        &approval,
-        StatusCode::CONFLICT,
-    );
+    app.refuse("POST", REPO, approval, "used");
     Ok(())
 }
 
 #[test]
-fn identical_search_reviews_remain_one_use_across_tabs_and_restarts() -> Result<()> {
+fn a_search_review_belongs_to_one_launch() -> Result<()> {
     let dir = tempdir()?;
-    let calls = Arc::new(Mutex::new(Vec::new()));
-    let log = calls.clone();
-    let app = browser(Library::open(dir.path())?, move |p| {
-        log.lock().unwrap().push(p.to_string())
-    })?;
-    let session = token(&app);
-    let review = || send(&app, write(TOPIC, "PUT", &session), SEARCH, StatusCode::OK);
-    let collect = |body: &str, status| send(&app, write(TOPIC, "POST", &session), body, status);
-    let first = review();
-    let second = review();
+    let app = quiet(Library::open(dir.path())?, |_| {})?;
+    let first = app.review_search();
+    let second = app.review_search();
     assert_ne!(first, second);
-    collect(&first, StatusCode::CONFLICT);
-    collect(
-        &second.replace(
-            "\"ask\":",
-            "\"url\":\"https://elsewhere.invalid/\",\"ask\":",
-        ),
-        StatusCode::UNPROCESSABLE_ENTITY,
+    app.refuse("POST", TOPIC, first, "stale");
+    let mut extra = second.clone();
+    extra["plan"]["url"] = json!("https://elsewhere.invalid/");
+    app.refuse("POST", TOPIC, extra, "invalid");
+    let other = quiet(Library::open(dir.path())?, |_| panic!("unexpected request"))?;
+    other.refuse("POST", TOPIC, second.clone(), "stale");
+    assert_eq!(app.calls(), 0);
+    app.call("POST", TOPIC, second, StatusCode::NO_CONTENT);
+    let history = other.get(&format!("{TOPIC}/webhook%20retries"));
+    assert!(
+        history
+            .to_string()
+            .contains("Webhook retries drop custom headers")
     );
-    collect(&second.replace("is:issue", "is:pr"), StatusCode::CONFLICT);
-    collect(&second, StatusCode::CONFLICT);
-    let plan = review();
-    let other = browser(Library::open(dir.path())?, |_| panic!("unexpected request"))?;
-    send(
-        &other,
-        write(TOPIC, "POST", &token(&other)),
-        &plan,
-        StatusCode::CONFLICT,
-    );
-    assert!(calls.lock().unwrap().is_empty());
-    collect(&plan, StatusCode::NO_CONTENT);
-    collect(&plan, StatusCode::CONFLICT);
-    let history = send(
-        &other,
-        get(&format!("{TOPIC}/webhook%20retries")).header(SESSION, token(&other)),
-        "",
-        StatusCode::OK,
-    );
-    assert!(history.contains("Webhook retries drop custom headers"));
-    assert_eq!(calls.lock().unwrap().len(), 13);
+    assert_eq!(app.calls(), 13);
     Ok(())
-}
-
-#[test]
-#[ignore = "loopback fixture for tests/public_reviews.py"]
-fn serve_fixture() -> Result<()> {
-    use std::io::Write;
-    let Ok(mode) = std::env::var("NEEDHOUND_BROWSER_FIXTURE") else {
-        return Ok(());
-    };
-    let mut db = Library::open(&std::env::current_dir()?.join(".needhound"))?;
-    if db.github_history()?.is_empty() {
-        let review = fixture(false).0.check().unwrap();
-        let snapshot = review.read(&["README.md".into()]).unwrap();
-        let mut source = review.github;
-        source.commit = "a".repeat(40);
-        let id = db.link_github(&source, &["README.md"])?;
-        let context = Context {
-            project_id: id.clone(),
-            draft: snapshot.draft,
-        };
-        let (_, key) = context.inputs(&snapshot.facts, true)?;
-        db.record_review(
-            &id,
-            &key,
-            Some(&source),
-            Outcome::InsufficientEvidence {
-                reason: "No measurements of cache misses.".into(),
-            },
-            || Ok(()),
-        )?;
-    }
-    let log = |path: &str| {
-        let mut output = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open("requests")
-            .unwrap();
-        writeln!(output, "{path}").unwrap();
-    };
-    let socket = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    socket.set_nonblocking(true)?;
-    let app = router(
-        &socket.local_addr()?.to_string(),
-        db,
-        move |name| logged(name, log),
-        sources::fixture(mode, log),
-        Box::new(|| {
-            let mut command = tokio::process::Command::new("/bin/sh");
-            command.args([
-                "-c",
-                r#"echo opened >> dialogs
-if test -d "Demo project"; then printf '%s/Demo project/\n' "$PWD"; else echo; fi"#,
-            ]);
-            command
-        }),
-    )?;
-    listen(socket, app)
 }

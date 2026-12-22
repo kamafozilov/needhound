@@ -1,259 +1,237 @@
 use std::{
-    env,
-    net::Ipv4Addr,
-    sync::{Arc, Mutex},
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{self, Next},
-    response::{Html, IntoResponse, Response},
+    response::{Html, IntoResponse, Redirect, Response},
     routing::{get, put},
 };
-use needhound::{Idea, Library, Scope};
+use needhound::Library;
 use serde::Deserialize;
-use tokio::{net::TcpListener, runtime::Builder, task};
+use tokio::task;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::{discover::Fetch, github, public};
+
+mod activity;
+mod agents;
+mod approvals;
+mod assets;
 mod browsing;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) mod discover;
-#[cfg(target_os = "linux")]
-mod project;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod discover;
+mod error;
+mod example;
+mod library;
+mod projects;
 mod read;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) mod runner;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod removal;
+mod runner;
+mod runs;
 mod schedules;
-#[cfg(target_os = "linux")]
-mod sharing;
+mod settings;
+mod state;
 #[cfg(test)]
 mod tests;
 
-pub fn serve(
-    path: Option<&std::path::Path>,
-    github: Option<&str>,
-    results: Option<&str>,
-    draft: Option<&str>,
-    discover: bool,
-    personal: bool,
-) -> Result<()> {
-    let home = env::home_dir().context("Cannot find your home directory")?;
-    let directory = home.join(".needhound");
-    let socket = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    socket.set_nonblocking(true)?;
-    let host = socket.local_addr()?.to_string();
-    let app = match (path, github, results) {
-        #[cfg(target_os = "linux")]
-        _ if let Some(id) = draft => project::draft(&host, id, directory)?,
-        #[cfg(not(target_os = "linux"))]
-        _ if draft.is_some() => anyhow::bail!("Project reviews require Linux"),
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
-        (None, None, None) if personal => library_router(&host, private_library(&directory)?)?,
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-        (None, None, None) if personal => anyhow::bail!("Personal ideas require Linux or macOS"),
-        #[cfg(target_os = "linux")]
-        (None, None, None) if discover => discover::router(&host, private_library(&directory)?)?,
-        #[cfg(not(target_os = "linux"))]
-        (None, None, None) if discover => anyhow::bail!("Discover requires Linux"),
-        #[cfg(target_os = "linux")]
-        (Some(path), _, _) => project::router(&host, path, directory)?,
-        #[cfg(target_os = "linux")]
-        (_, Some(name), _) => project::github(&host, crate::github::Target::new(name)?, directory)?,
-        #[cfg(target_os = "linux")]
-        (_, _, Some(id)) => project::results(&host, id, directory)?,
-        #[cfg(not(target_os = "linux"))]
-        (Some(_), _, _) | (_, Some(_), _) | (_, _, Some(_)) => {
-            anyhow::bail!("Project reviews require Linux")
+use error::{Error, Input, LOCAL, NOT_FOUND, SESSION};
+pub(crate) use state::Live;
+
+type ApiResult<T> = Result<T, Error>;
+type Selector = dyn Fn(&str) -> Result<github::Target> + Send + Sync;
+type Clock = dyn Fn() -> i64 + Send + Sync;
+
+pub(crate) struct Outside {
+    select: Box<Selector>,
+    fetch: Box<Fetch>,
+    picker: browsing::folder::Picker,
+    clock: Box<Clock>,
+}
+
+impl Outside {
+    pub(crate) fn real() -> Self {
+        Self {
+            select: Box::new(github::Target::new),
+            fetch: Box::new(public::anonymous()),
+            picker: Box::new(browsing::folder::dialog),
+            clock: Box::new(runner::now),
         }
-        (None, None, None) => {
-            let mut library = Library::open(&directory)?;
-            library.seed_sample()?;
-            router(&host, library)?
-        }
-    };
-    listen(socket, app)
-}
-
-fn listen(socket: std::net::TcpListener, app: Router) -> Result<()> {
-    let host = socket.local_addr()?;
-    Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(async {
-            let listener = TcpListener::from_std(socket)?;
-            println!("Open http://{host}/ in your browser. Press Ctrl+C to stop.");
-            axum::serve(listener, app).await?;
-            Ok(())
-        })
-}
-
-struct Session {
-    host: String,
-    origin: String,
-    token: String,
-    page: String,
-}
-
-fn router(host: &str, library: Library) -> Result<Router> {
-    let api = Router::new()
-        .route("/ideas", get(ideas))
-        .route("/ideas/{id}/saved", put(save))
-        .with_state(Arc::new(Mutex::new(library)));
-    application(
-        host,
-        api,
-        include_str!("../web/index.html"),
-        include_str!("../web/app.js"),
-    )
-}
-
-fn application(
-    host: &str,
-    api: Router,
-    page: impl Into<String>,
-    script: &'static str,
-) -> Result<Router> {
-    pages(host, api, page.into(), script, &[])
-}
-
-fn pages(
-    host: &str,
-    api: Router,
-    page: String,
-    script: &'static str,
-    extra: &[(&str, &str, &'static str)],
-) -> Result<Router> {
-    let mut bytes = [0; 16];
-    getrandom::fill(&mut bytes)?;
-    let session = Arc::new(Session {
-        host: host.to_owned(),
-        origin: format!("http://{host}"),
-        token: format!("{:032x}", u128::from_be_bytes(bytes)),
-        page: page
-            .replace("{{public-nav}}", "")
-            .replace("{{access}}", include_str!("../web/access.html")),
-    });
-    let api = api
-        .layer(DefaultBodyLimit::max(1024))
-        .route_layer(middleware::from_fn_with_state(
-            session.clone(),
-            authenticate,
-        ));
-
-    let mut app = Router::new();
-    for &(path, html, js) in extra {
-        let html = html
-            .replace("{{session}}", &session.token)
-            .replace("{{access}}", "")
-            .replace("/app.js", &format!("{path}.js"));
-        app = app.route(path, get(async move || Html(html))).route(
-            &format!("{path}.js"),
-            get(async move || ([(header::CONTENT_TYPE, "text/javascript")], js)),
-        );
     }
-    Ok(app
-        .nest("/api", api)
-        .route("/", get(index).with_state(session.clone()))
-        .route(
-            "/app.css",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/css")],
-                    include_str!("../web/app.css"),
-                )
-            }),
-        )
-        .route(
-            "/app.js",
-            get(async move || ([(header::CONTENT_TYPE, "text/javascript")], script)),
-        )
-        .route(
-            "/access.js",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../web/access.js"),
-                )
-            }),
-        )
-        .route(
-            "/inter-latin.woff2",
-            get(async || {
-                (
-                    [(header::CONTENT_TYPE, "font/woff2")],
-                    include_bytes!("../web/inter-latin.woff2").as_slice(),
-                )
-            }),
-        )
-        .route(
-            "/inter-license.txt",
-            get(async || include_str!("../web/inter-license.txt")),
-        )
-        .layer(middleware::from_fn_with_state(session, guard)))
 }
 
-async fn index(State(session): State<Arc<Session>>) -> Html<String> {
-    Html(session.page.replace("{{session}}", &session.token))
+struct App {
+    port: u16,
+    session: String,
+    directory: PathBuf,
+    store: Mutex<Library>,
+    live: Arc<Live>,
+    reads: read::Reads,
+    schedules: schedules::Schedules,
+    select: Box<Selector>,
+    fetch: Box<Fetch>,
+    picker: browsing::folder::Picker,
+    clock: Box<Clock>,
+}
+
+impl App {
+    fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    fn host(&self) -> String {
+        format!("127.0.0.1:{}", self.port)
+    }
+}
+
+const PAGES: [&str; 32] = [
+    "/",
+    "/welcome",
+    "/example",
+    "/ideas/{id}",
+    "/ideas/{id}/changes",
+    "/ideas/{id}/history",
+    "/updates",
+    "/updates/{snapshot}",
+    "/library/saved",
+    "/library/dismissed",
+    "/library/implemented",
+    "/library/resolved",
+    "/projects",
+    "/projects/{id}",
+    "/projects/{id}/results/{reference}",
+    "/projects/{id}/manage",
+    "/add",
+    "/add/folder",
+    "/add/github",
+    "/discover",
+    "/discover/{topic}",
+    "/discover/{topic}/{reference}",
+    "/schedule",
+    "/schedule/{kind}/{target}",
+    "/runs/new",
+    "/runs/{id}",
+    "/activity",
+    "/settings",
+    "/settings/agents",
+    "/settings/sharing",
+    "/settings/data",
+    "/settings/about",
+];
+
+pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Router, Arc<Live>)> {
+    let app = Arc::new(App {
+        port,
+        session: approvals::random().map_err(|_| anyhow::anyhow!("No random numbers"))?,
+        directory: library.directory().canonicalize()?,
+        store: Mutex::new(library),
+        live: Arc::default(),
+        reads: read::Reads::default(),
+        schedules: schedules::Schedules::new(),
+        select: outside.select,
+        fetch: outside.fetch,
+        picker: outside.picker,
+        clock: outside.clock,
+    });
+    lock(&app.store).recover(app.now())?;
+    let api = [
+        activity::routes,
+        agents::routes,
+        browsing::routes,
+        browsing::folder::routes,
+        discover::routes,
+        example::routes,
+        library::routes,
+        projects::routes,
+        removal::routes,
+        runs::routes,
+        schedules::routes,
+        settings::routes,
+        state::routes,
+    ]
+    .iter()
+    .fold(Router::new(), |api, routes| api.merge(routes(&app)))
+    .fallback(error::not_found)
+    .method_not_allowed_fallback(error::no_method)
+    .layer(DefaultBodyLimit::max(1024))
+    .layer(middleware::from_fn_with_state(app.clone(), authenticate));
+    let pages = PAGES
+        .iter()
+        .fold(Router::new(), |pages, path| pages.route(path, get(shell)))
+        .route("/github", get(async || Redirect::to("/add/github")))
+        .route("/folder", get(async || Redirect::to("/add/folder")))
+        .route("/library", get(async || Redirect::to("/library/saved")))
+        .route("/assets/{*path}", get(assets::file))
+        .fallback(async |app| (StatusCode::NOT_FOUND, shell(app).await))
+        .with_state(app.clone());
+    let live = app.live.clone();
+    let router = pages
+        .nest("/api", api)
+        .layer(middleware::from_fn_with_state(app, guard));
+    Ok((router, live))
+}
+
+async fn shell(State(app): State<Arc<App>>) -> Html<String> {
+    let session = app.session.clone();
+    let theme = blocking(move || Ok(lock(&app.store).settings()?.theme))
+        .await
+        .unwrap_or_default();
+    Html(
+        assets::SHELL
+            .replace("{{session}}", &session)
+            .replace("{{theme}}", theme.name()),
+    )
 }
 
 fn exact(headers: &HeaderMap, name: &str, value: &str) -> bool {
     headers.get_all(name).iter().eq([value])
 }
 
-async fn guard(State(session): State<Arc<Session>>, request: Request, next: Next) -> Response {
+async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
     let headers = request.headers();
-    if !exact(headers, "host", &session.host)
-        || request.uri().authority().is_some()
-        || ((!request.method().is_safe() || headers.contains_key(header::ORIGIN))
-            && !exact(headers, "origin", &session.origin))
-        || (headers.contains_key("sec-fetch-site")
-            && !exact(headers, "sec-fetch-site", "same-origin")
-            && !exact(headers, "sec-fetch-site", "none"))
-    {
-        return StatusCode::FORBIDDEN.into_response();
+    let host = app.host();
+    let origin = format!("http://{host}");
+    let allowed = exact(headers, "host", &host)
+        && request.uri().authority().is_none()
+        && ((request.method().is_safe() && !headers.contains_key(header::ORIGIN))
+            || exact(headers, "origin", &origin))
+        && (!headers.contains_key("sec-fetch-site")
+            || exact(headers, "sec-fetch-site", "same-origin")
+            || exact(headers, "sec-fetch-site", "none"));
+    let mut response = if allowed {
+        next.run(request).await
+    } else {
+        SESSION.into_response()
+    };
+    for (name, value) in [
+        ("cache-control", "no-store"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        ("cross-origin-resource-policy", "same-origin"),
+        (
+            "content-security-policy",
+            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; \
+             img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
+             form-action 'none'",
+        ),
+    ] {
+        response
+            .headers_mut()
+            .insert(name, header::HeaderValue::from_static(value));
     }
-    let mut response = next.run(request).await;
-    let headers = response.headers_mut();
-    headers.insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    headers.insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
-    headers.insert(
-        "cross-origin-resource-policy",
-        "same-origin".parse().unwrap(),
-    );
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        concat!(
-            "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; ",
-            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-        )
-        .parse()
-        .unwrap(),
-    );
     response
 }
 
-async fn authenticate(
-    State(session): State<Arc<Session>>,
-    request: Request,
-    next: Next,
-) -> Response {
-    if !exact(request.headers(), "x-needhound-session", &session.token) {
-        return StatusCode::FORBIDDEN.into_response();
+async fn authenticate(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    if !exact(request.headers(), "x-needhound-session", &app.session) {
+        return SESSION.into_response();
     }
     next.run(request).await
 }
 
-type Store = Arc<Mutex<Library>>;
-type ApiResult<T> = Result<T, StatusCode>;
-const FAILURE: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn private_directory(directory: &std::path::Path) -> Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     anyhow::ensure!(directory.is_absolute(), "Expected an absolute library path");
@@ -271,7 +249,6 @@ pub(crate) fn private_directory(directory: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn private_library(directory: &std::path::Path) -> Result<Library> {
     use std::os::unix::fs::MetadataExt;
     private_directory(directory)?;
@@ -292,158 +269,24 @@ pub(crate) fn private_library(directory: &std::path::Path) -> Result<Library> {
     Library::open(directory)
 }
 
-#[cfg(target_os = "macos")]
-fn library_router(host: &str, library: Library) -> Result<Router> {
-    application(
-        host,
-        library_api(Arc::new(Mutex::new(library))),
-        include_str!("../web/library.html").replace("{{access}}", ""),
-        include_str!("../web/library.js"),
-    )
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-#[cfg(target_os = "linux")]
-fn library_router(host: &str, library: Library) -> Result<Router> {
-    let store = Arc::new(Mutex::new(library));
-    let api = library_api(store.clone()).nest(
-        "/library/agent",
-        sharing::router(store, sharing::Scope::Idea),
-    );
-    application(
-        host,
-        api,
-        include_str!("../web/library.html"),
-        include_str!("../web/library.js"),
-    )
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn offline(host: &str, library: Library) -> Result<Router> {
-    browsing::router(
-        host,
-        library,
-        crate::github::Target::new,
-        Box::new(crate::public::anonymous()),
-        Box::new(browsing::folder::dialog),
-    )
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn library_api(store: Store) -> Router {
-    Router::new()
-        .route(
-            "/library",
-            get(async |State(store): State<Store>| {
-                query(store, |db| db.personal().map_err(|_| FAILURE)).await
-            }),
-        )
-        .route(
-            "/library/activity",
-            get(async |State(store): State<Store>| {
-                query(store, |db| db.activity().map_err(|_| FAILURE)).await
-            }),
-        )
-        .route(
-            "/library/schedule/{id}/{version}",
-            axum::routing::delete(
-                async |State(store): State<Store>, Path((id, version)): Path<(String, i64)>| {
-                    query(store, move |db| {
-                        db.stop_project(&id, version)
-                            .map_err(|_| StatusCode::CONFLICT)
-                    })
-                    .await
-                },
-            ),
-        )
-        .route(
-            "/library/check-gap",
-            axum::routing::post(
-                async |State(store): State<Store>, Json(check): Json<needhound::GapCheck>| {
-                    query(store, move |db| {
-                        db.check_gap(check).map_err(|_| StatusCode::CONFLICT)
-                    })
-                    .await
-                },
-            ),
-        )
-        .route(
-            "/library/review/{snapshot}",
-            put(
-                async |State(store): State<Store>,
-                       Path(snapshot): Path<String>,
-                       Json(choice): Json<needhound::Placement>| {
-                    query(store, move |db| {
-                        db.place(&snapshot, choice)
-                            .map_err(|_| StatusCode::CONFLICT)
-                    })
-                    .await
-                },
-            ),
-        )
-        .route(
-            "/library/{id}",
-            put(
-                async |State(store): State<Store>,
-                       Path(id): Path<String>,
-                       Json(change): Json<needhound::Change>| {
-                    query(store, move |db| {
-                        if !db.decide(&id, change).map_err(|_| FAILURE)? {
-                            return Err(StatusCode::CONFLICT);
-                        }
-                        Ok(())
-                    })
-                    .await
-                },
-            ),
-        )
-        .with_state(store)
+async fn blocking<T: Send + 'static>(
+    operation: impl FnOnce() -> ApiResult<T> + Send + 'static,
+) -> ApiResult<T> {
+    task::spawn_blocking(operation).await.map_err(|_| LOCAL)?
 }
 
 async fn query<T: Send + 'static>(
-    store: Store,
-    operation: impl FnOnce(&Library) -> ApiResult<T> + Send + 'static,
+    app: &Arc<App>,
+    operation: impl FnOnce(&mut Library) -> ApiResult<T> + Send + 'static,
 ) -> ApiResult<Json<T>> {
-    task::spawn_blocking(move || {
-        let library = store.lock().map_err(|_| FAILURE)?;
-        operation(&library).map(Json)
-    })
-    .await
-    .map_err(|_| FAILURE)?
-}
-
-async fn ideas(State(store): State<Store>) -> ApiResult<Json<Vec<Idea>>> {
-    query(store, |library| {
-        library.ideas(Scope::Sample).map_err(|_| FAILURE)
-    })
-    .await
+    let app = app.clone();
+    blocking(move || operation(&mut lock(&app.store)).map(Json)).await
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Decision {
-    revision: i64,
-    saved: bool,
-}
-
-async fn save(
-    State(store): State<Store>,
-    Path(id): Path<String>,
-    Json(decision): Json<Decision>,
-) -> ApiResult<Json<Idea>> {
-    query(store, move |library| {
-        let read = || {
-            library
-                .idea(Scope::Sample, &id)
-                .map_err(|_| FAILURE)?
-                .ok_or(StatusCode::NOT_FOUND)
-        };
-        if read()?.revision != decision.revision {
-            return Err(StatusCode::CONFLICT);
-        }
-        library
-            .set_saved(Scope::Sample, &id, decision.revision, decision.saved)
-            .map_err(|_| FAILURE)?;
-        read()
-    })
-    .await
-}
+struct Empty {}

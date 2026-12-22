@@ -1,4 +1,5 @@
 use super::*;
+use crate::packet::Placed;
 use sha2::{Digest, Sha256};
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -411,7 +412,7 @@ impl Library {
         revision: i64,
         reference: &str,
         assessment: Assessment,
-    ) -> Result<()> {
+    ) -> Result<Placed> {
         assessment.validate()?;
         let search = self.search(topic)?;
         ensure!(search.revision == revision, Refusal::Stale);
@@ -440,6 +441,10 @@ impl Library {
             ],
         )?;
         ensure!(changes == 1, Refusal::Stale);
+        let mut placed = Placed {
+            id: None,
+            snapshot: None,
+        };
         if matches!(assessment, Assessment::Supported { .. }) {
             let id: String = tx.query_row(
                 "SELECT idea_id FROM discover_analyses WHERE reference=?1",
@@ -447,8 +452,19 @@ impl Library {
                 |r| r.get(0),
             )?;
             identity::queue(&tx, &[&id], None)?;
+            placed = tx.query_row(
+                "SELECT idea_id, CASE WHEN idea_id IS NULL THEN snapshot_id END
+                 FROM idea_versions WHERE snapshot_id=?1",
+                [&id],
+                |r| {
+                    Ok(Placed {
+                        id: r.get(0)?,
+                        snapshot: r.get(1)?,
+                    })
+                },
+            )?;
         }
         tx.commit()?;
-        Ok(())
+        Ok(placed)
     }
 }

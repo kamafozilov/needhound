@@ -6,6 +6,7 @@ fn outcome(title: &str, observation: &str, proposal: &str) -> Result<Outcome> {
     recommendation.summary.title = title.into();
     recommendation.summary.proposal = proposal.into();
     recommendation.reports[0].text = observation.into();
+    let recommendation = Box::new(recommendation);
     Ok(Outcome::Recommendation { recommendation })
 }
 

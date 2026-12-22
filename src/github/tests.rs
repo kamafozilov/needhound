@@ -13,10 +13,8 @@ const CARGO: &[u8] = b"[package]\nname=\"private-marker\"";
 
 type Calls = Arc<Mutex<Vec<String>>>;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub const UPDATED: &str = "3333333333333333333333333333333333333333";
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn scheduled(mode: String, log: impl Fn(&str) + Send + Sync + 'static) -> Target {
     let (target, _) = fixture(false);
     let fetch = move |path: &str, raw: bool| {
@@ -85,6 +83,16 @@ pub fn logged(input: &str, log: impl Fn(&str) + Send + Sync + 'static) -> anyhow
         )
     });
     Ok(target)
+}
+
+pub fn failing(error: impl Fn() -> Option<Error> + Send + Sync + 'static) -> Target {
+    let (mut target, _) = fixture(false);
+    let fetch = target.fetch;
+    target.fetch = Box::new(move |path, raw| match error() {
+        Some(error) => Err(error),
+        None => fetch(path, raw),
+    });
+    target
 }
 
 pub fn fixture(fail: bool) -> (Target, Calls) {
@@ -201,8 +209,8 @@ fn exact_selection_and_git_object_must_match() {
     let preview = review.read(&readme).unwrap();
     assert_eq!(preview.used, ["README.md"]);
     assert_eq!(calls.lock().unwrap().len(), 4);
-    assert!(preview.draft.contains("CI, cache"));
-    assert!(!preview.draft.contains("marker"));
+    assert!(preview.facts[0].contains("CI, cache"));
+    assert!(!preview.facts.join("").contains("marker"));
     review.fetch = Box::new(|_, _| Ok(vec![b'a'; TEXT.len()]));
     assert!(matches!(review.read(&readme), Err(Error::Invalid)));
 }

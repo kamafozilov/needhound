@@ -1,0 +1,55 @@
+import { h, put, button, go, back, badge, say, field, waiting, focus, redraw, icon } from '../ui.js'
+import { prepare, get } from '../api.js'
+import { need, store } from '../state.js'
+import { gate, crossing } from '../gates.js'
+import { reading } from '../reading.js'
+import { draft } from '../draft.js'
+import { placeOf } from './projects.js'
+
+export const section = 'projects'
+export const title = () => 'Add a project'
+export const load = async ({ params, query }) => {
+  if (params.source && !['folder', 'github'].includes(params.source)) throw Object.assign(new Error(), { status: 404 })
+  await need('projects', 'library'); const agents = await get('/agents'); draft.agentReady = agents.some(one => one.added)
+  return { source: params.source }
+}
+export const render = ({ source }, ctx) => {
+  const root = h('div.fill')
+  let trouble = null, opening = false, checking = false, typed = false
+  const path = h('input.input.mono', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: '/home/you/code/project', 'data-keep': 'path' }), repo = h('input.input.mono', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'owner/name', 'data-keep': 'repo' })
+  const pathField = field('Or type its full path', path), repoField = field('Public repository', repo, 'For example harborlight/tide, or a link to it. Private repositories do not work.')
+  const flow = reading(root, ctx, { backTo: 'Add a project', leave: () => { draw(true) }, again: async offer => { if (offer?.kind === 'github') { try { flow.check(await prepare('/public/github', { repository: offer.github.repository })) } catch { draw(true) } } else if (offer?.root) { try { flow.choose({ ...await prepare('/folder', { path: offer.root }), kind: 'folder' }) } catch { draw(true) } } else draw(true) } })
+
+  const choose = async () => {
+    opening = true; trouble = null; draw()
+    try { const offer = await prepare('/folder'); if (!ctx.active()) return; opening = false; if (offer) return flow.choose({ ...offer, kind: 'folder' }); trouble = { text: 'You closed the folder window. Nothing was read.' } }
+    catch (error) {
+      if (!ctx.active()) return
+      opening = false; typed = error.code === 'no_dialog'
+      trouble = { dialog_timeout: { title: 'The folder window timed out', text: 'It was open for five minutes. Nothing was read.' }, dialog_open: { title: 'Another folder window is open', text: 'It may be behind this window. Finish there first.' }, no_dialog: { title: 'No folder window on this computer', text: 'NeedHound could not open one. Type the path instead.' } }[error.code] ?? { text: error.message }
+    }
+    draw(); typed ? path.focus() : focus(root.querySelector('.say'))
+  }
+  const usePath = async event => {
+    event.preventDefault(); const text = path.value.trim()
+    if (!text) return pathField.wrong('Type the full path first.')
+    pathField.wrong(''); checking = true; draw()
+    try { const offer = await prepare('/folder', { path: text }); checking = false; if (ctx.active()) flow.choose({ ...offer, kind: 'folder' }) } catch (error) { checking = false; if (ctx.active()) { draw(); pathField.wrong(error.message) } }
+  }
+  const useRepo = async event => {
+    event.preventDefault()
+    try { const offer = await prepare('/public/github', { repository: repo.value }); repoField.wrong(''); flow.check(offer) } catch (error) { repoField.wrong(repo.value.trim() ? error.message : 'Type owner/name first.') }
+  }
+  const pathForm = h('form.stack', { onsubmit: usePath }), repoForm = h('form.stack', { onsubmit: useRepo }, repoField, h('div.row-btns', h('button.btn', { type: 'submit', class: source === 'github' && 'main', 'data-keep': 'use-repo' }, 'Continue'), h('span.small.faint', 'GitHub is not contacted yet.')))
+  const draw = first => {
+    put(pathForm, pathField, h('div.row-btns', h('button.btn', { type: 'submit', disabled: opening || checking, 'data-keep': 'use-path' }, 'Use this path'), checking && waiting('Checking the folder')))
+    const folder = h('section.way', h('div.way-head', icon('folder', 28), h('div', h('h2', 'A folder on this computer'), h('p.soft', 'Reads your current files. Nothing goes over the network.'))), trouble && say(trouble.text, { title: trouble.title, kind: trouble.title ? 'alert' : '' }), h('div.row-btns', opening ? waiting('The folder window is open. It may be behind this window') : button('Choose a folder', choose, { kind: source === 'github' ? '' : 'main' })), pathForm)
+    const github = h('section.way', h('div.way-head', icon('repo', 28), h('div', h('h2', 'A public GitHub repository'), h('p.soft', 'Downloads the files you select, at one exact commit.'))), repoForm)
+    const page = crossing([back('Projects', '/projects'), h('div.side-head', h('h1', { tabindex: -1 }, 'Add a project'), h('p.lead', 'A folder and its GitHub repository stay separate projects.')), h('div.ways', source === 'github' ? [github, folder] : [folder, github])],
+      [gate('now', 'Choose where the project is', h('p', 'Nothing is read when you choose.')), gate('later', 'Read the files you select once', h('p', 'Up to four files in the main folder.')), gate('later', 'Share the text you choose', h('p', 'You see the exact text first.')), gate('later', 'Allow one result back', null, { back: true })])
+    if (first) { put(root, page); scrollTo(0, 0); root.querySelector('h1').focus({ preventScroll: true }) } else redraw(root, page)
+  }
+  draw(false)
+  if (source === 'github') ctx.focus = () => repo.focus()
+  return root
+}

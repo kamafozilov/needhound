@@ -1,6 +1,5 @@
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use serde_json::{Value, json};
 use std::time::SystemTime;
 
 use super::{
@@ -13,7 +12,7 @@ use crate::packet::{Agent, Found, IdeaReply, ItemState, Placed, Record, Submissi
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
-    Recommendation { recommendation: Recommendation },
+    Recommendation { recommendation: Box<Recommendation> },
     InsufficientEvidence { reason: String },
 }
 
@@ -24,44 +23,6 @@ pub struct LocalResult {
     pub idea_id: Option<String>,
     pub github: Option<GitHubRevision>,
     pub outcome: Outcome,
-}
-
-impl LocalResult {
-    pub fn view(&self) -> Value {
-        let mut view = json!({
-            "project_id": self.project_id,
-            "recorded_at": self.recorded_at,
-            "idea_id": self.idea_id,
-        });
-        if let Some(source) = &self.github {
-            view["github"] = json!(source);
-        }
-        match &self.outcome {
-            Outcome::InsufficientEvidence { reason } => {
-                view["kind"] = json!("insufficient_evidence");
-                view["agent_claims"] = json!({"reason":reason});
-            }
-            Outcome::Recommendation { recommendation } => {
-                view["kind"] = json!("recommendation");
-                view["reviewed_observations"] = Value::Array(
-                    recommendation
-                        .reports
-                        .iter()
-                        .map(|r| json!({"id":r.id, "text":r.text}))
-                        .collect(),
-                );
-                view["agent_claims"] = json!({
-                    "title": recommendation.summary.title,
-                    "trigger": recommendation.summary.observation,
-                    "proposal": recommendation.summary.proposal,
-                    "alternative": recommendation.alternative.id,
-                    "existing_capability": recommendation.alternative.text,
-                    "gap": recommendation.summary.gap,
-                });
-            }
-        }
-        view
-    }
 }
 
 fn read(
@@ -104,28 +65,6 @@ fn read(
 }
 
 impl Library {
-    pub fn github_history(&self) -> Result<Vec<Value>> {
-        let mut query = self.db.prepare(
-            "SELECT p.id, p.name, g.revision, g.files, g.repository_id,
-                    (SELECT count(*) FROM local_results r WHERE r.project_id=p.id AND r.github IS NOT NULL)
-             FROM projects p JOIN github_links g ON g.project_id=p.id
-             WHERE p.scope='personal' ORDER BY p.name COLLATE NOCASE",
-        )?;
-        let mut rows = query.query([])?;
-        let mut entries = Vec::new();
-        while let Some(row) = rows.next()? {
-            let id: String = row.get(0)?;
-            entries.push(json!({
-                "project_id":id, "repository":row.get::<_,String>(1)?,
-                "commit":row.get::<_,String>(2)?,
-                "files":serde_json::from_str::<Vec<String>>(&row.get::<_,String>(3)?)?,
-                "repository_id":row.get::<_,i64>(4)?.to_string(),
-                "count":row.get::<_,i64>(5)?, "pending":self.project_schedule(&id)?.pending
-            }));
-        }
-        Ok(entries)
-    }
-
     pub fn folder_version(&self, identity: &str) -> Result<Option<(String, i64)>> {
         Ok(self
             .db

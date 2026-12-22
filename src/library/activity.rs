@@ -53,7 +53,7 @@ pub(super) fn complete(
             attempt
         ],
     )?;
-    ensure!(changed == 1, "Another read started");
+    ensure!(changed == 1, Refusal::Stale);
     Ok(())
 }
 

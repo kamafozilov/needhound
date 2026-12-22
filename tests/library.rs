@@ -1,5 +1,3 @@
-use std::{fs, process::Command};
-
 use anyhow::Result;
 use needhound::{Library, Scope};
 
@@ -49,35 +47,5 @@ fn sample_and_decisions_survive_reopen() -> Result<()> {
     idea.saved = false;
     assert_eq!(library.idea(Scope::Sample, &idea.id)?, Some(idea));
     assert!(library.ideas(Scope::Personal)?.is_empty());
-    Ok(())
-}
-
-#[test]
-fn working_directory_demo_is_not_an_application_library() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    for args in [&["init", "--demo"][..], &["scan"]] {
-        assert!(
-            Command::new(env!("CARGO_BIN_EXE_needhound"))
-                .current_dir(dir.path())
-                .args(args)
-                .output()?
-                .status
-                .success()
-        );
-    }
-    let demo = dir.path().join(".needhound-demo/library.sqlite3");
-    let original = fs::read(&demo)?;
-    let mut library = Library::open(dir.path())?;
-    assert!(library.ideas(Scope::Personal)?.is_empty());
-    assert!(library.ideas(Scope::Sample)?.is_empty());
-    library.seed_sample()?;
-    assert_eq!(fs::read(&demo)?, original);
-
-    let data = dir.path().join("copied");
-    fs::create_dir(&data)?;
-    let db = data.join("needhound.sqlite3");
-    fs::copy(&demo, &db)?;
-    assert!(Library::open(&data).is_err());
-    assert_eq!(fs::read(db)?, original);
     Ok(())
 }

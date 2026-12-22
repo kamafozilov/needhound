@@ -34,7 +34,7 @@ fn v9_activity_never_invents_reads_or_loses_results_on_interruption() -> Result<
     let project = db.link_folder("identity", &root, &["README.md"])?;
     db.link_folder("empty", &dir.path().join("unused"), &["README.md"])?;
     let outcome = Outcome::Recommendation {
-        recommendation: demo::sample()?,
+        recommendation: Box::new(demo::sample()?),
     };
     let result = db
         .record_result(&project, &[1; 32], outcome, || Ok(()))?
@@ -92,7 +92,7 @@ fn v7_notes_are_scoped_append_only_and_independent_of_decisions() -> Result<()> 
             &project,
             &[1; 32],
             Outcome::Recommendation {
-                recommendation: demo::sample()?,
+                recommendation: Box::new(demo::sample()?),
             },
             || Ok(()),
         )?
@@ -192,7 +192,7 @@ fn migrating_mixed_bookmarks_keeps_the_original_results_and_decision_order() -> 
     let sample = library.ideas(Scope::Sample)?.remove(0);
     let project = library.link_folder("local", &dir.path().join("example"), &["README.md"])?;
     let result = || Outcome::Recommendation {
-        recommendation: demo::sample().unwrap(),
+        recommendation: Box::new(demo::sample().unwrap()),
     };
     let first = library
         .record_result(&project, &[1; 32], result(), || Ok(()))?
@@ -554,8 +554,9 @@ fn v3_upgrade_preserves_old_results_and_separates_repository_identity() -> Resul
     assert_eq!(library.results(&id)?.len(), 2);
     let matched = library.result_by_reference(&id, &reference)?;
     assert_eq!(matched.len(), 1);
-    assert_eq!(matched[0].view()["github"]["repository"], "example/tide");
-    assert_eq!(matched[0].view()["github"]["commit"], "1".repeat(40));
+    let origin = matched[0].github.as_ref().unwrap();
+    assert_eq!(origin.repository, "example/tide");
+    assert_eq!(origin.commit, "1".repeat(40));
     Ok(())
 }
 
@@ -574,7 +575,7 @@ fn upgrading_v2_preserves_links_and_records_only_committed_results() -> Result<(
     drop(library);
     let mut library = Library::open(dir.path())?;
     let outcome = || Outcome::Recommendation {
-        recommendation: demo::sample().unwrap(),
+        recommendation: Box::new(demo::sample().unwrap()),
     };
     let insufficient = || Outcome::InsufficientEvidence {
         reason: "No measurements".into(),

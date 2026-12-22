@@ -45,6 +45,58 @@ impl Library {
         }
         Ok(projects)
     }
+
+    pub fn project_results(&self, id: &str, reference: Option<&str>) -> Result<Option<Vec<Value>>> {
+        let known: bool = self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM projects WHERE id=?1 AND scope='personal')",
+            [id],
+            |r| r.get(0),
+        )?;
+        if !known {
+            return Ok(None);
+        }
+        let mut query = self.db.prepare(
+            "SELECT r.reference, r.recorded_at, r.reason, r.github, a.agent,
+                    (SELECT json_group_array(DISTINCT v.idea_id) FILTER (WHERE v.idea_id IS NOT NULL)
+                     FROM result_ideas n JOIN idea_versions v ON v.snapshot_id=n.idea_id
+                     WHERE n.reference=r.reference),
+                    (SELECT json_group_array(n.idea_id) FROM result_ideas n
+                     JOIN idea_versions v ON v.snapshot_id=n.idea_id
+                     WHERE n.reference=r.reference AND v.idea_id IS NULL)
+             FROM local_results r LEFT JOIN result_agents a ON a.reference=r.reference
+             WHERE r.project_id=?1 AND (?2 IS NULL OR r.reference=?2) ORDER BY r.rowid DESC",
+        )?;
+        let mut rows = query.query(params![id, reference])?;
+        let mut results = Vec::new();
+        while let Some(row) = rows.next()? {
+            let list = |i: usize| -> Result<Vec<String>> {
+                Ok(serde_json::from_str(&row.get::<_, String>(i)?)?)
+            };
+            let github = row
+                .get::<_, Option<String>>(3)?
+                .map(|s| serde_json::from_str::<GitHubRevision>(&s))
+                .transpose()?;
+            results.push(json!({
+                "reference":row.get::<_, String>(0)?, "project_id":id,
+                "recorded":row.get::<_, String>(1)?, "reason":row.get::<_, Option<String>>(2)?,
+                "commit":github.as_ref().map(|g| &g.commit), "github":github,
+                "agent":row.get::<_, Option<String>>(4)?, "ideas":list(5)?, "pending":list(6)?
+            }));
+        }
+        Ok(Some(results))
+    }
+
+    pub fn approved_files(&self, project: &str) -> Result<(String, Vec<String>)> {
+        let (name, files): (String, Option<String>) = self.db.query_row(
+            "SELECT p.name, coalesce(l.files, g.files) FROM projects p
+             LEFT JOIN local_links l ON l.project_id=p.id
+             LEFT JOIN github_links g ON g.project_id=p.id WHERE p.id=?1",
+            [project],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let files = files.map(|s| serde_json::from_str(&s)).transpose()?;
+        Ok((name, files.unwrap_or_default()))
+    }
 }
 
 pub(super) fn linked(

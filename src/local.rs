@@ -13,7 +13,7 @@ use rustix::io::Errno;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::summary::{self, LIMIT, SOURCES, Snapshot};
+use crate::summary::{LIMIT, SOURCES, Snapshot};
 #[cfg_attr(target_os = "linux", path = "local/linux.rs")]
 #[cfg_attr(target_os = "macos", path = "local/darwin.rs")]
 mod platform;
@@ -29,6 +29,37 @@ const EXCLUDED: [&str; 6] = [
     ".venv",
     "target",
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Refused {
+    NotAbsolute,
+    NotFound,
+    Linked,
+    Nested,
+    Excluded,
+    Library,
+    Rules,
+    Changing,
+    Unsupported,
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Folder refused: {self:?}")
+    }
+}
+
+impl std::error::Error for Refused {}
+
+impl From<Errno> for Refused {
+    fn from(error: Errno) -> Self {
+        match error {
+            Errno::LOOP => Self::Linked,
+            Errno::NOENT | Errno::NOTDIR => Self::NotFound,
+            _ => Self::Unsupported,
+        }
+    }
+}
 
 #[derive(Debug, PartialEq)]
 struct Stamp {
@@ -66,10 +97,14 @@ impl Stamp {
     }
 }
 
+fn size<S: serde::Serializer>(stamp: &Option<Stamp>, to: S) -> Result<S::Ok, S::Error> {
+    stamp.as_ref().map(|stamp| stamp.size).serialize(to)
+}
+
 #[derive(Debug, PartialEq, Serialize)]
 struct Input {
     name: &'static str,
-    #[serde(skip)]
+    #[serde(rename = "size", serialize_with = "size")]
     stamp: Option<Stamp>,
     unavailable: bool,
 }
@@ -115,22 +150,22 @@ pub struct Review {
 
 impl Review {
     fn validate(path: &Path) -> Result<()> {
+        ensure!(path.is_absolute(), Refused::NotAbsolute);
         ensure!(
-            path.is_absolute()
-                && path.file_name().is_some()
+            path.file_name().is_some()
                 && path.components().all(|part| part != Component::ParentDir)
                 && path
                     .to_str()
                     .is_some_and(|p| !p.chars().any(|c| c.is_control()
                         || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))),
-            "Choose an absolute project path without parent references or control characters"
+            Refused::Unsupported
         );
         for part in path.components() {
             let name = part.as_os_str().to_str().unwrap();
             ensure!(
                 !EXCLUDED.iter().any(|&excluded| name == excluded
                     || cfg!(target_os = "macos") && name.eq_ignore_ascii_case(excluded)),
-                "Choose a project root, not a dependency or data directory"
+                Refused::Excluded
             );
         }
         Ok(())
@@ -158,7 +193,7 @@ impl Review {
             }
             ensure!(
                 started.elapsed() < Duration::from_secs(3),
-                "Project files are still changing or have a change time in the future"
+                Refused::Changing
             );
             std::thread::sleep((settled - now).min(Duration::from_millis(100)));
         }
@@ -171,17 +206,14 @@ impl Review {
         if let Some(library) = library {
             ensure!(
                 !library.starts_with(&root) && !root.starts_with(library),
-                "Keep the application library outside your project"
+                Refused::Library
             );
         }
         let rules: Vec<_> = RULES
             .into_iter()
             .filter_map(|name| inspect(&handle, name))
             .collect();
-        ensure!(
-            rules.iter().all(|r| !r.unavailable),
-            "Cannot safely check project ignore rules"
-        );
+        ensure!(rules.iter().all(|r| !r.unavailable), Refused::Rules);
         let sources = SOURCES
             .into_iter()
             .filter_map(|name| inspect(&handle, name))
@@ -270,9 +302,7 @@ impl Review {
             }
         }
         let ignored = ignored.build()?;
-        let mut used = vec![];
-        let mut facts = vec![];
-        let mut skipped = vec![];
+        let mut snapshot = Snapshot::default();
         for source in &self.sources {
             let name = source.name;
             let reason = if source.unavailable {
@@ -281,17 +311,14 @@ impl Review {
                 "not selected"
             } else if ignored.matched(name, false).is_ignore() {
                 "ignored"
-            } else if let Some(fact) = summary::extract(name, &read(source)?) {
-                used.push(name.to_owned());
-                facts.push(fact);
+            } else if snapshot.add(name, &read(source)?) {
                 continue;
             } else {
                 "empty, binary or invalid format"
             };
-            skipped.push(format!("{name}: {reason}"));
+            snapshot.skipped.push(format!("{name}: {reason}"));
         }
         self.recheck()?;
-        let mut snapshot = Snapshot::new(used, facts, skipped);
         snapshot.rules = rules;
         Ok(snapshot)
     }

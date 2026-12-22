@@ -1,86 +1,81 @@
-use anyhow::Result;
-use needhound::{GitHubRevision, Library, Record};
-use serde::{Deserialize, Serialize};
+use needhound::{
+    Record,
+    packet::{Item, ItemState},
+};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::sync::{Arc, Mutex};
 
 pub(crate) const LIMIT: u64 = 64 * 1024;
 pub(crate) const SOURCES: [&str; 4] = ["README.md", "Cargo.toml", "package.json", "pyproject.toml"];
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 pub struct Snapshot {
     pub used: Vec<String>,
     pub skipped: Vec<String>,
     pub facts: Vec<String>,
-    pub draft: String,
+    #[serde(skip)]
+    pub items: Vec<Item>,
     #[serde(skip)]
     pub rules: Vec<needhound::schedule::Rule>,
 }
 
 impl Snapshot {
-    pub fn new(used: Vec<String>, facts: Vec<String>, skipped: Vec<String>) -> Self {
-        let draft = if facts.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "Suggest one project improvement based on these observations. Compare it with an existing solution and explain the remaining gap. If evidence is insufficient, say what is missing.\n\n{}",
-                facts.join("\n")
-            )
+    pub(crate) fn add(&mut self, name: &str, bytes: &[u8]) -> bool {
+        let Some(fact) = extract(name, bytes) else {
+            return false;
         };
-        Snapshot {
-            used,
-            skipped,
-            facts,
-            draft,
-            rules: vec![],
-        }
+        self.used.push(name.into());
+        self.facts.push(fact);
+        self.items.extend(items(name, bytes));
+        true
     }
 }
 
-#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Context {
-    pub project_id: String,
-    pub draft: String,
+pub(crate) fn items(file: &str, bytes: &[u8]) -> Vec<Item> {
+    extract(file, bytes)
+        .iter()
+        .filter_map(|fact| fact.split_once(": "))
+        .map(|(id, text)| Item {
+            id: id.into(),
+            file: file.into(),
+            heading: None,
+            text: text.into(),
+            state: ItemState::New,
+        })
+        .collect()
 }
 
-impl Context {
-    pub fn inputs(&self, facts: &[String], github: bool) -> Result<(Vec<Record>, [u8; 32])> {
-        let evidence = facts
-            .iter()
-            .filter(|fact| self.draft.lines().any(|line| line == *fact))
-            .filter_map(|fact| {
-                let (id, text) = fact.split_once(": ")?;
-                Some(Record {
-                    id: id.into(),
-                    text: text.into(),
-                    url: String::new(),
-                })
-            })
-            .collect::<Vec<_>>();
-        let kind = if github { "github-v1" } else { "local-v1" };
-        let inputs = serde_json::to_vec(&(kind, self, &evidence))?;
-        Ok((evidence, Sha256::digest(inputs).into()))
+pub(crate) fn earlier_key(
+    project: &str,
+    facts: &[String],
+    github: bool,
+) -> serde_json::Result<[u8; 32]> {
+    let draft = format!(
+        "Suggest one project improvement based on these observations. Compare it with an existing solution and explain the remaining gap. If evidence is insufficient, say what is missing.\n\n{}",
+        facts.join("\n")
+    );
+    let evidence = facts
+        .iter()
+        .filter_map(|fact| fact.split_once(": "))
+        .map(|(id, text)| Record {
+            id: id.into(),
+            text: text.into(),
+            url: String::new(),
+            heading: None,
+        })
+        .collect::<Vec<_>>();
+    #[derive(Serialize)]
+    struct Context<'a> {
+        project_id: &'a str,
+        draft: String,
     }
-}
-
-pub struct Link {
-    pub started: std::time::SystemTime,
-    pub id: String,
-    pub facts: Vec<String>,
-    pub github: Option<GitHubRevision>,
-    pub library: Arc<Mutex<Library>>,
-}
-
-impl Link {
-    pub fn recorded(&self, draft: &str) -> Result<Option<String>> {
-        let context = Context {
-            project_id: self.id.clone(),
-            draft: draft.into(),
-        };
-        let (_, key) = context.inputs(&self.facts, self.github.is_some())?;
-        self.library.lock().unwrap().recorded(&self.id, &key)
-    }
+    let context = Context {
+        project_id: project,
+        draft,
+    };
+    let kind = if github { "github-v1" } else { "local-v1" };
+    let inputs = serde_json::to_vec(&(kind, context, evidence))?;
+    Ok(Sha256::digest(inputs).into())
 }
 
 pub(crate) fn extract(name: &str, bytes: &[u8]) -> Option<String> {
@@ -174,4 +169,24 @@ pub(crate) fn extract(name: &str, bytes: &[u8]) -> Option<String> {
         }
         _ => None,
     }
+}
+
+#[test]
+fn results_from_before_evidence_items_are_still_recognised() {
+    let facts = ["README.md: word count 2. Mentions: CI.".to_owned()];
+    let hex = |github| {
+        earlier_key("p1", &facts, github)
+            .unwrap()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    assert_eq!(
+        hex(false),
+        "ac556c57fc8d2fccf856b6582489ba597173ca66da081755b2eccaf2a8424a3c"
+    );
+    assert_eq!(
+        hex(true),
+        "1c7a4e8a8be11d07abb576d5542bc8fbeb05858bd709295dc1e47df732b40d21"
+    );
 }
