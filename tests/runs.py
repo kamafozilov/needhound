@@ -260,6 +260,7 @@ def nothing_before(s):
     review(s, "Why?")
     assert "No review is open" in agent.call("read_context")[0]
     s.see("No idea can come back to NeedHound")
+    s.see("NeedHound cannot see your limits or charges.")
     assert not s.page.locator("[data-keep='allow']").is_checked()
     s.shot("S51.1")
     s.press("Allow one result")
@@ -435,6 +436,21 @@ def stop_early(s):
     s.press("Stop this run")
     record(s, "You stopped this run", ["S52.7", "S71.5"], "Nothing was read. The text was never shared.")
     assert "No review is open" in agent.call("read_context")[0]
+
+
+@check("A stop that fails does not say that it worked", real_only=True)
+def failed_stop(s):
+    agent, _ = ready(s)
+    agent.read()
+    s.see("Claude Code is working")
+    s.network(faults=["/stop"])
+    s.press("Stop this run")
+    s.see("The library file could not be written.")
+    s.absent("You stopped this run")
+    assert s.get("/state")["run"]["state"] == "working"
+    s.press("Stop this run")
+    s.see("You stopped this run")
+    assert not s.get("/state")["run"]
 
 
 @check("Another program asks", real_only=True)

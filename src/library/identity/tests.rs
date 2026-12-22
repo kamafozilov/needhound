@@ -1,4 +1,5 @@
 use super::*;
+use crate::{demo, old_records::Outcome};
 use discover::{Collection, Page, Report, Selection};
 
 fn outcome(title: &str, observation: &str, proposal: &str) -> Result<Outcome> {
@@ -32,6 +33,17 @@ fn decide(db: &Library, id: &str, revision: i64, version: i64, action: &str) -> 
     )
 }
 
+/// The current decision about the idea that this analysis became or was linked to.
+fn decided(db: &Library, reference: &str) -> Result<Option<String>> {
+    let id: Option<String> = db.db.query_row(
+        "SELECT v.idea_id FROM discover_analyses a JOIN idea_versions v ON v.snapshot_id=a.idea_id
+         WHERE reference=?1",
+        [reference],
+        |r| r.get(0),
+    )?;
+    id.map(|id| db.decision(&id)).transpose()
+}
+
 #[test]
 fn v8_project_revisions_preserve_exports_notes_and_decisions() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -42,7 +54,6 @@ fn v8_project_revisions_preserve_exports_notes_and_decisions() -> Result<()> {
         .record_result(&project, &[1; 32], new("Two misses")?, || Ok(()))?
         .unwrap();
     let id = original.idea_id.as_deref().unwrap();
-    let reference = db.recorded(&project, &[1; 32])?.unwrap();
     let target = |revision, decision_version| IdeaTarget {
         idea_id: id.to_string(),
         project_id: Some(project.clone()),
@@ -173,14 +184,11 @@ fn v8_project_revisions_preserve_exports_notes_and_decisions() -> Result<()> {
     drop(db);
     let db = Library::open(dir.path())?;
     assert_eq!(db.decision(id)?, "implemented");
-    assert_eq!(db.ideas(Scope::Personal)?.len(), 1);
-    assert_eq!(db.idea(Scope::Personal, id)?.unwrap().revision, 3);
-    assert_eq!(
-        db.result_by_reference(&project, &reference)?,
-        std::slice::from_ref(&original)
-    );
+    assert_eq!(db.ideas()?.len(), 1);
+    assert_eq!(db.idea(id)?.unwrap().revision, 3);
+    assert_eq!(db.results(&project)?.last(), Some(&original));
     assert!(decide(&db, id, 3, 2, "undo")?);
-    assert!(db.idea(Scope::Personal, id)?.unwrap().saved);
+    assert!(db.idea(id)?.unwrap().saved);
     Ok(())
 }
 
@@ -198,7 +206,7 @@ fn a_pending_match_requires_the_current_gap_check_even_after_reopening() -> Resu
         )?;
     }
     let snapshot = pending(&db)?;
-    let id = db.ideas(Scope::Personal)?.remove(0).id;
+    let id = db.ideas()?.remove(0).id;
     let target = || IdeaTarget {
         idea_id: id.clone(),
         project_id: Some(project.clone()),
@@ -231,7 +239,7 @@ fn a_pending_match_requires_the_current_gap_check_even_after_reopening() -> Resu
         assert_eq!(unlinked(&db)?, before);
     }
     db.place(&snapshot, same(2, false))?;
-    assert_eq!(db.idea(Scope::Personal, &id)?.unwrap().revision, 1);
+    assert_eq!(db.idea(&id)?.unwrap().revision, 1);
     assert_eq!(db.results(&project)?[0].idea_id.as_ref(), Some(&id));
     Ok(())
 }
@@ -312,8 +320,7 @@ fn late_project_results_and_confirmed_fixes_do_not_replace_decisions() -> Result
 fn a_similar_project_or_different_outcome_cannot_inherit_a_decision() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Library::open(dir.path())?;
-    db.seed_sample()?;
-    let sample = db.ideas(Scope::Sample)?.remove(0);
+    let example = crate::library::tests::old_example(&db.db)?;
     let github = GitHubRevision {
         repository_id: 7,
         repository: "example/tide".into(),
@@ -347,14 +354,17 @@ fn a_similar_project_or_different_outcome_cannot_inherit_a_decision() -> Result<
         || Ok(()),
     )?;
     let key = pending(&db)?;
-    let mut other = db.ideas(Scope::Personal)?;
-    other.retain(|i| &i.id != id);
-    assert_eq!(other.len(), 2);
-    other.push(sample);
-    for i in other {
+    let mut other = vec![example];
+    for idea in db.ideas()? {
+        if &idea.id != id {
+            other.push((idea.project.id, idea.id));
+        }
+    }
+    assert_eq!(other.len(), 3);
+    for (project, idea) in other {
         let target = IdeaTarget {
-            idea_id: i.id,
-            project_id: Some(i.project.id),
+            idea_id: idea,
+            project_id: Some(project),
             revision: 1,
             decision_version: 0,
         };
@@ -374,11 +384,8 @@ fn a_similar_project_or_different_outcome_cannot_inherit_a_decision() -> Result<
     assert_eq!(db.decision(&key)?, "active");
     assert_eq!(db.decision(id)?, "dismissed");
     assert_eq!(db.results(&remote)?[1], first);
-    assert_eq!(
-        db.idea(Scope::Personal, &key)?.unwrap().github,
-        Some(changed)
-    );
-    assert_eq!(db.ideas(Scope::Personal)?.len(), 4);
+    assert_eq!(db.idea(&key)?.unwrap().github, Some(changed));
+    assert_eq!(db.ideas()?.len(), 4);
     Ok(())
 }
 
@@ -468,7 +475,7 @@ fn discover_topics_share_only_confirmed_needs_not_project_revisions() -> Result<
     let before = unlinked(&db)?;
     let copy = support(&mut db, "receipt", "hn:2", "Sent two receipts")?;
     let key = pending(&db)?;
-    assert!(db.discover_decision(&copy)?.is_none());
+    assert!(decided(&db, &copy)?.is_none());
     assert!(
         db.place(
             &key,
@@ -561,10 +568,7 @@ fn discover_topics_share_only_confirmed_needs_not_project_revisions() -> Result<
     assert_eq!(current.packet()["discover"]["title"], "payment");
     assert!(!current.packet().to_string().contains("Still charges on"));
     for reference in [&original, &copy, &new] {
-        assert_eq!(
-            db.discover_decision(reference)?.as_deref(),
-            Some("dismissed")
-        );
+        assert_eq!(decided(&db, reference)?.as_deref(), Some("dismissed"));
     }
     let feed = db.personal()?;
     let ideas = feed["ideas"].as_array().unwrap();
@@ -574,6 +578,6 @@ fn discover_topics_share_only_confirmed_needs_not_project_revisions() -> Result<
     assert_eq!(idea["analysis"]["reviewed"]["selection"]["revision"], 1);
     assert_eq!(idea["analysis"]["reference"], new);
     assert!(decide(&db, &id, 2, 1, "restore")?);
-    assert_eq!(db.discover_decision(&original)?.as_deref(), Some("active"));
+    assert_eq!(decided(&db, &original)?.as_deref(), Some("active"));
     Ok(())
 }

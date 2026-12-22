@@ -309,19 +309,6 @@ pub struct Analysis {
 }
 
 impl Library {
-    pub fn discover_decision(&self, reference: &str) -> Result<Option<String>> {
-        let id: Option<String> = self
-            .db
-            .query_row(
-                "SELECT v.idea_id FROM discover_analyses a JOIN idea_versions v ON v.snapshot_id=a.idea_id
-                 WHERE reference=?1 AND v.idea_id IS NOT NULL",
-                [reference],
-                |r| r.get(0),
-            )
-            .optional()?;
-        id.map(|id| self.decision(&id)).transpose()
-    }
-
     pub fn review_reports(&self, selection: Selection) -> Result<Reviewed> {
         let search = self.search(&selection.topic)?;
         selection.review(&search)
@@ -370,15 +357,6 @@ impl Library {
             });
         }
         Ok(results)
-    }
-
-    pub fn receive_analysis<G>(
-        &mut self,
-        reviewed: &Reviewed,
-        reply: Reply,
-        authorize: impl FnOnce() -> Result<G>,
-    ) -> Result<String> {
-        self.save_analysis(reviewed, reply, None, authorize)
     }
 
     pub(in crate::library) fn save_analysis<G>(

@@ -53,13 +53,13 @@ pub struct Change {
 }
 
 #[derive(Serialize)]
-struct Decision {
+pub(super) struct Decision {
     version: i64,
-    state: String,
+    pub(super) state: String,
     decided_at: Option<String>,
 }
 
-fn history(db: &Connection, id: &str, limit: i64) -> Result<Vec<Decision>> {
+pub(super) fn history(db: &Connection, id: &str, limit: i64) -> Result<Vec<Decision>> {
     let mut stmt = db.prepare_cached(
         "SELECT version, state, decided_at FROM decisions
          WHERE idea_id=?1 ORDER BY version DESC LIMIT ?2",
@@ -76,12 +76,6 @@ fn history(db: &Connection, id: &str, limit: i64) -> Result<Vec<Decision>> {
 }
 
 impl Library {
-    pub fn decision(&self, id: &str) -> Result<String> {
-        Ok(history(&self.db, id, 1)?
-            .pop()
-            .map_or_else(|| "active".into(), |d| d.state))
-    }
-
     pub fn personal(&self) -> Result<Value> {
         let tx = self.db.unchecked_transaction()?;
         let projects = tx
@@ -100,13 +94,13 @@ impl Library {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let mut ideas = Vec::new();
         let mut pending = Vec::new();
-        for idea in self.read(Scope::Personal, None, true)? {
+        for idea in self.read(true)? {
             pending.push(json!({
                 "snapshot":idea.id, "recorded_at":idea.recorded_at, "project_id":idea.project.id,
                 "github":idea.github, "recommendation":idea.recommendation
             }));
         }
-        for idea in self.ideas(Scope::Personal)? {
+        for idea in self.ideas()? {
             ideas.push(json!({
                 "id":idea.id, "revision":idea.revision, "recorded_at":idea.recorded_at,
                 "project_id":idea.project.id, "github":idea.github, "recommendation":idea.recommendation,
@@ -152,16 +146,6 @@ impl Library {
         Ok(json!({"projects":projects, "ideas":ideas, "pending":pending}))
     }
 
-    pub fn set_saved(&self, scope: Scope, id: &str, revision: i64, saved: bool) -> Result<()> {
-        let action = if saved { Action::Save } else { Action::Unsave };
-        let expected = (scope == Scope::Personal).then_some(0);
-        ensure!(
-            self.write_decision(scope, id, revision, expected, action)?,
-            "Unknown idea or stale revision"
-        );
-        Ok(())
-    }
-
     pub fn decide(&self, id: &str, change: Change) -> Result<bool> {
         let known: bool = self.db.query_row(
             "SELECT EXISTS (SELECT 1 FROM idea_ids WHERE id=?1)",
@@ -169,40 +153,23 @@ impl Library {
             |r| r.get(0),
         )?;
         ensure!(known, Refusal::NotFound);
-        self.write_decision(
-            Scope::Personal,
-            id,
-            change.revision,
-            Some(change.version),
-            change.action,
-        )
-    }
-
-    fn write_decision(
-        &self,
-        scope: Scope,
-        id: &str,
-        revision: i64,
-        expected: Option<i64>,
-        action: Action,
-    ) -> Result<bool> {
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let eligible: bool = tx.query_row(
             "SELECT EXISTS (
                 SELECT 1 FROM idea_versions v LEFT JOIN projects p ON p.id=v.project_id
-                WHERE v.idea_id=?2 AND v.revision=?3 AND v.is_current
-                AND (p.scope=?1 OR (?1='personal' AND v.project_id IS NULL))
+                WHERE v.idea_id=?1 AND v.revision=?2 AND v.is_current
+                AND (p.scope='personal' OR v.project_id IS NULL)
             )",
-            params![scope.name(), id, revision],
+            params![id, change.revision],
             |r| r.get(0),
         )?;
         let recent = history(&tx, id, 2)?;
         let version = recent.first().map_or(0, |d| d.version);
-        if !eligible || expected.is_some_and(|v| v != version) {
+        if !eligible || version != change.version {
             return Ok(false);
         }
         let current = recent.first().map_or("active", |d| &d.state);
-        let state = match (current, action) {
+        let state = match (current, change.action) {
             ("active" | "saved", Action::Save) => "saved",
             ("active" | "saved", Action::Unsave) => "active",
             ("active" | "saved", Action::Dismiss) => "dismissed",

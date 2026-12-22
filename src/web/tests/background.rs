@@ -465,6 +465,23 @@ fn a_ready_summary_is_inspected_and_used_once_without_source_calls() -> Result<(
     let mut other = choice.clone();
     other["kind"] = json!("discover");
     app.refuse("POST", &format!("{SCHEDULE}/pending"), other, "stale");
+    let closed = app.call(
+        "PUT",
+        &format!("{SCHEDULE}/pending"),
+        body.clone(),
+        StatusCode::OK,
+    );
+    let close = json!({"kind":"project","target":id,"nonce":closed["nonce"]});
+    app.call(
+        "DELETE",
+        &format!("{SCHEDULE}/pending"),
+        close.clone(),
+        StatusCode::NO_CONTENT,
+    );
+    let mut late = close;
+    late["keep"] = json!(true);
+    app.refuse("POST", &format!("{SCHEDULE}/pending"), late, "used");
+    assert!(db.project_schedule(&id)?.pending);
     let ticket = app.call(
         "PUT",
         &format!("{SCHEDULE}/pending"),

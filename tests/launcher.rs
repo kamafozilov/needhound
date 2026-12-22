@@ -274,6 +274,34 @@ fn refuses_links_and_failed_start_never_opens_the_browser() -> Result<()> {
     Ok(())
 }
 
+/// Some systems reach home folders through a link, such as /home that points to another disk.
+#[test]
+fn a_home_folder_behind_a_link_is_the_same_library() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let dir = dir.path().canonicalize()?;
+    let (disk, link) = (dir.join("other disk"), dir.join("home"));
+    let home = disk.join("dana");
+    fs::create_dir_all(&home)?;
+    symlink(&disk, &link)?;
+    let linked = Desktop(link.join("dana"));
+    let direct = Desktop(home.clone());
+    let started = linked.run(&["start", "--no-open"]);
+    let token = session(address(&started));
+    let data = request(address(&started), "/api/data", &token);
+    assert!(data.contains("\"path\":\"~/.needhound\""), "{data}");
+    assert_eq!(direct.run(&["status"]), started);
+    direct.run(&["stop"]);
+    assert_eq!(linked.run(&["status"]), "NeedHound is not running.\n");
+    // Only the way to the home folder may be a link. The library itself may not.
+    fs::rename(home.join(".needhound"), dir.join("moved"))?;
+    symlink(dir.join("moved"), home.join(".needhound"))?;
+    assert_eq!(
+        linked.refusal(&[]),
+        "~/.needhound is a link. NeedHound uses only a real folder. Nothing was read.\n"
+    );
+    Ok(())
+}
+
 #[test]
 fn the_address_survives_a_restart_unless_another_program_has_it() -> Result<()> {
     for everywhere in [false, true] {

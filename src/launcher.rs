@@ -178,7 +178,10 @@ fn act(action: Action) -> Result<()> {
     if matches!(action, Action::Start { .. }) {
         isolate_caller_descriptors().context("cannot isolate inherited file descriptors")?;
     }
-    let home = env::home_dir().context("NeedHound could not find your home folder.")?;
+    // SQLite refuses a library behind a link. Some systems reach the home folder itself through one.
+    let home = env::home_dir()
+        .and_then(|home| home.canonicalize().ok())
+        .context("NeedHound could not find your home folder.")?;
     let dir = home.join(".needhound");
     if matches!(action, Action::Status | Action::Stop) && !dir.try_exists()? {
         println!("NeedHound is not running.");

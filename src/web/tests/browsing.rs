@@ -78,6 +78,12 @@ fn tabs_cannot_exchange_or_repeat_repository_approvals() -> Result<()> {
         json!({"repository":"example/tide", "nonce":plan["nonce"]}),
         StatusCode::NO_CONTENT,
     );
+    let before = app.calls();
+    let cancelled = json!({"nonce":plan["nonce"], "repository":plan["github"]["repository"],
+        "commit":COMMIT, "files":["README.md"]});
+    app.refuse("POST", FILES, cancelled, "used");
+    assert_eq!(app.calls(), before);
+    assert_eq!(app.get("/api/projects"), json!([]));
     let (old, wrong) = (app.plan(), app.plan());
     app.refuse("POST", FILES, old, "stale");
     for (key, value) in [

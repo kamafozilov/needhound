@@ -20,7 +20,6 @@ pub(super) const KEPT: Duration = Duration::from_secs(1800);
 #[derive(Default)]
 pub(super) struct Reads(Mutex<Vec<(String, Duration, Arc<ProjectInput>)>>);
 
-#[allow(dead_code, reason = "Runs take evidence from here")]
 impl Reads {
     pub(super) fn keep(&self, input: ProjectInput) -> ApiResult<String> {
         let handle = random()?;

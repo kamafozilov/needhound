@@ -251,6 +251,7 @@ def one_project(s):
     s.page.locator("#main a[href*='/results/']").first.click()
     s.see("Result for Rivet")
     s.shot("S14.9")
+    assert s.copied()["reference"] == s.path().rpartition("/")[2]
     with s.run_open(s.about_rivet()):
         s.open(home)
         s.see("A run is open")
