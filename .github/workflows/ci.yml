@@ -32,6 +32,11 @@ jobs:
         run: cargo +stable test --locked --bin needhound another_account -- --ignored
       - name: Play an agent against the real app
         run: python3 tests/agent.py
+      - name: Connect the real Claude Code and Codex, signed out
+        run: |
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/clients" @anthropic-ai/claude-code@2.1.355 @openai/codex@0.179.0
+          cd "$RUNNER_TEMP/clients/node_modules" && (cd @anthropic-ai/claude-code && node install.cjs)
+          python3 "$GITHUB_WORKSPACE/tests/clients.py" "$PWD/.bin/claude" "$PWD/.bin/codex"
       - name: Check crash recovery and terminal hangup
         run: python3 tests/terminal.py
       - name: Check the real browser handoff and folder dialog

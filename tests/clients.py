@@ -5,6 +5,7 @@ exactly the two NeedHound tools, and NeedHound must see it connect without givin
 """
 
 import json
+import os
 import select
 import sqlite3
 import subprocess
@@ -54,7 +55,8 @@ def codex(run, home):
 def check(app, preview, program, agent, listed):
     home, folder = app.home, app.home / "empty"
     folder.mkdir(exist_ok=True)
-    env = {"HOME": str(home), "PATH": f"{Path(program).parent}:/usr/local/bin:/usr/bin:/bin", "TERM": "dumb"}
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], "TERM": "dumb",
+           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
 
     def run(*args, start=False):
         command = [program, *map(str, args)]

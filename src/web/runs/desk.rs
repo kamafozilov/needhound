@@ -39,6 +39,7 @@ const NO_RESULT: &str = "The person did not allow a result for this review. Give
 const ENDED: &str = "This review ended before the result was saved. Nothing was saved.";
 const KEPT: &str = "A different result was already accepted for this review. It stays, and this one was not saved. Do not try again.";
 const NO_LIBRARY: &str = "NeedHound could not read its library. Try again.";
+const NO_SAVE: &str = "Nothing was saved.";
 const ACCEPTED: &str = r#"{"accepted":true}"#;
 
 pub(in crate::web) struct Runs {
@@ -623,8 +624,9 @@ impl Runs {
         open.run.refused = Some(reason.clone());
         let _ = db.update_run(&open.run);
         self.tell(app);
+        let saved = reason.strip_suffix(NO_SAVE).unwrap_or(&reason).trim_end();
         Answer::no(format!(
-            "{reason} Nothing was saved. Correct the result and call submit_result again."
+            "{saved} {NO_SAVE} Correct the result and call submit_result again."
         ))
     }
 }
