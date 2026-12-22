@@ -155,7 +155,6 @@ pub(super) fn read(
                 review.scope(snapshot),
                 &snapshot.facts,
             )?;
-            db.remember_items(&link.id, &snapshot.items)?;
             project = Some(link.id.clone());
             reviewed = Some(link);
         }

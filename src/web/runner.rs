@@ -4,6 +4,7 @@ use anyhow::Context;
 use jiff::Timestamp;
 use needhound::{
     discover::Collection,
+    packet::Item,
     schedule::{
         Entry, LIMITED, MISSING, ProjectDraft, ProjectScope, ProjectSource, UNREACHABLE, item_marks,
     },
@@ -161,6 +162,7 @@ pub(super) fn project_tick(
             job.project.as_ref().context("Missing project scope")?,
             &target,
             allowed,
+            |items| db.changed_since(&id, items),
         );
         db.finish_project(job, result, || active().then(&clock))?;
         end()?;
@@ -173,6 +175,7 @@ fn read(
     scope: &ProjectScope,
     target: &impl Fn(&str) -> Result<github::Target>,
     allowed: impl Fn() -> bool,
+    changed: impl Fn(&[Item]) -> Result<Option<usize>>,
 ) -> Result<(ProjectDraft, [u8; 32]), &'static str> {
     let started = SystemTime::now();
     let (snapshot, commit) = match &scope.source {
@@ -218,13 +221,14 @@ fn read(
     }
     let key = summary::earlier_key(id, &snapshot.facts, commit.is_some())
         .map_err(|_| "NeedHound could not compare the files")?;
+    let changed = changed(&snapshot.items).map_err(|_| "NeedHound could not compare the files")?;
     Ok((
         ProjectDraft {
             scope: scope.clone(),
             started,
             commit,
             items: item_marks(&snapshot.items),
-            changed: None,
+            changed,
             facts: snapshot.facts,
         },
         key,

@@ -1,5 +1,5 @@
 use super::*;
-use crate::packet::{Item, ItemState};
+use crate::packet::Item;
 
 pub const MISSING: &str = "The folder was not found";
 pub const LIMITED: &str = "GitHub refused more requests for now";
@@ -75,8 +75,8 @@ pub struct ProjectDraft {
 pub fn item_marks(items: &[Item]) -> Vec<String> {
     let mut marks: Vec<_> = items
         .iter()
-        .filter(|item| matches!(item.state, ItemState::New | ItemState::Shared))
-        .map(|item| digest(format!("{}\0{}", item.file, item.text).as_bytes()))
+        .filter_map(Item::fingerprint)
+        .map(|print| print.iter().map(|b| format!("{b:02x}")).collect::<String>())
         .collect();
     marks.sort();
     marks.dedup();
@@ -207,13 +207,14 @@ impl Library {
         self.state("project", id).map(|(s, _)| s)
     }
 
-    /// Keeps the fingerprints of an approved read. A schedule counts what changed since then.
-    pub fn remember_items(&self, id: &str, items: &[Item]) -> Result<()> {
-        self.db.execute(
-            "UPDATE project_state SET items=?2 WHERE project_id=?1",
-            params![id, serde_json::to_string(&item_marks(items))?],
+    /// The number of changed items, or None if an earlier version of NeedHound made the last approved read.
+    pub fn changed_since(&self, id: &str, items: &[Item]) -> Result<Option<usize>> {
+        let known: bool = self.db.query_row(
+            "SELECT items IS NOT NULL FROM project_state WHERE project_id=?1",
+            [id],
+            |r| r.get(0),
         )?;
-        Ok(())
+        known.then(|| self.changed_items(id, items)).transpose()
     }
 
     pub fn reviewed_schedule(&self, project: &ReviewedProject) -> Result<Schedule> {
@@ -331,21 +332,11 @@ impl Library {
                     format!("{reason}. The schedule is paused"),
                 )
             }
-            Ok((mut draft, key)) => {
+            Ok((draft, key)) => {
                 ensure!(
                     &draft.scope == scope && draft.facts.len() == scope.files.len(),
                     "Incomplete summary"
                 );
-                let known: Option<String> = tx.query_row(
-                    "SELECT items FROM project_state WHERE project_id=?1",
-                    [&job.target],
-                    |r| r.get(0),
-                )?;
-                if let Some(known) = known {
-                    let known: Vec<String> = serde_json::from_str(&known)?;
-                    let new = draft.items.iter().filter(|i| !known.contains(i));
-                    draft.changed = Some(new.count());
-                }
                 let nothing = match draft.changed {
                     Some(0) => true,
                     Some(_) => seen(&tx, &job.target, &draft.items)?,
