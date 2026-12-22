@@ -100,8 +100,11 @@ class Stage:
             self.page.locator(".design-bar").wait_for()
 
     def go(self, address):
-        """Open an address in the same page, so that what the page keeps in memory stays."""
+        """Open an address in the same page, so that what the page keeps in memory stays. It ends when the new screen is there."""
+        ready = "document.getElementById('main').dataset.ready"
+        before = self.page.evaluate(ready)
         self.page.evaluate("to => import('/assets/js/router.js').then(m => m.go(to))", address)
+        self.page.wait_for_function(f"before => {ready} !== before", arg=before)
 
     def state(self, name):
         """Open a drawn state. When its part is built, replace this with the steps that lead there."""
