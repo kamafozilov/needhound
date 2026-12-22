@@ -444,6 +444,7 @@ def candidate(s):
     assert s.page.locator("mark").count() == 3, "A quote is not shown in its report"
     s.see("Agent’s claim, not checked")
     state(s, "S36.1")
+    assert s.copied()["reference"] == address.rpartition("/")[2]
     assert len(s.get("/library")["ideas"]) == ideas, "A candidate became an idea by itself"
     s.press("The gap is real")
     state(s, "S37.1")

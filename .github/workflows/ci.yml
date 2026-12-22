@@ -72,7 +72,9 @@ jobs:
           "$RUNNER_TEMP/browser/bin/python" -m pip install playwright==1.66.0
           "$RUNNER_TEMP/browser/bin/python" -m playwright install chromium --only-shell
           echo "$RUNNER_TEMP/browser/bin" >> "$GITHUB_PATH"
+      # The pages are the same on both systems, so what only a page can break is checked once, on Linux.
       - name: Check every address
+        if: runner.os == 'Linux'
         run: python tests/shell.py "$RUNNER_TEMP/screens"
       - name: Check the background app
         run: python tests/desktop.py
@@ -95,11 +97,13 @@ jobs:
         if: runner.os == 'Linux'
         run: python tests/schedule_states.py
       - name: Try to break it and go through the main paths
+        if: runner.os == 'Linux'
         run: |
           python tests/breaks.py
           python tests/flows.py
           python tests/ideas.py
       - name: Go through every state of Discover
+        if: runner.os == 'Linux'
         run: python tests/discover.py app
       - name: Go through every project state and every removal
         run: python tests/projects.py
@@ -114,6 +118,58 @@ jobs:
           name: screens-${{ matrix.os }}
           retention-days: 7
           path: ${{ runner.temp }}/screens
+
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      SOURCE: ${{ github.server_url }}/${{ github.repository }}
+      REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - name: Install uv, Playwright and Chromium
+        run: |
+          python3 -m venv "$RUNNER_TEMP/browser"
+          "$RUNNER_TEMP/browser/bin/python" -m pip install playwright==1.66.0 uv==0.13.4
+          "$RUNNER_TEMP/browser/bin/python" -m playwright install chromium --only-shell
+          echo "$RUNNER_TEMP/browser/bin" >> "$GITHUB_PATH"
+      - name: Install NeedHound with the one command, in an empty home folder
+        run: |
+          home="$RUNNER_TEMP/Dana’s home"
+          mkdir "$home"
+          rust="$(rustc +stable --print sysroot)/bin"
+          env -i HOME="$home" PATH="$rust:/usr/bin:/bin:/usr/sbin:/sbin" \
+            cargo install --locked --git "$SOURCE" --rev "$REVISION"
+      - name: Go from the first start to a saved project idea and a saved Discover idea
+        run: python tests/journey.py "$RUNNER_TEMP/Dana’s home/.cargo/bin/needhound" "$RUNNER_TEMP/Dana’s home" "$RUNNER_TEMP/journey"
+      - name: Open the same library through a link to the home folder
+        run: |
+          ln -s "$RUNNER_TEMP/Dana’s home" "$RUNNER_TEMP/link"
+          needhound="$RUNNER_TEMP/link/.cargo/bin/needhound"
+          env -i HOME="$RUNNER_TEMP/link" PATH=/usr/bin:/bin "$needhound" start --no-open
+          env -i HOME="$RUNNER_TEMP/Dana’s home" PATH=/usr/bin:/bin "$needhound" stop | tee stopped
+          grep -q "NeedHound has stopped" stopped
+      - name: Build the package
+        run: python3 packaging/build.py
+      - name: Install, use, update and remove the package
+        run: sh tests/package.sh target/needhound-*.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.os }}
+          path: target/needhound-*.tar.gz*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: journey-${{ matrix.os }}
+          retention-days: 7
+          path: ${{ runner.temp }}/journey
 
   design:
     runs-on: ubuntu-latest

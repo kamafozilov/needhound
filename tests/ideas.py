@@ -427,6 +427,8 @@ def one_idea_records(s):
     for words in ("You checked this", "Open the report", "From a public report"):
         s.see(words)
     show(s, "S07.x1")
+    [stored] = [one for one in s.get("/library")["ideas"] if one["id"] == known[WEBHOOK]["id"]]
+    assert s.copied() == stored
     s.open("/ideas/" + "0" * 32)
     s.see("This idea is not in your library")
     show(s, "S07.12")

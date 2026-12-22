@@ -189,6 +189,7 @@ fn names(items: &[Item]) -> BTreeSet<String> {
         .collect()
 }
 
+/// An agent has read these items. It keeps fingerprints, never the text.
 pub(super) fn remember_shared(
     db: &Connection,
     project: &str,
@@ -206,14 +207,6 @@ pub(super) fn remember_shared(
 }
 
 impl Library {
-    /// Call this when an agent has read the items. It keeps fingerprints, never the text.
-    pub fn remember_shared(&self, project: &str, items: &[Item], now: i64) -> Result<()> {
-        let tx = self.db.unchecked_transaction()?;
-        remember_shared(&tx, project, items, now)?;
-        tx.commit()?;
-        Ok(())
-    }
-
     /// Marks the items that an agent read before and that did not change since.
     pub fn mark_shared(&self, project: &str, items: &mut [Item]) -> Result<()> {
         let known = self
@@ -305,8 +298,8 @@ mod tests {
         ];
         assert_eq!(db.changed_items(&project, &first)?, 2);
         db.remember_items(&project, &first)?;
-        db.remember_shared(&project, &first[..1], 100)?;
-        db.remember_shared(&project, &first[..1], 200)?;
+        remember_shared(&db.db, &project, &first[..1], 100)?;
+        remember_shared(&db.db, &project, &first[..1], 200)?;
         let mut next = [
             item("README.md#1", "A new first line.", ItemState::New),
             item("README.md#2", "Run 8421 missed the cache.", ItemState::New),
