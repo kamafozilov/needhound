@@ -37,6 +37,7 @@ pub(super) fn tide(dir: &Path) -> Result<PathBuf> {
 
 pub(super) struct Fixture {
     pub(super) app: Router,
+    pub(super) live: Arc<crate::web::state::Live>,
     pub(super) session: String,
     pub(super) clock: Arc<AtomicI64>,
     pub(super) updated: Arc<AtomicBool>,
@@ -92,10 +93,11 @@ impl Fixture {
             picker,
             clock: Box::new(move || time.load(Ordering::SeqCst)),
         };
-        let app = open(PORT, db, outside)?.0;
+        let (app, live) = open(PORT, db, outside)?;
         Ok(Self {
             session: token(&app),
             app,
+            live,
             clock,
             updated,
             remote,
@@ -309,7 +311,8 @@ fn serve() -> Result<()> {
             writeln!(file, "{request}").unwrap();
         }
     };
-    let (mode, commit, offset, skipped) = (text.clone(), text.clone(), text.clone(), text);
+    let (mode, commit, offset, hold, skipped) =
+        (text.clone(), text.clone(), text.clone(), text.clone(), text);
     std::thread::spawn(move || {
         loop {
             let seconds = skipped("offset").trim().parse().unwrap_or(0);
@@ -323,7 +326,12 @@ fn serve() -> Result<()> {
             "" => "complete".to_owned(),
             mode => mode.to_owned(),
         };
-        pages(mode, fetch_log.clone())(endpoint, path)
+        let answer = pages(mode, fetch_log.clone())(endpoint, path);
+        while Some(hold("hold").trim()).is_some_and(|part| !part.is_empty() && path.contains(part))
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        answer
     });
     let outside = Outside {
         select: Box::new(move |name| {
@@ -358,6 +366,7 @@ if test -f folder; then cat folder; else echo; fi"#,
         .build()?
         .block_on(async {
             let listener = tokio::net::TcpListener::from_std(socket)?;
+            let _serving = live.serving();
             tokio::select! {
                 result = axum::serve(listener, app).into_future() => Ok(result?),
                 () = live.quit() => Ok(()),

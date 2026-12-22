@@ -4,11 +4,13 @@ The fixture runs the real routes and pages. Only what lies outside NeedHound is 
 the folder window and the clock. Change it while it runs by writing files in its folder:
 
   mode      complete (default), offline, updated and the other modes in src/web/tests/sources.rs
+  hold      a part of an address, such as askstories. A request to it gets no answer until you remove the file
   commit    "changed" gives example/tide a new commit
   offset    seconds to add to the clock. Approvals and text in memory get older too
   folder    the path that the next folder window returns. Without this file the window is canceled
 
-It writes one line to requests for each outside request and to dialogs for each folder window.
+It writes one line to requests for each outside request and to dialogs for each folder window. The file pid
+names its process, so that a check can kill it.
 """
 
 import json
@@ -43,6 +45,7 @@ def fixture(home, port=0):
         env={"HOME": str(home), "NEEDHOUND_FIXTURE": str(home), "NEEDHOUND_FIXTURE_PORT": str(port)},
         cwd=home, stdout=subprocess.PIPE, text=True,
     )
+    (home / "pid").write_text(str(server.pid))
     try:
         for line in server.stdout:
             if match := re.search(r"http://127\.0\.0\.1:\d+", line):

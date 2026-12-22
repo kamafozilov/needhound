@@ -302,6 +302,7 @@ fn background(dir: &Path) -> Result<()> {
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
             let addr = listener.local_addr()?;
             let (app, live) = web::open(addr.port(), library, web::Outside::real())?;
+            let _serving = live.serving();
             let control = UnixListener::from_std(control)?;
             let _http = tokio::spawn(axum::serve(listener, app).into_future());
             let parent = process::getppid().context("Launcher exited")?;

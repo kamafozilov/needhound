@@ -1,4 +1,8 @@
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+};
 
 use needhound::packet::Run;
 use serde::Serialize;
@@ -25,13 +29,23 @@ pub(super) struct Stages {
 #[derive(Default)]
 pub(crate) struct Live {
     changes: AtomicU64,
-    collecting: Mutex<Vec<(String, Stages)>>,
+    collecting: Mutex<Vec<Arc<Collecting>>>,
+    unsaved: Mutex<BTreeMap<String, String>>,
     pub(super) quit: Notify,
 }
 
+/// One search on its way. Stop takes it out of the list and gives its lock back.
 pub(super) struct Collecting {
-    live: Arc<Live>,
     topic: String,
+    pub(super) event: i64,
+    stages: Mutex<Stages>,
+    stopped: AtomicBool,
+    claim: Mutex<Option<File>>,
+}
+
+pub(super) struct Progress {
+    live: Arc<Live>,
+    search: Arc<Collecting>,
 }
 
 impl Live {
@@ -39,20 +53,61 @@ impl Live {
         self.changes.fetch_add(1, Ordering::SeqCst);
     }
 
-    pub(super) fn collect(self: &Arc<Self>, topic: &str, stages: Stages) -> Collecting {
-        lock(&self.collecting).push((topic.into(), stages));
-        self.changed();
-        Collecting {
-            live: self.clone(),
+    pub(super) fn collect(
+        self: &Arc<Self>,
+        topic: &str,
+        stages: Stages,
+        event: i64,
+        claim: File,
+    ) -> Progress {
+        let search = Arc::new(Collecting {
             topic: topic.into(),
+            event,
+            stages: Mutex::new(stages),
+            stopped: AtomicBool::new(false),
+            claim: Mutex::new(Some(claim)),
+        });
+        lock(&self.unsaved).remove(topic);
+        lock(&self.collecting).push(search.clone());
+        self.changed();
+        Progress {
+            live: self.clone(),
+            search,
         }
     }
 
     pub(super) fn stages(&self, topic: &str) -> Option<Stages> {
         lock(&self.collecting)
             .iter()
-            .find(|(name, _)| name == topic)
-            .map(|(_, stages)| *stages)
+            .find(|search| search.topic == topic)
+            .map(|search| *lock(&search.stages))
+    }
+
+    /// Hold the library while you call this, so that the search cannot save after it.
+    pub(super) fn stop(&self, topic: &str) -> Option<Arc<Collecting>> {
+        let search = {
+            let mut collecting = lock(&self.collecting);
+            let place = collecting.iter().position(|s| s.topic == topic)?;
+            collecting.remove(place)
+        };
+        search.stopped.store(true, Ordering::SeqCst);
+        lock(&search.claim).take();
+        self.changed();
+        Some(search)
+    }
+
+    pub(super) fn unsaved(&self, topic: &str) -> Option<String> {
+        lock(&self.unsaved).get(topic).cloned()
+    }
+
+    pub(super) fn not_saved(&self, topic: &str, reason: &str) {
+        lock(&self.unsaved).insert(topic.into(), reason.into());
+        self.changed();
+    }
+
+    /// Hold this while NeedHound serves. When it goes, no search sends another request.
+    pub(crate) fn serving(self: &Arc<Self>) -> Serving {
+        Serving(self.clone())
     }
 
     pub(crate) async fn quit(&self) {
@@ -60,21 +115,34 @@ impl Live {
     }
 }
 
-impl Collecting {
-    pub(super) fn stage(&self, update: impl FnOnce(&mut Stages)) {
-        if let Some((_, stages)) = lock(&self.live.collecting)
-            .iter_mut()
-            .find(|(name, _)| *name == self.topic)
-        {
-            update(stages);
+pub(crate) struct Serving(Arc<Live>);
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        for search in lock(&self.0.collecting).iter() {
+            search.stopped.store(true, Ordering::SeqCst);
         }
-        self.live.changed();
     }
 }
 
-impl Drop for Collecting {
+impl Progress {
+    pub(super) fn stage(&self, update: impl FnOnce(&mut Stages)) {
+        update(&mut lock(&self.search.stages));
+        self.live.changed();
+    }
+
+    pub(super) fn stopped(&self) -> bool {
+        self.search.stopped.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn event(&self) -> i64 {
+        self.search.event
+    }
+}
+
+impl Drop for Progress {
     fn drop(&mut self) {
-        lock(&self.live.collecting).retain(|(name, _)| *name != self.topic);
+        lock(&self.live.collecting).retain(|search| !Arc::ptr_eq(search, &self.search));
         self.live.changed();
     }
 }
@@ -90,7 +158,7 @@ async fn state(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
         let run: Option<Run> = runs::current(&app, db)?;
         let collecting: Vec<String> = lock(&app.live.collecting)
             .iter()
-            .map(|(topic, _)| topic.clone())
+            .map(|search| search.topic.clone())
             .collect();
         Ok(json!({
             "version": db.version()? + app.live.changes.load(Ordering::SeqCst),

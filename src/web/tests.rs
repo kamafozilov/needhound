@@ -293,7 +293,6 @@ fn parts_that_later_slices_build_say_so() -> Result<()> {
         ("PUT", "/api/runs"),
         ("PUT", "/api/removal"),
         ("PUT", "/api/projects/x/read"),
-        ("POST", "/api/public/discover/x/stop"),
     ] {
         app.refuse(method, path, json!({}), "not_built");
     }

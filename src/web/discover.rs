@@ -1,5 +1,5 @@
 use needhound::{
-    discover::{Assessment, Collection, Page, PublicScope, Search},
+    discover::{Assessment, Collection, Page, PublicScope, Search, Unfinished},
     packet::{Placed, TargetKind},
 };
 use serde::Serialize;
@@ -7,11 +7,11 @@ use serde_json::{Value, json};
 
 use super::{
     approvals::Approvals,
-    error::{BUSY, PENDING_REVIEW, STALE, not_built},
-    state::{Stage, Stages},
+    error::{BUSY, PENDING_REVIEW, STALE},
+    state::{Progress, Stage, Stages},
     *,
 };
-use crate::discover::collect;
+use crate::{discover::collect, public};
 
 struct Discover {
     app: Arc<App>,
@@ -50,10 +50,7 @@ pub(super) fn routes(app: &Arc<App>) -> Router {
             get(topics).put(review).post(approve).delete(cancel),
         )
         .route("/public/discover/{topic}", get(open))
-        .route(
-            "/public/discover/{topic}/stop",
-            axum::routing::post(not_built),
-        )
+        .route("/public/discover/{topic}/stop", axum::routing::post(stop))
         .route(
             "/public/discover/{topic}/{reference}/check",
             put(assess).layer(DefaultBodyLimit::max(4096)),
@@ -82,18 +79,28 @@ async fn open(
     State(desk): State<Arc<Discover>>,
     Path(topic): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    let stage = desk.app.live.stages(&topic);
-    query(&desk.app, move |db| {
+    query(&desk.app.clone(), move |db| {
+        let live = &desk.app.live;
+        let (stage, unsaved) = (live.stages(&topic), live.unsaved(&topic));
         let search = db.search(&topic)?;
         if search.revision == 0 {
             return Err(NOT_FOUND.because("This topic is not in your library."));
         }
         let analyses = db.analyses(&topic, &search)?;
         let schedule = db.schedule(&topic)?;
+        let ended = match stage.is_none() && unsaved.is_none() {
+            true => db.unfinished_search(&topic, &search)?,
+            false => None,
+        };
+        let finished = |state| (ended == Some(state)).then(|| search.finished());
+        let (stopped, interrupted) = (
+            finished(Unfinished::Stopped),
+            finished(Unfinished::Interrupted),
+        );
         Ok(json!({
             "topic": topic, "revision": search.revision, "unchanged": search.unchanged,
             "schedule": schedule, "analyses": analyses, "stage": stage,
-            "stopped": null, "interrupted": null,
+            "stopped": stopped, "interrupted": interrupted, "unsaved": unsaved,
             "partial": search.partial.map(view), "complete": search.complete.map(view)
         }))
     })
@@ -120,8 +127,10 @@ async fn assess(
             Assessment::InsufficientEvidence { .. } => "You found too little evidence",
         };
         let placed = db.assess(&topic, check.revision, &reference, check.assessment)?;
-        let event = db.begin_event("check", (TargetKind::Topic, &topic), None, now)?;
-        db.end_event(event, "done", text, now)?;
+        // The check is saved. A missing line in Activity must not say otherwise.
+        let _ = db
+            .begin_event("check", (TargetKind::Topic, &topic), None, now)
+            .and_then(|event| db.end_event(event, "done", text, now));
         Ok(placed)
     })
     .await
@@ -131,8 +140,20 @@ async fn review(
     State(desk): State<Arc<Discover>>,
     Input(Request { topic, retry }): Input<Request>,
 ) -> ApiResult<Json<Ticket>> {
-    let scope = PublicScope::new(&topic)?;
+    let topic = topic
+        .split(' ')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    PublicScope::new(&topic)?;
     query(&desk.app.clone(), move |db| {
+        // Both services ignore case, so "CI cache" and "ci cache" are one topic.
+        let known = db.topics()?;
+        let topic = known
+            .into_iter()
+            .find(|name| name.eq_ignore_ascii_case(&topic))
+            .unwrap_or(topic);
+        let scope = PublicScope::new(&topic)?;
         if db.schedule(&topic)?.pending {
             return Err(PENDING_REVIEW);
         }
@@ -175,71 +196,114 @@ async fn approve(
             return Err(STALE);
         }
         let app = &desk.app;
-        let _lock = lock(&app.store).collection_lock(&plan.topic)?.ok_or(BUSY)?;
-        let search = lock(&app.store).search(&plan.topic)?;
-        if search.revision != plan.revision {
-            return Err(STALE);
-        }
-        let pages = if plan.retry {
-            search.partial.ok_or(STALE)?
-        } else {
-            Collection::default()
-        };
-        let out = plan
-            .query
-            .is_some()
-            .then(|| json!({"left":"GitHub", "what":format!("The words “{}”", plan.topic)}));
-        let target = (TargetKind::Topic, plan.topic.as_str());
-        let event = lock(&app.store).begin_event("search", target, out.as_ref(), app.now())?;
-        let result = gather(app, &plan, pages);
+        let (progress, pages) = begin(app, &plan)?;
+        let result = gather(app, &plan, &progress, pages);
         let (outcome, text) = match &result {
-            Ok(pages) => summary(pages),
-            Err(error) => ("failed", error.message().to_owned()),
+            Ok(None) => return Ok(StatusCode::NO_CONTENT),
+            Ok(Some(pages)) => summary(pages),
+            Err(error) => {
+                app.live.not_saved(&plan.topic, error.message());
+                ("failed", error.message().to_owned())
+            }
         };
-        lock(&app.store).end_event(event, outcome, &text, app.now())?;
+        let _ = lock(&app.store).end_event(progress.event(), outcome, &text, app.now());
         result.map(|_| StatusCode::NO_CONTENT)
     })
     .await
 }
 
-fn gather(app: &App, plan: &Plan, mut pages: Collection) -> ApiResult<Collection> {
-    let stage = |needed| if needed { Stage::Waiting } else { Stage::Done };
-    let progress = app.live.collect(
-        &plan.topic,
-        Stages {
-            github: stage(plan.query.is_some()),
-            ask: stage(plan.ask),
-        },
-    );
-    let mut revision = plan.revision;
+fn begin(app: &App, plan: &Plan) -> ApiResult<(Progress, Collection)> {
+    let db = lock(&app.store);
+    let claim = db.collection_lock(&plan.topic)?.ok_or(BUSY)?;
+    let search = db.search(&plan.topic)?;
+    if search.revision != plan.revision {
+        return Err(STALE);
+    }
+    let mut pages = if plan.retry {
+        search.partial.ok_or(STALE)?
+    } else {
+        Collection::default()
+    };
     if plan.query.is_some() {
         pages.github = None;
     }
     if plan.ask {
         pages.ask = None;
     }
-    lock(&app.store).checkpoint(&plan.topic, revision, &pages)?;
+    let out = plan
+        .query
+        .is_some()
+        .then(|| json!({"left":"GitHub", "what":format!("The words “{}”", plan.topic)}));
+    let event = db.begin_search(&plan.topic, plan.revision, &pages, out.as_ref(), app.now())?;
+    let stage = |needed| if needed { Stage::Waiting } else { Stage::Done };
+    let stages = Stages {
+        github: stage(plan.query.is_some()),
+        ask: stage(plan.ask),
+    };
+    Ok((app.live.collect(&plan.topic, stages, event, claim), pages))
+}
+
+/// The answer is `None` when the person stopped the search. Then nothing more is sent or saved.
+fn gather(
+    app: &App,
+    plan: &Plan,
+    progress: &Progress,
+    mut pages: Collection,
+) -> ApiResult<Option<Collection>> {
+    let fetch = |endpoint, path: &str| {
+        if progress.stopped() {
+            return Err(public::Error::Unavailable);
+        }
+        (app.fetch)(endpoint, path)
+    };
+    let mut revision = plan.revision + 1;
     for github in [true, false] {
         let page = if github {
             &mut pages.github
         } else {
             &mut pages.ask
         };
-        if !Collection::needs(page) {
+        if page.is_some() {
             continue;
         }
         let set = |to| {
             progress.stage(|s| *(if github { &mut s.github } else { &mut s.ask }) = to);
         };
         set(Stage::Checking);
-        let found = collect(&*app.fetch, &plan.topic, github);
+        let found = collect(&fetch, &plan.topic, github);
         let failed = found.error.is_some();
         *page = Some(found);
+        let mut db = lock(&app.store);
+        if progress.stopped() {
+            return Ok(None);
+        }
+        db.checkpoint(&plan.topic, revision, &pages)?;
         revision += 1;
-        lock(&app.store).checkpoint(&plan.topic, revision, &pages)?;
         set(if failed { Stage::Failed } else { Stage::Done });
     }
-    Ok(pages)
+    Ok(Some(pages))
+}
+
+async fn stop(
+    State(desk): State<Arc<Discover>>,
+    Path(topic): Path<String>,
+    Input(Empty {}): Input<Empty>,
+) -> ApiResult<StatusCode> {
+    let _ = query(&desk.app.clone(), move |db| halt(&desk.app, db, &topic)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Stops the search for one topic, if there is one. Holding the library keeps late answers out.
+pub(super) fn halt(app: &App, db: &Library, topic: &str) -> ApiResult<()> {
+    let Some(search) = app.live.stop(topic) else {
+        return Ok(());
+    };
+    db.stop_search(topic, search.event, app.now())
+        .map_err(|error| {
+            let error = Error::from(error);
+            app.live.not_saved(topic, error.message());
+            error
+        })
 }
 
 fn summary(pages: &Collection) -> (&'static str, String) {
