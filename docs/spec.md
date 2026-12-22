@@ -33,12 +33,12 @@ Require at least two independent reports of the same difficulty, a checked alter
 
 ## One idea, one decision
 
-Home combines active ideas, newest meaningful update first. Each project shows its own ranked recommendations. Library tracks decisions. All views, the CLI and MCP use the same stable idea ID and current decision, even from an old result. Reading, saving and dismissing stored ideas work offline.
+Home combines active ideas, newest meaningful update first. Each project shows its own ranked recommendations. Ideas lists every idea by its decision. All views and your agent use the same stable idea ID and current decision, even from an old result. Reading, saving and dismissing stored ideas work offline.
 
 | Action | Effect everywhere |
 | --- | --- |
 | Save | Keep visible and add to Saved. Unsave removes the bookmark. |
-| Dismiss or mark implemented | Hide from recommendations and move to the corresponding Library tab. Change no source files or issues. |
+| Dismiss or mark implemented | Hide from recommendations and move to the corresponding tab of Ideas. Change no source files or issues. |
 | Undo or restore | Undo returns to the prior state. Restore makes an eligible idea active and unsaved. |
 | Add evidence | Explain what changed. Repeated evidence changes neither rank nor date. Never reopen a dismissed or implemented idea automatically. |
 

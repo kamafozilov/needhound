@@ -1,10 +1,9 @@
-import { h, put, button, go, back, badge, say, field, waiting, focus, redraw, icon } from '../ui.js'
+import { h, put, button, back, say, field, waiting, focus, redraw, icon } from '../ui.js'
 import { prepare, get } from '../api.js'
 import { need, store } from '../state.js'
-import { gate, crossing, RETURN } from '../gates.js'
-import { reading } from '../reading.js'
+import { gate, step, RETURN } from '../gates.js'
+import { reading, way } from '../reading.js'
 import { draft } from '../draft.js'
-import { placeOf } from './projects.js'
 
 // The address of the page and the clone button name the same repository. A link with anything more is refused.
 const named = text => { const [, owner, name] = text.trim().match(/^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?([^/?#]+)\/([^/?#]+?)(?:\.git)?\/?$/i) ?? []; return name ? `${owner}/${name}` : text.trim() }
@@ -49,12 +48,13 @@ export const render = ({ source }, ctx) => {
     event.preventDefault()
     try { const offer = await prepare('/public/github', { repository: named(repo.value) }); repoField.wrong(''); flow.check(offer) } catch (error) { repoField.wrong(repo.value.trim() ? error.message : 'Type owner/name first.') }
   }
-  const pathForm = h('form.stack', { onsubmit: usePath }), repoForm = h('form.stack', { onsubmit: useRepo }, repoField, h('div.row-btns', h('button.btn', { type: 'submit', class: source === 'github' && 'main', 'data-keep': 'use-repo' }, 'Continue'), h('span.small.faint', 'GitHub is not contacted yet.')))
+  const pathForm = h('form.input-line', { onsubmit: usePath }), repoForm = h('form.input-line', { onsubmit: useRepo }, repoField, h('button.btn', { type: 'submit', class: source === 'github' && 'main', 'data-keep': 'use-repo' }, 'Continue'), h('span.small.faint', 'GitHub is not contacted yet.'))
   const draw = first => {
-    put(pathForm, pathField, h('div.row-btns', h('button.btn', { type: 'submit', class: typed && 'main', disabled: opening || checking, 'data-keep': 'use-path' }, 'Use this path'), checking && waiting('Checking the folder')))
-    const folder = h('section.way', h('div.way-head', icon('folder', 28), h('div', h('h2', 'A folder on this computer'), h('p.soft', 'Reads your current files. Nothing goes over the network.'))), trouble && say(trouble.text, { title: trouble.title, kind: trouble.title ? 'alert' : '' }), h('div.row-btns', opening ? waiting('The folder window is open. It may be behind this window') : button('Choose a folder', choose, { kind: source === 'github' || typed ? '' : 'main' })), pathForm)
-    const github = h('section.way', h('div.way-head', icon('repo', 28), h('div', h('h2', 'A public GitHub repository'), h('p.soft', 'Downloads the files you select, at one exact commit.'))), repoForm)
-    const page = crossing([back('Projects', '/projects'), h('div.side-head', h('h1', { tabindex: -1 }, 'Add a project'), h('p.lead', 'Link one place. Next you choose the files, and nothing is read before that.')), h('div.ways', source === 'github' ? [github, folder] : [folder, github]), h('p.small.faint', 'If you add both a folder and its GitHub repository, they stay two separate projects.')],
+    put(pathForm, pathField, h('button.btn', { type: 'submit', class: typed && 'main', disabled: opening || checking, 'data-keep': 'use-path' }, 'Use this path'), checking && waiting('Checking the folder'))
+    const place = (glyph, title, text, ...content) => h('section.card.way', h('header.way-head', h('span.empty-mark', icon(glyph, 20)), h('div', h('h2', title), h('p', text))), content)
+    const folder = place('folder', 'A folder on this computer', 'Reads your current files. Nothing goes over the network.', trouble && say(trouble.text, { title: trouble.title, kind: trouble.title ? 'alert' : '' }), h('div.row-btns', opening ? waiting('The folder window is open. It may be behind this window') : button('Choose a folder', choose, { kind: source === 'github' || typed ? '' : 'main', glyph: 'folder' })), pathForm)
+    const github = place('repo', 'A public GitHub repository', 'Downloads the files you select, at one exact commit.', repoForm)
+    const page = step({ crumb: back('Projects', '/projects'), aside: way(0), title: 'Add a project', note: 'Link one place. Next you choose the files, and nothing is read before that.' }, [source === 'github' ? [github, folder] : [folder, github], h('p.small.faint', 'If you add both a folder and its GitHub repository, they stay two separate projects.')],
       [gate('now', 'Choose where the project is', h('p', 'Nothing is read when you choose.')), gate('later', 'Read the files you select once', h('p', 'Up to four files in the main folder.')), gate('later', 'Share the text you choose', h('p', 'You see the exact text first.')), RETURN()])
     if (first) { put(root, page); scrollTo(0, 0); root.querySelector('h1').focus({ preventScroll: true }) } else redraw(root, page)
   }

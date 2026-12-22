@@ -48,19 +48,19 @@ def fail_once(page, method, path):
 def first_run(page, url, home):
     page.goto(url)
     heading(page, "What is worth building next?")
-    expect(page.locator("main")).to_contain_text("Nothing has been read or sent.")
+    expect(page.locator("main")).to_contain_text("Nothing has been read or sent")
     audit(page)  # S04.1
     # Home does not send the person back to the first page, also when NeedHound could not save that they left it.
     fail_once(page, "PUT", "/settings")
     page.get_by_role("link", name="See an example").click()
     heading(page, "Explain build cache misses between CI runs")
     page.get_by_role("link", name="Home", exact=True).last.click()
-    heading(page, "Where should NeedHound look?")
+    expect(page.get_by_role("heading", name="Where should NeedHound look?")).to_be_visible()
     page.goto(url)
     page.get_by_role("link", name="See an example").click()
     heading(page, "Explain build cache misses between CI runs")
     main = page.locator("main")
-    expect(main).to_contain_text("Example. All names, reports and links are fictional.")
+    expect(main).to_contain_text("All names, reports and links are fictional.")
     for words in ("Full rebuild after a README edit", "Two teams compared cache runs by hand", "CI maintainers",
                   "cannot compare the inputs", "KeyWatch inspect", "From a public report"):
         expect(main).to_contain_text(words)
@@ -74,9 +74,9 @@ def first_run(page, url, home):
     page.get_by_role("button", name="Try again").click()
     heading(page, "Explain build cache misses between CI runs")
     page.get_by_role("link", name="Home", exact=True).last.click()
-    heading(page, "Where should NeedHound look?")
+    expect(page.get_by_role("heading", name="Where should NeedHound look?")).to_be_visible()
     page.reload()
-    heading(page, "Where should NeedHound look?")
+    expect(page.get_by_role("heading", name="Where should NeedHound look?")).to_be_visible()
     audit(page)  # S04.3
     page.keyboard.press("Control+k")
     page.keyboard.type("cache misses")
@@ -119,9 +119,8 @@ def general(browser, page, url):
     expect(page.locator("main")).to_contain_text(subprocess.check_output([BINARY, "--version"], text=True).split()[1])
     audit(page)  # S60-about
     licences = page.locator("main a[target=_blank]")
-    assert licences.count() == 4
-    for licence in licences.all():
-        assert "SIL OPEN FONT LICENSE" in page.request.get(url + licence.get_attribute("href")).text()
+    texts = [page.request.get(url + licence.get_attribute("href")).text() for licence in licences.all()]
+    assert len(texts) == 2 and "SIL OPEN FONT LICENSE" in texts[0] and "ISC License" in texts[1]
 
 
 def fill(home):

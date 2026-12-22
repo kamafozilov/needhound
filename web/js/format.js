@@ -30,6 +30,8 @@ export const weekday = value => show(new Date(value * 1000), { weekday: 'short' 
 export const when = value => `${day(value)}, ${clock(new Date(seconds(value) * 1000))}`
 export const mid = text => text.replace(/^(Today|Yesterday|Tomorrow)/, word => word.toLowerCase())
 export const at = value => mid(when(value))
+// The time for today, the day for anything older. For a narrow column.
+export const brisk = value => { const [name, time] = when(value).split(', '); return name === 'Today' ? time : name }
 export const due = value => `${day(value)} at ${clock(new Date(seconds(value) * 1000))}`
 export const next = value => mid(due(value))
 export const full = value => show(new Date(seconds(value) * 1000), { dateStyle: 'full', timeStyle: 'long' })
@@ -58,4 +60,4 @@ export const brief = (text, limit) => {
 }
 
 export const every = hours => ({ 6: 'Every 6 hours', 24: 'Every 24 hours', 168: 'Every 7 days' })[hours] ?? `Every ${hours} hours`
-export const TYPES = { feature: 'Feature', improvement: 'Improvement', technology: 'Technology' }
+export const KIND_NAMES = { feature: 'Feature', improvement: 'Improvement', technology: 'Technology', new: 'New project' }

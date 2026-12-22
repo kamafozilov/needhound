@@ -82,7 +82,7 @@ def share(s, allow=True, press=None):
     before = exact(s)
     s.press(press or ("Share and open Claude Code" if allow else "Share without a result"))
     s.page.wait_for_url("**/runs/*")
-    s.see("left to start the agent")
+    s.see("Left to start the agent")
     s.calm()
     return before
 

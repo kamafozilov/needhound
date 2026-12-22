@@ -6,9 +6,12 @@ export class ApiError extends Error {
 export const trouble = new EventTarget()
 
 export const api = async (method, path, body) => {
-  let response
+  let response, answer = null
   try {
     response = await fetch('/api' + path, { method, cache: 'no-store', headers: { 'X-NeedHound-Session': session(), ...(body !== undefined && { 'Content-Type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
+    // NeedHound can also stop while its answer is on the way.
+    const text = response.status === 403 ? '' : await response.text()
+    if (text) answer = JSON.parse(text)
   } catch {
     trouble.dispatchEvent(new Event('lost'))
     throw new ApiError(0, { code: 'lost', message: 'NeedHound is not running.' })
@@ -17,7 +20,6 @@ export const api = async (method, path, body) => {
     trouble.dispatchEvent(new Event('restarted'))
     throw new ApiError(403, { code: 'session', message: 'NeedHound restarted.' })
   }
-  const text = await response.text(), answer = text ? JSON.parse(text) : null
   if (!response.ok) throw new ApiError(response.status, answer?.error)
   return answer
 }

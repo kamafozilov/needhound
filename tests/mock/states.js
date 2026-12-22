@@ -63,8 +63,8 @@ const group = (id, surface, states) => states.forEach(([number, title, path, set
 const P = `/projects/${RIVET}`, M = `${P}/manage`, I = key => `/ideas/${IDEA[key]}`, S = id => `/schedule/project/${id}`, T = '/schedule/discover/webhook%20retries', nothing = () => {}
 
 group('S01', 'Navigation', [
-  [1, 'Normal', '/'], [2, 'No projects yet', '/projects', empty, () => tap('Go to a project', '#top')],
-  [3, 'Forty projects', '/projects', d => { d.projects = Array.from({ length: 40 }, (_, index) => ({ ...data.many(1, 12).projects[index % 12], id: hex('forty' + index, 16), mark: index, name: data.many(1, 12).projects[index % 12].name + (index > 11 ? ` ${Math.floor(index / 12) + 1}` : ''), root: `/home/dana/code/${index}`, schedule: { mode: 'manual', version: 0 }, eligible: true })); d.projects.forEach(one => { d.results[one.id] = [] }) }, () => tap('Go to a project', '#top')],
+  [1, 'Normal', '/'], [2, 'No projects yet', '/projects', empty],
+  [3, 'Forty projects', '/projects', d => { d.projects = Array.from({ length: 40 }, (_, index) => ({ ...data.many(1, 12).projects[index % 12], id: hex('forty' + index, 16), mark: index, name: data.many(1, 12).projects[index % 12].name + (index > 11 ? ` ${Math.floor(index / 12) + 1}` : ''), root: `/home/dana/code/${index}`, schedule: { mode: 'manual', version: 0 }, eligible: true })); d.projects.forEach(one => { d.results[one.id] = [] }) }],
   [4, 'Something is ready to review', '/', d => { waits(d, RIVET); update(d, 'cache') }], [5, 'Schedules are running', '/', d => { plan(d, RIVET); d.runner = { active: true, started: d.t } }],
   [6, 'A run is open', '/', d => run(d)], [7, 'At 720 px', '/', d => { run(d); waits(d, RIVET) }, null, { width: 720 }]])
 group('S02', 'Search and commands', [

@@ -1,12 +1,11 @@
-.find { width: min(680px, calc(100vw - 40px)); margin-top: 72px; max-height: calc(100vh - 120px); }
+.find { width: min(640px, calc(100vw - 40px)); margin-top: 88px; max-height: calc(100vh - 120px); }
 .find[open] { display: flex; flex-direction: column; }
-.find-top { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 18px; border-bottom: 1.5px solid var(--ink); }
-.find-input { flex: 1; min-width: 0; min-height: 40px; border: 0; background: none; font-size: var(--t3); outline: 0; } .find-input::placeholder { color: var(--faint); opacity: 1; }
+.find-top { display: flex; align-items: center; gap: 11px; padding: 8px 8px 8px 18px; color: var(--faint); border-bottom: 1px solid var(--line); }
+.find-input { flex: 1; min-width: 0; min-height: 40px; border: 0; background: none; color: var(--ink); font-size: 15px; outline: 0; } .find-input::placeholder { color: var(--faint); opacity: 1; }
 .found { flex: 1; min-height: 0; overflow: auto; padding: 8px; } .found .label { padding: 10px 12px 4px; } .found > .say { margin: 4px; }
-.hit { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 44px; padding: 6px 12px; border-radius: var(--radius); cursor: pointer; }
-.hit[aria-selected="true"] { background: var(--sign); color: var(--on-sign); } .hit[aria-selected="true"] .faint { color: var(--on-sign); }
-.hit-text { display: grid; } .hit-mark { display: grid; place-items: center; width: 24px; height: 24px; }
-.hit .badge { color: var(--far); }
-.tag { font-size: var(--t1); font-weight: 600; padding: 2px 8px; border: 1.5px solid currentColor; border-radius: 5px; }
+.hit { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 38px; padding: 6px 12px; border-radius: var(--round); cursor: pointer; }
+.hit[aria-selected="true"] { background: var(--press); }
+.hit-text { display: flex; align-items: baseline; gap: 10px; min-width: 0; } .hit-text > :first-child { flex: 0 1 auto; } .hit-text > .faint { flex: 1 1 0; } .hit-mark { display: grid; place-items: center; color: var(--faint); }
+.tag { font-size: var(--t0); font-weight: 500; padding: 0 8px; border-radius: 10px; line-height: 20px; background: var(--press); color: var(--soft); }
 .find-wait { padding: 16px 12px; }
-.find-foot { display: flex; gap: 18px; padding: 10px 18px; border-top: 1px solid var(--line); font-size: var(--t1); color: var(--soft); }
+.find-foot { display: flex; gap: 18px; padding: 10px 18px; border-top: 1px solid var(--line); font-size: var(--t1); color: var(--faint); } .find-foot .key { display: inline-flex; align-items: center; gap: 4px; }

@@ -72,7 +72,9 @@ On Linux, the folder window needs `zenity`. You can always type the path instead
 
 ## Decide
 
-**Save** and **Dismiss** ideas, or mark them as implemented. You can undo every decision. NeedHound never changes your files.
+**Save** and **Dismiss** ideas, or mark them as implemented. You can undo each of these. NeedHound never changes your files.
+
+A result that may match an idea you already have waits under **To review** on Home. You decide whether it is the same need. That choice is permanent.
 
 You can repeat a read or a search every 6 hours, 24 hours or 7 days in **Schedule**. Schedules run only while NeedHound runs, and only after you turn them on. The switch is off after each start. What they find waits for you, and nothing goes to an agent.
 

@@ -1,5 +1,5 @@
 // Shared elements. Text always goes in as text, never as HTML.
-import { icon, shape, saidMark, SAID, COLOURS } from './icons.js'
+import { icon, shape, saidMark, SAID, COLOURS, KINDS } from './icons.js'
 import * as f from './format.js'
 
 export const h = (tag, props, ...children) => {
@@ -35,7 +35,7 @@ export const button = (text, onclick, { kind = '', name, glyph, key, keep, ...re
   h('button.btn', { type: 'button', class: kind, onclick: once(onclick), 'aria-label': name, title: name && !text ? name : null, 'data-keep': keep ?? name ?? text, ...rest }, glyph && icon(glyph), text, key && h('kbd', { 'aria-hidden': 'true' }, key))
 export const go = (text, href, { kind = '', glyph, keep, ...rest } = {}) => h('a.btn', { href, class: kind, 'data-keep': keep ?? href, ...rest }, glyph && icon(glyph), text)
 export const link = (text, href, props = {}) => h('a.link', { href, 'data-keep': href, ...props }, text)
-export const outside = (text, href) => h('a.link', { href, target: '_blank', rel: 'noopener noreferrer', 'data-keep': href }, text, icon('out', 15), h('span.sr', ' (opens in a new tab)'))
+export const outside = (text, href) => h('a.link', { href, target: '_blank', rel: 'noopener noreferrer', 'data-keep': href }, text, icon('out', 14), h('span.sr', ' (opens in a new tab)'))
 export const act = (text, onclick, props = {}) => h('button.link', { type: 'button', onclick: once(onclick), 'data-keep': text, ...props }, text)
 export const back = (text, href) => go(h('span.clip', text), href, { kind: 'quiet back', glyph: 'left', keep: 'back' })
 
@@ -53,8 +53,8 @@ export const field = (label, input, help, wrong) => {
   const id = input.id || (input.id = 'f' + Math.random().toString(36).slice(2, 8)), error = h('p.wrong', { id: id + '-e', role: 'alert' })
   input.setAttribute('aria-describedby', `${id}-h ${id}-e`)
   const block = h('div.field', h('label.label', { for: id }, label), input, help && h('p.help', { id: id + '-h' }, help), error)
-  block.wrong = message => { put(error, message && [icon('alert', 18), h('span', message)]); message ? input.setAttribute('aria-invalid', 'true') : input.removeAttribute('aria-invalid'); if (message) input.focus() }
-  if (wrong) put(error, icon('alert', 18), h('span', wrong)), input.setAttribute('aria-invalid', 'true')
+  block.wrong = message => { put(error, message && [icon('alert'), h('span', message)]); message ? input.setAttribute('aria-invalid', 'true') : input.removeAttribute('aria-invalid'); if (message) input.focus() }
+  if (wrong) put(error, icon('alert'), h('span', wrong)), input.setAttribute('aria-invalid', 'true')
   return block
 }
 export const say = (text, { kind = '', glyph = kind ? 'alert' : 'info', actions, title } = {}) =>
@@ -66,8 +66,19 @@ export const seg = (label, items, current, choose) => h('div.seg', { role: 'radi
   const at = items.findIndex(([value]) => value === current)
   choose(items[(at + step + items.length) % items.length][0])
 } }, items.map(([value, text]) => h('button', { type: 'button', role: 'radio', 'aria-checked': String(value === current), tabindex: value === current ? 0 : -1, 'data-keep': `seg-${label}${value === current ? '' : value}`, onclick: () => choose(value) }, text)))
-export const tabs = (label, items, current) => h('nav.seg', { 'aria-label': label }, items.map(([href, text, total]) => h('a', { href, 'aria-current': href === current ? 'page' : null, 'data-keep': href }, text, total > 0 && h('span.count', f.number(total)))))
+export const tabs = (label, items, current) => h('nav.tabs', { 'aria-label': label }, items.map(([href, text, total]) => h('a', { href, 'aria-current': href === current ? 'page' : null, 'data-keep': href }, text, total > 0 && h('span.count', f.number(total)))))
+export const select = (label, items, current, choose) => h('label.select', { class: current !== items[0][0] && 'is-set' }, h('span.sr', label), h('select', { 'data-keep': `select-${label}`, onchange: event => choose(event.target.value) }, items.map(([value, text]) => h('option', { value, selected: value === current }, text))), icon('more'))
 export const waiting = text => h('p.busy', { role: 'status' }, text)
+
+// The frame of a screen: the way back, its name, one line about it, its actions and its tabs. The content follows.
+export const page = ({ crumb, aside, mark, title, note, acts, tabs: places, kind }, ...content) => h('div.page', { class: kind },
+  h('header.page-head', { class: places && 'has-tabs' }, (crumb || aside) && h('div.page-top', crumb ?? h('span'), aside),
+    h('div.page-line', h('div.page-name', mark, h('h1', { tabindex: -1 }, title)), acts && h('div.page-acts', acts)), note && h('div.page-note', note), places),
+  h('div.page-body', content))
+// A panel with a heading. `more` stands on the right of the heading.
+export const card = (title, { note, more, foot, kind, level = 'h2' } = {}, ...content) => h('section.card', { class: kind }, h('header.card-head', h(level, title), note != null && h('span.card-note', note), more && h('div.card-more', more)), content, foot && h('footer.card-foot', foot))
+export const empty = (glyph, title, text, ...actions) => h('div.empty', glyph && h('span.empty-mark', icon(glyph, 20)), h('h2', title), text && h('p', text), actions.length > 0 && h('div.row-btns', actions))
+export const kind = item => { const name = f.KIND_NAMES[item.type]; return h('span.kind', { class: !name && 'faint' }, name && icon(KINDS[item.type], 14), name ?? 'Not recorded') }
 
 // Keep the same control focused when a view is drawn again.
 export const redraw = (root, ...children) => {
