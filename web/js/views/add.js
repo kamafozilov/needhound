@@ -6,6 +6,8 @@ import { reading } from '../reading.js'
 import { draft } from '../draft.js'
 import { placeOf } from './projects.js'
 
+// The address of the page and the clone button name the same repository. A link with anything more is refused.
+const named = text => { const [, owner, name] = text.trim().match(/^(?:(?:https?:\/\/)?(?:www\.)?github\.com\/)?([^/?#]+)\/([^/?#]+?)(?:\.git)?\/?$/i) ?? []; return name ? `${owner}/${name}` : text.trim() }
 export const section = 'projects'
 export const title = () => 'Add a project'
 export const load = async ({ params, query }) => {
@@ -18,7 +20,14 @@ export const render = ({ source }, ctx) => {
   let trouble = null, opening = false, checking = false, typed = false
   const path = h('input.input.mono', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: '/home/you/code/project', 'data-keep': 'path' }), repo = h('input.input.mono', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: 'owner/name', 'data-keep': 'repo' })
   const pathField = field('Or type its full path', path), repoField = field('Public repository', repo, 'For example harborlight/tide, or a link to it. Private repositories do not work.')
-  const flow = reading(root, ctx, { backTo: 'Add a project', leave: () => { draw(true) }, again: async offer => { if (offer?.kind === 'github') { try { flow.check(await prepare('/public/github', { repository: offer.github.repository })) } catch { draw(true) } } else if (offer?.root) { try { flow.choose({ ...await prepare('/folder', { path: offer.root }), kind: 'folder' }) } catch { draw(true) } } else draw(true) } })
+  const flow = reading(root, ctx, { backTo: 'Add a project', leave: () => { draw(true) }, again: offer => again(offer) })
+  // The same place once more. If it is refused now, the reason stands beside its name.
+  const again = async offer => {
+    if (!offer) return draw(true)
+    const [input, place, name] = offer.kind === 'github' ? [repo, repoField, offer.github.repository] : [path, pathField, offer.root]
+    try { offer.kind === 'github' ? flow.check(await prepare('/public/github', { repository: name })) : flow.choose({ ...await prepare('/folder', { path: name }), kind: 'folder' }) }
+    catch (error) { if (ctx.active()) { trouble = null; draw(true); input.value = name; place.wrong(error.message) } }
+  }
 
   const choose = async () => {
     opening = true; trouble = null; draw()
@@ -38,7 +47,7 @@ export const render = ({ source }, ctx) => {
   }
   const useRepo = async event => {
     event.preventDefault()
-    try { const offer = await prepare('/public/github', { repository: repo.value }); repoField.wrong(''); flow.check(offer) } catch (error) { repoField.wrong(repo.value.trim() ? error.message : 'Type owner/name first.') }
+    try { const offer = await prepare('/public/github', { repository: named(repo.value) }); repoField.wrong(''); flow.check(offer) } catch (error) { repoField.wrong(repo.value.trim() ? error.message : 'Type owner/name first.') }
   }
   const pathForm = h('form.stack', { onsubmit: usePath }), repoForm = h('form.stack', { onsubmit: useRepo }, repoField, h('div.row-btns', h('button.btn', { type: 'submit', class: source === 'github' && 'main', 'data-keep': 'use-repo' }, 'Continue'), h('span.small.faint', 'GitHub is not contacted yet.')))
   const draw = first => {

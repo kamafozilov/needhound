@@ -9,7 +9,7 @@ use std::{
 use super::{sources::fixture as pages, *};
 use crate::{
     discover::Fetch,
-    github::tests::{logged, scheduled},
+    github::tests::{answering, logged, scheduled},
     web::{browsing::folder::Picker, runner},
 };
 
@@ -313,9 +313,13 @@ fn serve() -> Result<()> {
                 .open(home.join("requests"))
                 .unwrap();
             writeln!(file, "{request}").unwrap();
+            while home.join("hold").exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
         }
     };
-    let (mode, commit, offset, skipped) = (text.clone(), text.clone(), text.clone(), text);
+    let (mode, commit, github) = (text.clone(), text.clone(), text.clone());
+    let (offset, skipped) = (text.clone(), text);
     std::thread::spawn(move || {
         loop {
             let seconds = skipped("offset").trim().parse().unwrap_or(0);
@@ -336,7 +340,7 @@ fn serve() -> Result<()> {
             if commit("commit").trim() == "changed" {
                 Ok(scheduled("changed".into(), log.clone()))
             } else {
-                logged(name, log.clone())
+                answering(name, github("github").trim().to_owned(), log.clone())
             }
         }),
         fetch,
@@ -345,6 +349,8 @@ fn serve() -> Result<()> {
             picker.current_dir(&home).args([
                 "-c",
                 r#"echo opened >> dialogs
+while test -f hold; do sleep 0.05; done
+if test -f broken; then exit 3; fi
 if test -f folder; then cat folder; else echo; fi"#,
             ]);
             picker

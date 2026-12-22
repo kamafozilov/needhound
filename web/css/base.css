@@ -98,7 +98,7 @@ mark { background: var(--mark); color: var(--ink); border-radius: 2px; box-decor
 .btn:hover { background: var(--hover); }
 .far .btn:hover, .plain .btn:hover, dialog .btn:hover { background: var(--hover-far); }
 .btn.main { background: var(--ink); color: var(--on-ink); }
-.btn.main:hover, .far .btn.main:hover, .plain .btn.main:hover, dialog .btn.main:hover { background: color-mix(in srgb, var(--ink) 84%, var(--far)); }
+.btn.main:not(:disabled, [aria-disabled="true"]):hover, .far .btn.main:not(:disabled, [aria-disabled="true"]):hover, .plain .btn.main:not(:disabled, [aria-disabled="true"]):hover, dialog .btn.main:not(:disabled, [aria-disabled="true"]):hover { background: color-mix(in srgb, var(--ink) 84%, var(--far)); }
 .btn.quiet { border-color: transparent; padding-inline: 12px; }
 .btn.danger { border-color: var(--alert); color: var(--alert); }
 .btn.danger.main { background: var(--alert); color: var(--far); border-color: var(--alert); }
