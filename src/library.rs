@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Recommendation, demo};
 
-/// Longer than a disk stalls, so that an action waits instead of failing.
-const BUSY: Duration = Duration::from_secs(20);
+/// Longer than most disks stall, and short enough that a person still gets an answer.
+const BUSY: Duration = Duration::from_secs(10);
 
 mod activity;
 mod decisions;
