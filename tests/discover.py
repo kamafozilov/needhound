@@ -235,7 +235,7 @@ def scheduled(s):
     }""")
     s.later(6 * 3600 + 5)
     s.open(HOOKS)
-    s.see("1 read to review")
+    s.see("1 read to review", 30)
     before = len(requests(s))
     s.press("Search again")
     s.see("Keep in Discover")
