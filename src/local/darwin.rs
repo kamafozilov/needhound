@@ -91,12 +91,17 @@ fn resolve(root: &File, name: &str, access: OFlags) -> rustix::io::Result<File> 
             continue;
         }
         let before = statat(&parent, part, AtFlags::SYMLINK_NOFOLLOW)?;
-        if before.st_dev != device
-            || before.st_mode & libc::S_IFMT != libc::S_IFREG
-            || before.st_nlink != 1
-            || !(0..=LIMIT as i64).contains(&before.st_size)
-        {
-            return Err(Errno::INVAL);
+        match before.st_mode & libc::S_IFMT {
+            libc::S_IFLNK => return Err(Errno::LOOP),
+            _ if before.st_dev != device => return Err(Errno::XDEV),
+            libc::S_IFREG => (),
+            _ => return Err(Errno::INVAL),
+        }
+        if before.st_nlink != 1 {
+            return Err(Errno::MLINK);
+        }
+        if !(0..=LIMIT as i64).contains(&before.st_size) {
+            return Err(Errno::FBIG);
         }
         let file = File::from(
             openat(
@@ -105,7 +110,10 @@ fn resolve(root: &File, name: &str, access: OFlags) -> rustix::io::Result<File> 
                 access | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY,
                 Mode::empty(),
             )
-            .map_err(|_| Errno::IO)?,
+            .map_err(|error| match error {
+                Errno::ACCESS => error,
+                _ => Errno::IO,
+            })?,
         );
         let after = fstat(&file)?;
         if after.st_dev != device

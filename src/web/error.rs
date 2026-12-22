@@ -51,6 +51,12 @@ pub(super) const STALE: Error = error(
     "stale",
     "Something changed since this screen was opened. Look at it again.",
 );
+pub(super) const FILES_CHANGED: Error = Error {
+    status: StatusCode::CONFLICT,
+    code: "stale",
+    message: Cow::Borrowed("The files are different from what you saw. Nothing was read."),
+    field: Some("files"),
+};
 pub(super) const EXPIRED: Error = error(
     StatusCode::CONFLICT,
     "expired",
@@ -196,6 +202,17 @@ impl From<Refusal> for Error {
 impl From<Refused> for Error {
     fn from(refused: Refused) -> Self {
         let (code, message) = match refused {
+            Refused::Future(file) => {
+                return Self {
+                    code: "folder_future",
+                    ..invalid(
+                        "path",
+                        format!(
+                            "The change time of {file} is in the future, so NeedHound could miss a later change. Check the clock of this computer, then save the file again."
+                        ),
+                    )
+                };
+            }
             Refused::NotAbsolute => (
                 "folder_not_absolute",
                 "Type the full path. It starts with a slash.",
@@ -254,12 +271,12 @@ impl From<github::Error> for Error {
             github::Error::Unavailable => (
                 StatusCode::BAD_GATEWAY,
                 "github_unavailable",
-                "GitHub could not be reached.",
+                "GitHub did not answer. Check your internet connection, then try again.",
             ),
             github::Error::Invalid => (
                 StatusCode::BAD_GATEWAY,
                 "github_invalid",
-                "GitHub gave an answer that NeedHound cannot use safely.",
+                "GitHub sent an answer that NeedHound cannot use, or its main branch has a name that NeedHound does not accept.",
             ),
         };
         self::error(status, code, message)

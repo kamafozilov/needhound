@@ -96,7 +96,15 @@ async fn check(
         if target.repository != choice.repository {
             return Err(STALE);
         }
-        let remote = target.check()?;
+        let began = desk.app.now();
+        let remote = match target.check() {
+            Ok(remote) => remote,
+            Err(error) => {
+                let error = error.into();
+                read::record_failure(&desk.app, &choice.repository, &error, began)?;
+                return Err(error);
+            }
+        };
         let db = lock(&desk.app.store);
         let version = db.github_version(remote.github.repository_id)?;
         let mut view = serde_json::to_value(&remote).map_err(|_| LOCAL)?;

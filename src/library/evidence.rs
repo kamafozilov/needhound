@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::*;
 use crate::packet::{Item, ItemState};
@@ -179,7 +179,10 @@ impl Item {
     }
 }
 
-fn names(items: &[Item]) -> HashSet<String> {
+/// When a project first had these items, and their fingerprints.
+type Known = (i64, BTreeSet<String>);
+
+fn names(items: &[Item]) -> BTreeSet<String> {
     let prints = items.iter().filter_map(Item::fingerprint);
     prints
         .map(|print| print.iter().map(|b| format!("{b:02x}")).collect())
@@ -219,23 +222,47 @@ impl Library {
         Ok(())
     }
 
-    /// Keeps the fingerprints of an approved read, so that a later read can count what is new.
-    pub fn remember_items(&self, project: &str, items: &[Item]) -> Result<()> {
-        self.db.execute(
-            "UPDATE project_state SET items=?2 WHERE project_id=?1",
-            params![project, serde_json::to_string(&names(items))?],
-        )?;
-        Ok(())
-    }
-
-    /// How many items are new or different since the last approved read. Everything is new before the first.
-    pub fn changed_items(&self, project: &str, items: &[Item]) -> Result<usize> {
+    fn known_items(&self, project: &str) -> Result<Known> {
         let known: Option<String> = self.db.query_row(
             "SELECT items FROM project_state WHERE project_id=?1",
             [project],
             |r| r.get(0),
         )?;
-        let known: HashSet<String> = serde_json::from_str(known.as_deref().unwrap_or("[]"))?;
+        Ok(known
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default())
+    }
+
+    /// Keeps the fingerprints of an approved read, so that a later read can count what is new.
+    /// Returns the newest result that came after these exact items were first read.
+    pub fn remember_items(&self, project: &str, items: &[Item]) -> Result<Option<String>> {
+        let (mut since, known) = self.known_items(project)?;
+        let items = names(items);
+        if known != items || since == 0 {
+            since = self.db.query_row("SELECT unixepoch()", [], |r| r.get(0))?;
+            self.db.execute(
+                "UPDATE project_state SET items=?2 WHERE project_id=?1",
+                params![project, serde_json::to_string(&(since, items))?],
+            )?;
+        }
+        // A run that started before the change may have returned a result for the older text.
+        Ok(self
+            .db
+            .query_row(
+                "SELECT reference FROM local_results
+                 WHERE project_id=?1 AND unixepoch(recorded_at)>=?2 AND NOT EXISTS (
+                     SELECT 1 FROM agent_runs WHERE project_id=?1 AND started<?2
+                         AND ended>=unixepoch(recorded_at))
+                 ORDER BY rowid DESC LIMIT 1",
+                params![project, since],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// How many items are new or different since the last approved read. Everything is new before the first.
+    pub fn changed_items(&self, project: &str, items: &[Item]) -> Result<usize> {
+        let (_, known) = self.known_items(project)?;
         Ok(names(items).difference(&known).count())
     }
 }
@@ -243,6 +270,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::packet::{Agent, Submission};
 
     fn item(id: &str, text: &str, state: ItemState) -> Item {
         Item {
@@ -279,9 +307,51 @@ mod tests {
         db.mark_shared(&other, &mut next)?;
         assert!(next.iter().all(|one| one.state != ItemState::Shared));
         db.mark_shared(&project, &mut next)?;
-        let states = next.map(|one| one.state);
+        let states = next.each_ref().map(|one| one.state);
         use ItemState::*;
         assert_eq!(states, [New, Shared, New, Secret]);
+        // A result counts only for the items that were read before it, and until they change.
+        let review = |items: &[Item]| ProjectInput {
+            id: project.clone(),
+            started: std::time::SystemTime::now(),
+            github: None,
+            items: items.to_vec(),
+        };
+        db.record_run(
+            &Review {
+                source: Source::Project(review(&first[..1])),
+                question: None,
+            },
+            Agent::Claude,
+            1,
+            Submission::InsufficientEvidence {
+                reason: "No problem is named.".into(),
+            },
+            || Ok(()),
+        )?;
+        let result = db.remember_items(&project, &first)?;
+        assert!(result.is_some());
+        let moved = [first[1].clone(), first[0].clone()];
+        assert_eq!(db.remember_items(&project, &moved)?, result);
+        db.db.execute(
+            "UPDATE local_results SET recorded_at=datetime('now','-1 minute')",
+            [],
+        )?;
+        assert_eq!(db.remember_items(&project, &next)?, None);
+        assert_eq!(db.remember_items(&project, &first)?, None);
+        // An agent that started before the change returns its result after it. The next result counts again.
+        db.db.execute_batch(
+            "UPDATE local_results SET recorded_at=datetime('now');
+             INSERT INTO agent_runs (id,kind,target,project_id,agent,allow_result,state,started,expires,ended,bytes,items)
+             SELECT 'old','project',project_id,project_id,'claude',1,'done',unixepoch()-60,unixepoch(),unixepoch()+1,1,'[]'
+             FROM local_results",
+        )?;
+        assert_eq!(db.remember_items(&project, &first)?, None);
+        db.db.execute(
+            "UPDATE local_results SET recorded_at=datetime('now','+5 seconds')",
+            [],
+        )?;
+        assert_eq!(db.remember_items(&project, &first)?, result);
         drop(db);
         let file = fs::read(dir.path().join("needhound.sqlite3"))?;
         assert!(!file.windows(8).any(|part| part == b"Run 8421"));

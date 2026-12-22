@@ -19,6 +19,17 @@ const MOST: usize = 500;
 pub(crate) const LIMIT: u64 = 64 * 1024;
 pub(crate) const SOURCES: [&str; 4] = ["README.md", "Cargo.toml", "package.json", "pyproject.toml"];
 
+/// `false`, or why nobody can select this file.
+pub(crate) fn reason<S: serde::Serializer>(
+    unavailable: &Option<&'static str>,
+    to: S,
+) -> Result<S::Ok, S::Error> {
+    match unavailable {
+        Some(reason) => to.serialize_str(reason),
+        None => to.serialize_bool(false),
+    }
+}
+
 #[derive(Default, Serialize)]
 pub struct Snapshot {
     pub used: Vec<String>,
@@ -33,7 +44,15 @@ pub struct Snapshot {
 impl Snapshot {
     /// Keeps what one file offers, or says why it offers nothing.
     pub(crate) fn add(&mut self, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
-        let fact = extract(name, bytes).ok_or("empty, binary or invalid format")?;
+        if bytes.trim_ascii().is_empty() {
+            return Err("empty");
+        }
+        let fact = match extract(name, bytes) {
+            Some(fact) => fact,
+            None if plain(bytes).is_none() => return Err("not plain text"),
+            None if name == "package.json" => return Err("not valid JSON"),
+            None => return Err("not valid TOML"),
+        };
         let items = items(name, bytes);
         if items.is_empty() {
             return Err("no text to choose from");
