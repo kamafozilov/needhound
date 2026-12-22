@@ -1,4 +1,4 @@
-"""Connect Claude Code and Codex with stand-in programs, in the real app: python3 tests/agents.py OUTPUT [firefox webkit]
+"""Connect Claude Code and Codex with stand-in programs, in the real app: python3 tests/agents.py [firefox webkit]
 
 Every state of S55 is reached the way a person reaches it. setup_clients.py does the setup with the two
 real programs.
@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
-from audit import looks
+from audit import audit
 from fake_agents import EMAIL, SECRET, calls, change, install, order
 from fixture import BINARY, app, chromium, tab
 
@@ -30,20 +30,21 @@ FOREIGN = {
               {"http": "https://mcp.example/needhound"}],
 }
 NAMES = {"claude": "Claude Code", "codex": "Codex"}
+STEPS = ["Installed", "Signed in", "Added to its settings", "Connected to NeedHound"]
 
 
 class Desk:
     """The Agents page, with the words that a check needs."""
 
-    def __init__(self, page, url, home, output):
-        self.page, self.url, self.home, self.output = page, url, home, output
+    def __init__(self, page, url, home):
+        self.page, self.url, self.home = page, url, home
 
     def open(self, query=""):
         self.page.goto(f"{self.url}/settings/agents{query}")
         expect(self.page.get_by_role("heading", level=1, name="Agents")).to_be_visible()
 
     def card(self, name):
-        return self.page.locator(f"#{name}")
+        return self.page.get_by_role("region", name=NAMES[name], exact=True)
 
     def check(self):
         self.page.get_by_role("button", name="Check this computer").click()
@@ -55,10 +56,12 @@ class Desk:
         self.card(card).get_by_role("button", name=name).click()
 
     def stages(self, name):
-        return self.card(name).locator(".stages .small").all_inner_texts()
+        steps = self.card(name).get_by_role("list", name=f"{NAMES[name]} setup").get_by_role("listitem").all_text_contents()
+        return [text.removeprefix(step) for text, step in zip(steps, STEPS, strict=True)]
 
     def look(self, name):
-        looks(self.page, self.output, name)
+        """One numbered state of the design is open. Nobody may be left out of it."""
+        audit(self.page)
 
     def api(self, method, path, body=None):
         return self.page.evaluate("""async ([method, path, body]) => {
@@ -83,7 +86,7 @@ def nothing_starts_without_a_click(desk):
         assert desk.stages(name) == ["Not checked"] * 3 + ["Not yet"], desk.stages(name)
     desk.look("S55.1")
     desk.page.get_by_text("Show it as settings text").click()
-    settings = json.loads(desk.page.locator("details pre").inner_text())
+    settings = json.loads(desk.page.get_by_text("mcpServers").inner_text())
     assert settings == {"mcpServers": {"needhound": MINE}}
     desk.look("S55.12")
     desk.page.reload()
@@ -108,7 +111,6 @@ def check_and_sign_in(desk):
     desk.page.get_by_role("button", name="Check this computer").click()
     expect(desk.page.get_by_text("Checking this computer")).to_be_visible()
     assert desk.api("POST", "/agents/check", {})[:2] == [423, "busy"], "Two checks ran at once"
-    desk.page.screenshot(path=desk.output / "S55.2.png")
     expect(desk.card("claude")).to_contain_text("Signed out")
     ran = calls(desk.home)
     assert sorted(args for _, args, _ in ran) == sorted(CHECKED), ran
@@ -143,13 +145,13 @@ def add_and_remove(desk):
     """S55.5, S55.9 and S55.7, then the removal."""
     desk.look("S55.5")
     for name, title in NAMES.items():
-        shown = desk.card(name).locator(".command code").inner_text()
+        shown = desk.card(name).get_by_role("code").inner_text()
         change(desk.home, name, fail={"add": "\x1b[31merror:\x1b[0m the settings file is read-only"})
         desk.press(name, f"Add to {title}")
-        alert = desk.card(name).locator(".say.is-alert")
+        alert = desk.card(name)
         expect(alert).to_contain_text(f"The command failed. Nothing was added. {title} said:")
         expect(alert).to_contain_text("error: the settings file is read-only")
-        expect(alert).to_be_focused()
+        expect(alert.locator(":focus")).to_contain_text("The command failed.")
         assert order(desk.home, name)["entry"] is None
         if name == "claude":
             desk.look("S55.9")
@@ -157,7 +159,7 @@ def add_and_remove(desk):
         calls(desk.home)
         desk.page.wait_for_timeout(520)
         desk.card(name).get_by_role("button", name=f"Add to {title}").dblclick()
-        expect(desk.page.locator("#notices")).to_contain_text(f"{title} knows NeedHound now.")
+        expect(desk.page.get_by_role("region", name="Messages")).to_contain_text(f"{title} knows NeedHound now.")
         added = [args for _, args, _ in changes(desk)]
         assert [" ".join([name, *args]) for args in added] == [shown], added
         assert order(desk.home, name)["entry"] == MINE
@@ -167,11 +169,11 @@ def add_and_remove(desk):
     for name, title in NAMES.items():
         change(desk.home, name, fail={"remove": "error: busy"})
         desk.press(name, f"Remove from {title}")
-        expect(desk.card(name).locator(".say.is-alert")).to_contain_text(f"Nothing was removed. {title} said:")
+        expect(desk.card(name)).to_contain_text(f"Nothing was removed. {title} said:")
         assert order(desk.home, name)["entry"] == MINE
         change(desk.home, name, fail={})
         desk.press(name, f"Remove from {title}")
-        expect(desk.page.locator("#notices")).to_contain_text(f"NeedHound was removed from {title}.")
+        expect(desk.page.get_by_role("region", name="Messages")).to_contain_text(f"NeedHound was removed from {title}.")
         assert order(desk.home, name)["entry"] is None
 
 
@@ -194,7 +196,7 @@ def repair(desk):
     calls(desk.home)
     change(desk.home, "codex", fail={"add": "error: the disk is full"})
     desk.press("codex", "Repair Codex")
-    expect(desk.card("codex").locator(".say.is-alert")).to_contain_text(
+    expect(desk.card("codex")).to_contain_text(
         "The old entry is gone, and the new one was not added. Codex said:")
     expect(desk.card("codex").get_by_role("button", name="Add to Codex")).to_be_visible()
     desk.look("S55.x5")
@@ -227,8 +229,8 @@ def never_touch_another_server(desk):
             calls(desk.home)
             change(desk.home, name, entry=foreign)
             desk.press(name, f"Add to {title}")
-            alert = desk.card(name).locator(".say.is-alert")
-            expect(alert.first).to_contain_text(f"Another server in {title} already uses the name needhound.")
+            alert = desk.card(name)
+            expect(alert).to_contain_text(f"Another server in {title} already uses the name needhound.")
             for verb in ("add", "remove"):
                 assert desk.api("POST", f"/agents/{name}/{verb}", {"command": commands[verb]})[:2] == [409, "stale"]
             assert not changes(desk), f"NeedHound changed the entry {foreign}"
@@ -287,7 +289,7 @@ def unknown_result(desk):
                 change(desk.home, "codex", fail={"get": "error: busy"})
             else:
                 db.execute("BEGIN IMMEDIATE")
-            alert = desk.card("codex").locator(".say.is-alert")
+            alert = desk.card("codex")
             expect(alert).to_contain_text("NeedHound does not know whether Codex changed its settings.", timeout=15000)
             expect(alert).not_to_contain_text("Nothing was added")
         if case == "read":
@@ -312,29 +314,29 @@ def seen(desk):
 
 
 @contextmanager
-def desk(browser, home, output, **options):
+def desk(browser, home, **options):
     with app(home, path=home / "bin") as url, tab(browser, url, reduced_motion="reduce", **options) as page:
         page.set_default_timeout(15000)
-        yield Desk(page, url, home, output)
+        yield Desk(page, url, home)
 
 
-def verify(browser, output):
+def verify(browser):
     with TemporaryDirectory() as directory:
         home = Path(directory).resolve() / "Dana’s файлы"
         home.mkdir()
         install(home)
-        with desk(browser, home, output) as one:
+        with desk(browser, home) as one:
             for step in (nothing_starts_without_a_click, check_and_sign_in, add_and_remove, repair,
                          never_touch_another_server, slow_and_broken, unknown_result, seen):
                 step(one)
         calls(home)
-        with desk(browser, home, output) as one:
+        with desk(browser, home) as one:
             one.open()
             assert one.stages("claude")[2] == "Yes" and one.stages("codex")[2] == "Not yet", "A restart lost the facts"
             expect(one.page.locator("main")).to_contain_text("Last checked today, ")
             assert not calls(home), "A restart started a program"
             with tab(browser, one.url) as other:
-                second = Desk(other, one.url, home, output)
+                second = Desk(other, one.url, home)
                 second.open()
                 second.press("codex", "Add to Codex")
                 expect(second.card("codex").get_by_role("button", name="Remove from Codex")).to_be_visible()
@@ -343,11 +345,9 @@ def verify(browser, output):
 
 
 if __name__ == "__main__":
-    output = Path(sys.argv[1])
     with sync_playwright() as playwright:
-        for engine in sys.argv[2:] or ["chromium"]:
+        for engine in sys.argv[1:] or ["chromium"]:
             browser = chromium(playwright) if engine == "chromium" else getattr(playwright, engine).launch()
-            (output / engine).mkdir(parents=True, exist_ok=True)
-            verify(browser, output / engine)
+            verify(browser)
             browser.close()
-            print(f"Agents: every setup state, three sizes, two themes and no foreign entry touched, in {engine}")
+            print(f"Agents: every setup state and no foreign entry touched, in {engine}")

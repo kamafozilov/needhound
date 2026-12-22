@@ -78,8 +78,8 @@ jobs:
         run: python tests/desktop.py
       - name: Check the first run, the example, settings and agent setup
         run: |
-          python tests/settings.py "$RUNNER_TEMP/screens"
-          python tests/agents.py "$RUNNER_TEMP/screens"
+          python tests/settings.py
+          python tests/agents.py
       - name: Set up the real Claude Code and Codex, signed out
         run: |
           npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/clients" @anthropic-ai/claude-code@2.1.355 @openai/codex@0.179.0

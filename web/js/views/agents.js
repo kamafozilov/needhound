@@ -39,7 +39,7 @@ export const render = ({ agents }, ctx) => {
       stage(!one.found || one.added == null ? 'never' : one.taken || old || off ? 'stop' : one.added ? 'done' : 'never', 'Added to its settings', !one.found ? 'Not checked' : one.added == null ? 'Unknown' : one.taken ? 'The name is taken' : old ? 'With an old path' : off ? 'Turned off there' : one.added ? 'Yes' : 'Not yet'),
       stage(one.seen && one.added ? 'done' : 'never', 'Connected to NeedHound', one.seen && one.added ? ['Last ', time(one.seen.at, at)] : one.added && !old && !off ? 'At the first run' : 'Not yet'))
     const doing = verb => working === `${one.agent}-${verb}`
-    return h('section.agent.panel', { id: one.agent }, h('h2', name), stages,
+    return h('section.agent.panel', { id: one.agent, 'aria-label': name }, h('h2', name), stages,
       failed[one.agent] ? failure(one, name) : one.problem && say(h('span', { class: one.problem.said && 'mono' }, one.problem.text), { kind: 'alert', title: one.problem.said ? `The check of ${name} did not finish. ${name} said:` : 'The check did not finish.' }),
       one.found === false && say(`NeedHound looks only where the terminal that started it looks. If ${name} is installed, quit NeedHound and start it from a terminal where ${start} works. Then check again.`),
       out && say(['Sign in there yourself. Run ', h('span.mono', start), ' in a terminal, then check again. NeedHound never sees your account.']),

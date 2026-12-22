@@ -89,10 +89,8 @@ def tab(browser, url, size=(1440, 900), **options):
 
     page.route("**/*", local)
     page.on("pageerror", lambda error: errors.append(str(error)))
-    # Firefox also reports a font that did not load because the page changed or NeedHound had stopped. For every picture,
-    # Playwright adds a style in WebKit, which the page policy refuses. Chromium names a style of the app in other words.
-    quiet = re.compile("^Failed to load resource|downloadable font: download failed .* status=21523988(50|61) "
-                       "|^Refused to apply a stylesheet because its hash, its nonce")
+    # Firefox also reports a font that did not load because the page changed or NeedHound had stopped.
+    quiet = re.compile("^Failed to load resource|downloadable font: download failed .* status=21523988(50|61) ")
     page.on("console", lambda message: errors.append(message.text)
             if message.type == "error" and not quiet.search(message.text) else None)
     try:

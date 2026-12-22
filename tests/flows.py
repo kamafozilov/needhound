@@ -153,7 +153,7 @@ def repository(s):
     s.see(f"for {name}", 20)
     s.press("Go to Home")
     s.see(name)
-    s.page.locator(".row[data-id]", has_text=name).first.locator(".row-title").focus()
+    s.page.get_by_role("listitem").filter(has_text=name).get_by_role("link").first.focus()
     s.key("s")
     s.see("Saved")
     s.open("/library/saved")

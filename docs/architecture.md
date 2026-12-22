@@ -176,8 +176,8 @@ cargo +stable build --locked
 uv run --with playwright==1.66.0 tests/shell.py target/screenshots
 uv run --with playwright==1.66.0 tests/design.py check
 uv run --with playwright==1.66.0 tests/desktop.py
-uv run --with playwright==1.66.0 tests/settings.py target/screenshots
-uv run --with playwright==1.66.0 tests/agents.py target/screenshots
+uv run --with playwright==1.66.0 tests/settings.py
+uv run --with playwright==1.66.0 tests/agents.py
 uv run --with playwright==1.66.0 tests/setup_clients.py CLAUDE CODEX
 uv run --with playwright==1.66.0 tests/folder_reviews.py target/screenshots
 uv run --with playwright==1.66.0 tests/public_reviews.py target/screenshots

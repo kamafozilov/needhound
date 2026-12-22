@@ -61,7 +61,7 @@ def verify(browser, home, programs):
 
     with app(home, path=path) as url, tab(browser, url, reduced_motion="reduce") as page:
         page.set_default_timeout(30000)
-        desk = Desk(page, url, home, None)
+        desk = Desk(page, url, home)
         desk.open()
         assert not any((home / settings).exists() for settings in SETTINGS.values()), "A program ran without a click"
         desk.check()
@@ -95,7 +95,7 @@ def verify(browser, home, programs):
             before = (home / SETTINGS[name]).read_bytes()
             commands = desk.facts(name)["commands"]
             desk.press(name, f"Add to {title}")
-            expect(desk.card(name).locator(".say.is-alert").first).to_contain_text(
+            expect(desk.card(name)).to_contain_text(
                 f"Another server in {title} already uses the name needhound.")
             assert desk.api("POST", f"/agents/{name}/remove", {"command": commands["remove"]})[:2] == [409, "stale"]
             assert entry(home, name) == {"command": "/usr/bin/true", "args": ["serve"]}
