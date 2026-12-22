@@ -5,7 +5,7 @@ the folder window and the clock. Change it while it runs by writing files in its
 
   mode      complete (default), offline, updated and the other modes in src/web/tests/sources.rs
   commit    "changed" gives example/tide a new commit
-  offset    seconds to add to the clock
+  offset    seconds to add to the clock. Approvals and text in memory get older too
   folder    the path that the next folder window returns. Without this file the window is canceled
 
 It writes one line to requests for each outside request and to dialogs for each folder window.

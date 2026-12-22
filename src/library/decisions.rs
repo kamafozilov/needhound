@@ -163,6 +163,12 @@ impl Library {
     }
 
     pub fn decide(&self, id: &str, change: Change) -> Result<bool> {
+        let known: bool = self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM idea_ids WHERE id=?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        ensure!(known, Refusal::NotFound);
         self.write_decision(
             Scope::Personal,
             id,

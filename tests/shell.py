@@ -7,7 +7,8 @@ from urllib.parse import quote
 
 from playwright.sync_api import expect, sync_playwright
 
-from fixture import SIZES, chromium, fits, fixture, tab
+from audit import audit
+from fixture import SIZES, chromium, fixture, tab
 
 TOPIC = "webhook retries"
 # A 1440x900 window at 200% zoom.
@@ -60,7 +61,7 @@ def visit(page, url, address, home):
         ready(page)
         assert answer.status == (404 if address == "/unknown" else 200), address
         expect(page.locator("h1").first).to_be_visible()
-        fits(page)
+    audit(page)
     assert (home / "requests").read_text() == before, f"{address} contacted a service"
 
 

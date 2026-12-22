@@ -154,9 +154,15 @@ uv run --with playwright==1.66.0 tests/desktop.py
 uv run --with playwright==1.66.0 tests/folder_reviews.py target/screenshots
 uv run --with playwright==1.66.0 tests/public_reviews.py target/screenshots
 uv run --with playwright==1.66.0 tests/schedules.py target/screenshots
+uv run --with playwright==1.66.0 tests/breaks.py
+uv run --with playwright==1.66.0 tests/flows.py
 ```
 
-[shell.py](../tests/shell.py) opens every address at five sizes and checks that opening one writes and contacts nothing. It also stops and restarts the service under an open page. [desktop.py](../tests/desktop.py) uses the built program with a recording opener. The other scripts go through the consent steps on synthetic sources.
+[shell.py](../tests/shell.py) opens every address at five sizes and checks that opening one writes and contacts nothing. It also stops and restarts the service under an open page. [desktop.py](../tests/desktop.py) uses the built program with a recording opener. [folder_reviews.py](../tests/folder_reviews.py), [public_reviews.py](../tests/public_reviews.py) and [schedules.py](../tests/schedules.py) go through the consent steps on synthetic sources.
+
+[breaks.py](../tests/breaks.py) tries to break the pages with double clicks, held keys, late clicks and slow or failed answers. **The protections it checks are part of consent.** [flows.py](../tests/flows.py) goes through the main paths. Both run the same steps against the JavaScript server and the real routes. [stage.py](../tests/stage.py) explains the options, and how a check says that it waits for an unfinished part.
+
+[audit.py](../tests/audit.py) looks for accessibility errors, overlaps, cut text and sideways scrolling in every state and at every address. It downloads one pinned test library, axe-core, into `target/`.
 
 [CI](../.github/workflows/ci.yml) runs on GitHub's standard Linux and macOS runners. [terminal.py](../tests/terminal.py) kills the background service, recovers its stale socket from a pseudo-terminal and closes that terminal. On macOS, [macos_desktop.py](../tests/macos_desktop.py) also uses the real `open` command, the default browser and the real folder window. It controls the keyboard, so it runs only on a disposable CI desktop. CI does not put a machine to sleep.
 

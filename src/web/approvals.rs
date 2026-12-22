@@ -9,6 +9,17 @@ use super::{
 pub(super) const LIFETIME: Duration = Duration::from_secs(300);
 const KEPT: usize = 64;
 
+#[cfg(test)]
+pub(super) static SKIPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The clock for what lives only in memory. It counts sleep, and the browser fixture can move it.
+pub(super) fn uptime() -> Duration {
+    #[cfg(test)]
+    return boot() + Duration::from_secs(SKIPPED.load(std::sync::atomic::Ordering::SeqCst));
+    #[cfg(not(test))]
+    boot()
+}
+
 pub(super) fn random() -> ApiResult<String> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).map_err(|_| LOCAL)?;
@@ -31,7 +42,7 @@ struct Offer<T> {
 
 impl<T> Offer<T> {
     fn current(&self) -> bool {
-        boot().saturating_sub(self.started) < LIFETIME
+        uptime().saturating_sub(self.started) < LIFETIME
             && self.created.elapsed().is_ok_and(|age| age < LIFETIME)
     }
 }
@@ -59,7 +70,7 @@ impl<T> Approvals<T> {
             nonce: nonce.clone(),
             scope: Scope::Open(scope),
             created: SystemTime::now(),
-            started: boot(),
+            started: uptime(),
         });
         Ok(nonce)
     }

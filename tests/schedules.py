@@ -196,8 +196,8 @@ def sources(browser, output, size):
             expect(page).to_have_url(re.compile("/projects/"))
             app.open("/schedule")
             expect(app.plan("Example/tide")).not_to_contain_text("Ready to review")
-            page.get_by_role("button", name=f"Set {TOPIC} to manual").click()
-            expect(app.plan(TOPIC)).to_contain_text("Manual")
+            page.get_by_role("button", name=f"Turn off the schedule for {TOPIC}").click()
+            expect(app.plan(TOPIC)).to_contain_text("Only when you ask")
             assert calls() == 34
         with fixture(home) as url, tab(browser, url, size) as page:
             app = App(page, url, home, output, size[0])

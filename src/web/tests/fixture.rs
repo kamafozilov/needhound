@@ -309,7 +309,14 @@ fn serve() -> Result<()> {
             writeln!(file, "{request}").unwrap();
         }
     };
-    let (mode, commit, offset) = (text.clone(), text.clone(), text);
+    let (mode, commit, offset, skipped) = (text.clone(), text.clone(), text.clone(), text);
+    std::thread::spawn(move || {
+        loop {
+            let seconds = skipped("offset").trim().parse().unwrap_or(0);
+            crate::web::approvals::SKIPPED.store(seconds, Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    });
     let fetch_log = log.clone();
     let fetch: Box<Fetch> = Box::new(move |endpoint, path| {
         let mode = match mode("mode").trim() {

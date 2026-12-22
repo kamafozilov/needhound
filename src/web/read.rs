@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 
 use super::{
     approvals::random,
+    approvals::uptime,
     error::{EXPIRED, STALE},
-    runner::boot,
     *,
 };
 use crate::{github, local, summary};
@@ -25,15 +25,15 @@ impl Reads {
     pub(super) fn keep(&self, input: ProjectInput) -> ApiResult<String> {
         let handle = random()?;
         let mut reads = lock(&self.0);
-        reads.retain(|(_, read, old)| old.id != input.id && boot().saturating_sub(*read) < KEPT);
-        reads.push((handle.clone(), boot(), Arc::new(input)));
+        reads.retain(|(_, read, old)| old.id != input.id && uptime().saturating_sub(*read) < KEPT);
+        reads.push((handle.clone(), uptime(), Arc::new(input)));
         Ok(handle)
     }
 
     pub(super) fn get(&self, handle: &str) -> ApiResult<Arc<ProjectInput>> {
         lock(&self.0)
             .iter()
-            .find(|(name, read, _)| name == handle && boot().saturating_sub(*read) < KEPT)
+            .find(|(name, read, _)| name == handle && uptime().saturating_sub(*read) < KEPT)
             .map(|(_, _, input)| input.clone())
             .ok_or(EXPIRED.because("This text is no longer in memory. Read the files again."))
     }
@@ -214,6 +214,6 @@ fn a_read_stays_in_memory_until_it_is_replaced_or_forgotten() {
     assert_eq!(known(&new).as_deref(), Some("a"));
     reads.forget("a");
     assert_eq!(known(&new), None);
-    lock(&reads.0)[0].1 = boot().saturating_sub(KEPT);
-    assert_eq!(known(&other).is_none(), boot() >= KEPT);
+    lock(&reads.0)[0].1 = uptime().saturating_sub(KEPT);
+    assert_eq!(known(&other).is_none(), uptime() >= KEPT);
 }

@@ -358,6 +358,7 @@ fn personal_decisions_require_a_fresh_version() -> Result<()> {
     assert!(large.contains("too_large"));
     let other = format!("/api/library/{}", sample.id);
     app.refuse("PUT", &other, body(1, "implement"), "stale");
+    app.refuse("PUT", "/api/library/removed", body(1, "save"), "not_found");
     app.refuse("PUT", &path, body(2, "implement"), "stale");
     app.refuse("PUT", &path, body(1, "close"), "invalid");
     let mut extra = body(1, "implement");

@@ -57,7 +57,7 @@ def check(browser, home, size):
             for title in ("Fix frequent CI cache misses", "Give contributors a standard test command"):
                 expect(page.get_by_role("link", name=title)).to_be_visible()
             page.goto(url + "/settings")
-            page.get_by_role("button", name="Quit NeedHound").click()
+            page.get_by_role("button", name="Quit", exact=True).click()
             page.get_by_role("dialog").get_by_role("button", name="Quit", exact=True).click()
             expect(page.get_by_role("heading", name="NeedHound has stopped")).to_be_visible()
             page.wait_for_timeout(1000)
