@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
 use super::*;
-use crate::packet::{Agent, Found, Item, Run, RunResult, RunState, Target, TargetKind};
+use crate::packet::{Agent, Found, Item, Placed, Run, RunResult, RunState, Target, TargetKind};
 
 #[cfg(test)]
 mod tests;
@@ -297,9 +297,42 @@ impl Library {
             question: row.get(13)?,
             refused: row.get(14)?,
             late: row.get(15)?,
-            result: parse(row.get(16)?)?,
+            result: self.placed_since(parse(row.get(16)?)?)?,
             start: None,
         })
+    }
+
+    /// A result that waited for a comparison when the run ended may be an idea by now. It keeps its own ID
+    /// only if the person joined it to an idea that they already had.
+    fn placed_since(&self, mut result: Option<RunResult>) -> Result<Option<RunResult>> {
+        if let Some(RunResult {
+            found: Found::Ideas { ideas },
+            ..
+        }) = &mut result
+        {
+            for one in ideas {
+                let Some(snapshot) = &one.snapshot else {
+                    continue;
+                };
+                let id: Option<String> = self
+                    .db
+                    .query_row(
+                        "SELECT idea_id FROM idea_versions WHERE snapshot_id=?1",
+                        [snapshot],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .flatten();
+                if id.is_some() {
+                    let joined = id.as_ref() != Some(snapshot);
+                    *one = Placed {
+                        snapshot: one.snapshot.take().filter(|_| joined),
+                        id,
+                    };
+                }
+            }
+        }
+        Ok(result)
     }
 
     pub fn target_name(&self, kind: TargetKind, id: &str) -> Result<String> {

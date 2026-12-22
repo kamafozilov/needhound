@@ -87,6 +87,15 @@ struct Closed {
     result: Value,
 }
 
+/// A run with its exact text, which NeedHound holds only while the run is open.
+#[derive(Serialize)]
+pub(super) struct Opened {
+    #[serde(flatten)]
+    run: Run,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
+}
+
 enum Step {
     Give(Answer),
     Hold,
@@ -319,31 +328,27 @@ impl Runs {
         self.timed(app).view()
     }
 
-    pub(super) fn find(&self, app: &App, db: &Library, id: &str) -> ApiResult<Run> {
+    pub(super) fn find(&self, app: &App, db: &Library, id: &str) -> ApiResult<Opened> {
         let gate = self.timed(app);
         if let Some(run) = gate.view().filter(|run| run.id == id) {
-            return Ok(run);
+            let text = gate.open.as_ref().filter(|_| run.ended.is_none());
+            return Ok(Opened {
+                text: text.map(|open| open.text.to_string()),
+                run,
+            });
         }
         let last = gate.last.clone();
         drop(gate);
-        if let Some(run) = db.run(id)? {
-            return Ok(run);
-        }
-        match last.filter(|run| run.id == id && run.state == RunState::Stopped) {
-            Some(run) => Ok(Run {
+        let removed = || {
+            let run = last.filter(|run| run.id == id && run.state == RunState::Stopped)?;
+            Some(Run {
                 state: RunState::Removed,
                 refused: None,
                 ..run
-            }),
-            None => Err(NOT_FOUND),
-        }
-    }
-
-    /// The text of the open run, for the person. It is in memory only and goes away when the run ends.
-    pub(super) fn text(&self, app: &App, id: &str) -> Option<Arc<str>> {
-        let mut gate = self.timed(app);
-        let open = gate.active().filter(|open| open.run.id == id)?;
-        Some(open.text.clone())
+            })
+        };
+        let run = db.run(id)?.or_else(removed).ok_or(NOT_FOUND)?;
+        Ok(Opened { run, text: None })
     }
 
     pub(super) fn begin(&self, app: &App, gate: &mut Gate, open: Open) -> Run {
