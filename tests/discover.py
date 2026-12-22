@@ -196,7 +196,7 @@ def topics_empty(s):
 @check("Topics with their history")
 def topics(s):
     s.see("Your topics")
-    s.see("5 separate reports")
+    s.see("5 reports")
     s.see("One report is not enough for an idea")
     state(s, "S30.2")
     s.press("webhook retries")
@@ -390,8 +390,7 @@ def lead(s):
     s.press("Next report")
     s.see("The excerpt is cut here")
     state(s, "S34.3")
-    s.press("Close")
-    assert s.focused() == "Show the headers of each attempt"
+    report(s, "Show the headers of each attempt").focus()
     s.key("ArrowUp")
     assert s.focused() == "Preview the retry schedule"
     report(s, "Signature check fails when an event is replayed").focus()

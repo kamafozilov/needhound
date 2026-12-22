@@ -9,15 +9,15 @@ import { number } from '../format.js'
 
 const plain = text => (text ?? '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[ʻʼ‘’'`]/g, '').toLowerCase()
 const STATE = item => item.resolved ? 'Resolved' : { dismissed: 'Dismissed', implemented: 'Implemented', saved: 'Saved' }[item.decision]
-const PLACES = [['Home', '/', 'idea'], ['Projects', '/projects', 'folder'], ['Discover', '/discover', 'topic'], ['Library', '/library/saved', 'bookmark'], ['Schedule', '/schedule', 'clock'], ['Activity', '/activity', 'terminal'], ['Settings', '/settings', 'settings']]
-const COMMANDS = [['Add a project', '/add', 'plus', 'link folder github repository'], ['Search public reports', '/discover', 'topic', 'new topic start a search'], ['Connect an agent', '/settings/agents', 'terminal', 'claude code codex mcp'], ['Block or allow sharing', '/settings/sharing', 'lock', 'access'], ['Your data', '/settings/data', 'folder', 'delete remove'], ['See the example', '/example', 'info', 'help']]
+const PLACES = [['Home', '/', 'home'], ['Ideas', '/ideas', 'ideas'], ['Discover', '/discover', 'discover'], ['Schedule', '/schedule', 'schedule'], ['Activity', '/activity', 'activity'], ['Projects', '/projects', 'projects'], ['Saved ideas', '/library/saved', 'bookmark'], ['Settings', '/settings', 'settings']]
+const COMMANDS = [['Add a project', '/add', 'plus', 'link folder github repository'], ['Search public reports', '/discover', 'discover', 'new topic start a search'], ['Connect an agent', '/settings/agents', 'terminal', 'claude code codex mcp'], ['Block or allow sharing', '/settings/sharing', 'lock', 'access'], ['Your data', '/settings/data', 'folder', 'delete remove'], ['See the example', '/example', 'info', 'help']]
 let shown = null
 export const search = async ctx => {
   if (shown) return shown.querySelector('input').focus()
   const opener = document.activeElement
   const input = h('input.find-input', { type: 'text', role: 'combobox', autocomplete: 'off', spellcheck: 'false', placeholder: 'Search ideas, projects, topics and commands', 'aria-label': 'Search', 'aria-expanded': 'true', 'aria-controls': 'found', 'aria-autocomplete': 'list' })
   const list = h('div.found', { id: 'found', 'aria-label': 'Results' }), status = h('p.sr', { role: 'status' })
-  const node = h('dialog.find', { 'aria-label': 'Search and commands' }, h('div.find-top', icon('search', 22), input, button('', () => close(), { kind: 'icon', glyph: 'close', name: 'Close search' })), list, h('div.find-foot', [['↑ ↓', 'Move'], ['Enter', 'Open'], ['Esc', 'Close']].map(([keys, text]) => h('span.key', keys.split(' ').map(key => h('kbd', key)), text))), status)
+  const node = h('dialog.find', { 'aria-label': 'Search and commands' }, h('div.find-top', icon('search', 18), input, button('', () => close(), { kind: 'icon', glyph: 'close', name: 'Close search' })), list, h('div.find-foot', [['↑ ↓', 'Move'], ['Enter', 'Open'], ['Esc', 'Close']].map(([keys, text]) => h('span.key', keys.split(' ').map(key => h('kbd', key)), text))), status)
   const close = focus => { node.close(); node.remove(); shown = null; if (focus !== false && opener?.isConnected) opener.focus({ preventScroll: true }) }
   node.shut = () => close(false)
   let data = null, failed = null, options = [], at = 0
@@ -47,7 +47,7 @@ export const search = async ctx => {
     if (text && !groups.length) groups.push(['Nothing in your library matches', [topic ? { name: `Search public reports for “${topic}”`, sub: 'Fills in the topic. Nothing is sent yet.', glyph: 'topic', href: `/discover?topic=${encodeURIComponent(topic)}` } : { name: 'Search public reports', sub: 'The public search accepts English letters only.', glyph: 'topic', href: '/discover' }]])
     at = 0
     put(list, groups.map(([name, rows, all]) => h('div', { role: 'group', 'aria-label': name }, h('p.label', { 'aria-hidden': 'true' }, name, all > rows.length && `, the first ${rows.length} of ${number(all)}. Type more words to find the rest`), rows.map(one => {
-      const place = options.length, item = h('div.hit', { role: 'option', id: `hit-${place}`, 'aria-selected': 'false', onclick: () => open(one), onmousemove: () => mark(place) }, one.from ? badge(one.from) : h('span.hit-mark', icon(one.glyph, 20)), h('span.hit-text', h('span.strong.clip', one.name), one.sub && h('span.small.faint.clip', one.sub)), one.aside && h('span.tag', one.aside))
+      const place = options.length, item = h('div.hit', { role: 'option', id: `hit-${place}`, 'aria-selected': 'false', onclick: () => open(one), onmousemove: () => mark(place) }, one.from ? badge(one.from) : h('span.hit-mark', icon(one.glyph, 16)), h('span.hit-text', h('span.strong.clip', one.name), one.sub && h('span.small.faint.clip', one.sub)), one.aside && h('span.tag', one.aside))
       options.push({ ...one, item }); return item
     }))))
     status.textContent = text ? groups.map(([name, rows, all]) => `${name}: ${number(all ?? rows.length)}`).join('. ') : ''

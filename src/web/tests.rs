@@ -142,13 +142,7 @@ fn every_address_opens_the_shell_with_the_saved_theme() -> Result<()> {
             "{page}"
         );
     }
-    for page in [
-        "/unknown",
-        "/library/other",
-        "/ideas",
-        "/settings/other",
-        "/runs",
-    ] {
+    for page in ["/unknown", "/library/other", "/settings/other", "/runs"] {
         assert_eq!(send(&app.app, get(page), "", StatusCode::NOT_FOUND), shell);
     }
     for old in ["/github", "/folder", "/library"] {

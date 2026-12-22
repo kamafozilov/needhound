@@ -1,10 +1,9 @@
-import { h, put, button, go, act, back, icon, badge, tabs, time, say, field, notice, copy, said, redraw, focus, facts } from '../ui.js'
+import { h, button, go, back, icon, badge, kind as type, page, card, time, say, field, copy, notice, said, redraw, focus } from '../ui.js'
 import { get, prepare } from '../api.js'
 import { need, refresh, store } from '../state.js'
 import { idea } from '../model.js'
-import { trail } from './idea.js'
-import { river } from './home.js'
-import { at, weight, number } from '../format.js'
+import { story } from './idea.js'
+import { at, day, weight, number } from '../format.js'
 import { AGENTS } from '../gates.js'
 
 export const section = 'discover'
@@ -19,15 +18,15 @@ export const load = async ({ params }) => {
 const DONE = { supported: 'You confirmed this gap', solved: 'You found that this is already solved', insufficient_evidence: 'You found too little evidence' }
 
 export const render = ({ topic, found }, ctx) => {
-  const root = h('div.map.idea.candidate'), home = `/discover/${encodeURIComponent(topic.topic)}`
+  const root = h('div.fill'), home = `/discover/${encodeURIComponent(topic.topic)}`
   const old = () => !found.current && !found.assessment
   let kind = null, trouble = null, mine = false, form = { independent: false, same_need: false, gap_confirmed: false, source: '', observation: '', reason: '' }
-  const bar = h('div.idea-bar', back(topic.topic, home), h('span.push', act('Copy as JSON', event => copy(JSON.stringify(found, null, 2), event.currentTarget))))
-  const asked = found.reviewed.question && h('p.small.faint', `You asked: ${found.reviewed.question}`)
-  if (found.reply.kind !== 'candidate') {
-    return h('div.plain', back(topic.topic, home), h('div.empty', h('p.sign.is-off', 'No idea from these reports'), h('h1', { tabindex: -1 }, 'The agent found too little evidence'), h('p.lead', found.reply.reason), said('claim'), asked, h('div.row-btns', go('Choose other reports', home, { kind: 'main' }))),
-      h('section.run-record', h('h2', 'Reports it read'), h('ul.stack', found.reviewed.reports.map(one => h('li', h('p.strong', one.title), h('p.soft', one.excerpt))))))
-  }
+  const by = () => h('span', `Returned by ${{ claude: AGENTS.claude, codex: AGENTS.codex }[found.agent] ?? 'your agent'}, `, time(found.received, at))
+  const head = { crumb: back(topic.topic, home), acts: button('Copy as JSON', event => copy(JSON.stringify(found, null, 2), event.currentTarget), { glyph: 'copy' }) }
+  const asked = found.reviewed.question && h('p.asked', icon('question'), h('span', `You asked: ${found.reviewed.question}`))
+  if (found.reply.kind !== 'candidate') return page({ ...head, title: 'The agent found too little evidence', note: [h('span.named', badge({}), topic.topic), by()] }, asked,
+    card('What the agent said', {}, h('div.card-pad.stack', h('p', found.reply.reason), h('p', said('claim')), h('div.row-btns', go('Choose other reports', home, { kind: 'main' })))),
+    card('Reports it read', { note: String(found.reviewed.reports.length) }, h('ul.ticks', found.reviewed.reports.map(one => h('li', h('div.tick.is-fixed', icon('report'), h('span.strong', one.title), h('span.aside', time(one.published, day)), h('span.more-text', one.excerpt)))))))
   const item = idea({ id: found.reference, revision: 1, recorded_at: found.received, analysis: found, history: [] })
   const save = async () => {
     const wrong = (name, text) => { trouble = { name, text }; draw(); focus(root.querySelector('[aria-invalid="true"], .check .wrong:not(:empty)')) }
@@ -46,7 +45,7 @@ export const render = ({ topic, found }, ctx) => {
       const changed = error.code === 'stale' || error.code === 'already_reviewed'
       if (changed) await again().catch(() => {})
       trouble = { name: 'all', text: changed ? 'This topic changed in another window. Your text is still here. Check the reports, then save again.' : `Not saved. ${error.message}` }
-      draw(); focus(root.querySelector('.check .say, .idea-body .say, .check h2'))
+      draw(); focus(root.querySelector('.check .say, .column-side .say, .check h2'))
     }
   }
   const again = async () => { topic = await get(route(topic.topic)); found = topic.analyses.find(one => one.reference === found.reference) ?? found }
@@ -61,16 +60,16 @@ export const render = ({ topic, found }, ctx) => {
   const input = (name, label, help, rows) => { const node = rows ? h('textarea.input', { rows, 'data-keep': name }) : h('input.input', { type: 'text', autocomplete: 'off', 'data-keep': name }); node.value = form[name]; node.addEventListener('input', () => { form[name] = node.value }); return field(label, node, help, trouble?.name === name ? trouble.text : null) }
   const tick = (name, text) => h('label.pick', h('input.box', { type: 'checkbox', checked: form[name], 'data-keep': name, onchange: event => { form[name] = event.target.checked } }), h('span', text))
   const option = (value, name, text) => h('label.pick.option', { class: kind === value && 'is-on' }, h('input.box', { type: 'radio', name: 'finding', checked: kind === value, 'data-keep': value, onchange: () => { kind = value; trouble = null; draw() } }), h('span', h('span.strong', name), h('br'), h('span.small.soft', text)))
-  const checking = () => h('section.check', h('h2', 'Check it yourself'), h('p.soft', 'Open the reports and the existing solution. Then choose what you found.'), trouble?.name === 'all' && say(trouble.text, { kind: 'alert' }),
-    h('fieldset', h('legend.sr', 'What you found'), option('supported', 'The gap is real', 'It becomes an idea.'), kind === 'supported' && h('div.option-more', tick('independent', 'The reports come from different people.'), tick('same_need', 'They describe the same need.'), tick('gap_confirmed', 'The existing solution still does not cover it.'), h('p.wrong', { role: 'alert' }, trouble?.name === 'confirm' && [icon('alert', 18), h('span', trouble.text)]), input('source', 'What did you check?', 'For example, a documentation page and its version.'), input('observation', 'What did you find?', null, 3)),
+  const checking = () => card('Check it yourself', { kind: 'check' }, h('div.card-pad.stack', h('p.soft', 'Open the reports and the existing solution. Then choose what you found.'), trouble?.name === 'all' && say(trouble.text, { kind: 'alert' }),
+    h('fieldset', h('legend.sr', 'What you found'), option('supported', 'The gap is real', 'It becomes an idea.'), kind === 'supported' && h('div.option-more', tick('independent', 'The reports come from different people.'), tick('same_need', 'They describe the same need.'), tick('gap_confirmed', 'The existing solution still does not cover it.'), h('p.wrong', { role: 'alert' }, trouble?.name === 'confirm' && [icon('alert'), h('span', trouble.text)]), input('source', 'What did you check?', 'For example, a documentation page and its version.'), input('observation', 'What did you find?', null, 3)),
       option('solved', 'It is already solved', 'It is kept here, not as an idea.'), kind === 'solved' && h('div.option-more', input('source', 'What solves it?'), input('observation', 'What did you find?', null, 3)),
       option('insufficient_evidence', 'Not enough evidence', 'It is kept here, not as an idea.'), kind === 'insufficient_evidence' && h('div.option-more', input('reason', 'Why is it not enough?', null, 3))),
-    h('div.row-btns', button('Save my check', save, { kind: 'main', disabled: !kind })))
-  const outcome = () => { const { assessment } = found, made = store.library.ideas.find(raw => raw.id === found.idea_id); return h('section.check', h('h2', DONE[assessment.kind]), said('you'), h('p', assessment.observation ?? assessment.reason), h('p.small.faint', assessment.source && [assessment.source, ', '], time(found.assessed, at)), mine ? null : typed(), made ? h('div.row-btns', go('Open the idea', `/ideas/${made.id}`, { kind: 'main' }), h('span.soft', { active: 'Not decided yet', saved: 'Saved', dismissed: 'Dismissed', implemented: 'Implemented' }[made.history[0]?.state ?? 'active'])) : assessment.kind === 'supported' ? h('p.soft', 'The idea was removed or joined with another one.') : null) }
-  const draw = () => redraw(root, river(), bar, trail(item, { signClass: found.assessment ? (found.assessment.kind === 'supported' ? 'is-on' : 'is-off') : 'is-open',
-    below: [item.alternative.comparison && h('p.text', h('mark', item.alternative.comparison.quote)), said('claim')],
-    body: [!found.assessment && h('p.said-line', said('claim')), h('p.proposal', item.proposal), h('p.small.faint', `Returned by ${{ claude: AGENTS.claude, codex: AGENTS.codex }[found.agent] ?? 'your agent'}, `, time(found.received, at)), asked,
-      old() ? [topic.partial ? say('A newer search of this topic is not complete. Finish it, then check this result.', { title: 'Finish the search first', actions: go('Open the search', home) }) : say('This topic has newer reports, so this result can no longer be checked. Choose reports from the new search and ask again.', { title: 'Newer reports exist', actions: go('Open the new search', home) }), typed()] : found.assessment ? outcome() : checking()] }))
+    h('div.row-btns', button('Save my check', save, { kind: 'main', disabled: !kind }))))
+  const outcome = () => { const { assessment } = found, made = store.library.ideas.find(raw => raw.id === found.idea_id); return card(DONE[assessment.kind], { kind: 'check' }, h('div.card-pad.stack', h('p', said('you')), h('p', assessment.observation ?? assessment.reason), h('p.small.faint', assessment.source && [assessment.source, ', '], time(found.assessed, at)), mine ? null : typed(), made ? h('div.row-btns', go('Open the idea', `/ideas/${made.id}`, { kind: 'main' }), h('span.soft', { active: 'Not decided yet', saved: 'Saved', dismissed: 'Dismissed', implemented: 'Implemented' }[made.history[0]?.state ?? 'active'])) : assessment.kind === 'supported' ? h('p.soft', 'The idea was removed or joined with another one.') : null)) }
+  // Newer reports exist, so this result can no longer be checked here.
+  const passed = () => { const text = typed(); return [topic.partial ? say('A newer search of this topic is not complete. Finish it, then check this result.', { title: 'Finish the search first', actions: go('Open the search', home) }) : say('This topic has newer reports, so this result can no longer be checked. Choose reports from the new search and ask again.', { title: 'Newer reports exist', actions: go('Open the new search', home) }), text && card('Your text', { kind: 'check' }, h('div.card-pad', text))] }
+  const draw = () => redraw(root, page({ ...head, kind: 'is-check', title: item.title, note: [type(item), h('span.named', badge({}), topic.topic), by(), said('claim')] }, asked,
+    story(item, { below: [said('claim'), item.alternative.comparison && h('blockquote', h('p.text', h('mark', item.alternative.comparison.quote)))], side: old() ? passed() : found.assessment ? outcome() : checking() })))
   draw()
   return root
 }

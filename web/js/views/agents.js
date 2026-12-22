@@ -1,4 +1,4 @@
-import { h, button, go, act, say, time, command, notice, waiting, redraw, focus } from '../ui.js'
+import { h, button, go, act, icon, card, say, time, command, notice, waiting, redraw, focus } from '../ui.js'
 import { get, approve } from '../api.js'
 import { need } from '../state.js'
 import { AGENTS } from '../gates.js'
@@ -31,15 +31,16 @@ export const render = ({ agents }, ctx) => {
     return say(h('span', { class: said && 'mono' }, error.message), { kind: 'alert', title: said ? `The command failed. ${kept} ${name} said:` : sure ? kept : 'NeedHound could not finish.' })
   }
   const stage = (state, name, detail) => h('li', { class: `is-${state}` }, h('span.strong', name), h('span.small', detail))
-  const card = one => {
-    const name = AGENTS[one.agent], start = one.agent, known = one.found != null, out = one.found && one.signed_in === false, old = one.added && one.command_matches === false, off = one.added && !old && one.off
+  const block = one => {
+    const name = AGENTS[one.agent], start = one.agent, known = one.found != null, out = one.found && one.signed_in === false, old = one.added && one.command_matches === false, off = one.added && !old && one.off, ready = one.found && one.added && !old && !off && !out && !one.problem
     const stages = h('ol.stages', { 'aria-label': `${name} setup` },
       stage(!known ? 'never' : one.found ? 'done' : 'stop', 'Installed', !known ? 'Not checked' : one.found ? one.version ? `Version ${one.version}` : 'Version not known' : 'Not found by NeedHound'),
       stage(!one.found || one.signed_in == null ? 'never' : one.signed_in ? 'done' : 'stop', 'Signed in', !one.found ? 'Not checked' : one.signed_in == null ? 'Unknown' : one.signed_in ? METHODS[one.method] ?? 'Yes' : 'Signed out'),
       stage(!one.found || one.added == null ? 'never' : one.taken || old || off ? 'stop' : one.added ? 'done' : 'never', 'Added to its settings', !one.found ? 'Not checked' : one.added == null ? 'Unknown' : one.taken ? 'The name is taken' : old ? 'With an old path' : off ? 'Turned off there' : one.added ? 'Yes' : 'Not yet'),
       stage(one.seen && one.added ? 'done' : 'never', 'Connected to NeedHound', one.seen && one.added ? ['Last ', time(one.seen.at, at)] : one.added && !old && !off ? 'At the first run' : 'Not yet'))
     const doing = verb => working === `${one.agent}-${verb}`
-    return h('section.agent.panel', { id: one.agent, 'aria-label': name }, h('h2', name), stages,
+    const state = !known ? ['Not checked'] : one.found === false ? ['Not found'] : ready ? [one.seen ? 'Connected' : 'Added', 'is-good'] : one.added ? ['Needs attention'] : ['Not connected']
+    return h('section.card.agent', { id: one.agent, 'aria-label': name }, h('header.card-head', icon('terminal'), h('h2', name), h('span.state', { class: state[1] }, state[1] && icon('done', 14), state[0])), stages, h('div.card-pad.stack',
       failed[one.agent] ? failure(one, name) : one.problem && say(h('span', { class: one.problem.said && 'mono' }, one.problem.text), { kind: 'alert', title: one.problem.said ? `The check of ${name} did not finish. ${name} said:` : 'The check did not finish.' }),
       one.found === false && say(`NeedHound looks only where the terminal that started it looks. If ${name} is installed, quit NeedHound and start it from a terminal where ${start} works. Then check again.`),
       out && say(['Sign in there yourself. Run ', h('span.mono', start), ' in a terminal, then check again. NeedHound never sees your account.']),
@@ -49,15 +50,14 @@ export const render = ({ agents }, ctx) => {
       one.taken ? say(['Another server in ', name, ' already uses the name ', h('span.mono', 'needhound'), '. NeedHound does not change it. Rename or remove that server, then check again.'], { kind: 'alert' })
         : old ? [h('p', `NeedHound moved since you added it, so ${name} cannot start it. Repair removes the old entry and adds this one:`), command(one.commands.add), h('div.row-btns', doing('repair') ? waiting('Repairing') : button('Repair', () => change(one, 'repair', 'remove', 'add'), { kind: 'main', name: `Repair ${name}`, title: null }))]
         : one.found && one.added === false ? [h('p', `This command adds NeedHound to your ${name} settings. It calls no model.`), command(one.commands.add), h('div.row-btns', doing('add') ? waiting('Adding') : button(`Add to ${name}`, () => change(one, 'add', 'add'), { kind: 'main' }), h('span.small.faint', 'Or copy it and run it yourself.'))]
-        : one.added ? h('p.small.soft', one.seen ? ['It named itself ', h('span.mono', [one.seen.name, one.seen.version].filter(Boolean).join(' ')), '. '] : null, doing('remove') ? waiting('Removing') : act(`Remove from ${name}`, () => change(one, 'remove', 'remove'))) : null)
+        : one.added ? h('p.small.soft', one.seen ? ['It named itself ', h('span.mono', [one.seen.name, one.seen.version].filter(Boolean).join(' ')), '. '] : null, doing('remove') ? waiting('Removing') : act(`Remove from ${name}`, () => change(one, 'remove', 'remove'))) : null))
   }
   const other = agents[0].commands
-  const draw = () => redraw(root, frame('/settings/agents', h('div.head', h('h1', { tabindex: -1 }, 'Agents'), h('div.push', checking ? waiting('Checking this computer') : button('Check this computer', check, { glyph: 'again', kind: never() ? 'main' : '' }))),
-    h('p.lead', 'Your own Claude Code or Codex does the thinking. You start it, and NeedHound hands it only the text you approve.'),
-    h('p.small.faint', checked() ? ['Last checked ', time(checked(), at), '. '] : 'Not checked yet. ', 'The check runs each program’s version, sign-in and settings commands. They may contact their provider.'),
-    waits && h('div.waits', say(ready() ? `${AGENTS[waits.agent]} knows NeedHound now. Your text for ${waits.name} is not shared yet.` : `Your text for ${waits.name} waits while you connect ${AGENTS[waits.agent]}. Nothing is shared.`, { actions: go('Back to the text', waits.href, { kind: ready() ? 'main' : '', keep: 'back-to-text' }) })),
-    h('div.agents', agents.map(card)),
-    h('section.part', h('h2', 'Another MCP client'), h('p.soft', 'Any client that starts a local MCP server works. Add this command:'), command(other.server), h('details', h('summary.link', 'Show it as settings text'), h('pre.exact', { tabindex: 0 }, JSON.stringify({ mcpServers: { needhound: { command: other.program, args: ['mcp'] } } }, null, 2))))))
+  const draw = () => redraw(root, frame('/settings/agents', { note: 'Your own Claude Code or Codex does the thinking. You start it, and NeedHound hands it only the text you approve.', acts: checking ? waiting('Checking this computer') : button('Check this computer', check, { glyph: 'again', kind: never() ? 'main' : '' }) },
+    waits && say(ready() ? `${AGENTS[waits.agent]} knows NeedHound now. Your text for ${waits.name} is not shared yet.` : `Your text for ${waits.name} waits while you connect ${AGENTS[waits.agent]}. Nothing is shared.`, { actions: go('Back to the text', waits.href, { kind: ready() ? 'main' : '', keep: 'back-to-text' }) }),
+    agents.map(block),
+    h('p.small.faint.after-cards', checked() ? ['Last checked ', time(checked(), at), '. '] : 'Not checked yet. ', 'The check runs each program’s version, sign-in and settings commands. They may contact their provider.'),
+    card('Another MCP client', {}, h('div.card-pad.stack', h('p.soft', 'Any client that starts a local MCP server works. Add this command:'), command(other.server), h('details', h('summary.link', 'Show it as settings text'), h('pre.exact', { tabindex: 0 }, JSON.stringify({ mcpServers: { needhound: { command: other.program, args: ['mcp'] } } }, null, 2)))))))
   draw()
   return root
 }

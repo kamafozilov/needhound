@@ -29,7 +29,7 @@ def held_letter(s):
     s.row()
     s.hold("d", 12)
     s.rest(300)
-    s.see("8 ideas")
+    s.see("8 to decide")
 
 
 @check("Fast letters while the first decision is still being saved")
@@ -39,7 +39,7 @@ def fast_letters(s):
     s.key("d", "d", "s")
     s.rest(1200)
     s.absent("another window")
-    s.see("8 ideas")
+    s.see("8 to decide")
 
 
 @check("Home, End and Z after the first row is gone")
@@ -47,18 +47,18 @@ def list_keys(s):
     names = s.titles()
     s.row()
     s.key("d")
-    s.see("8 ideas")
+    s.see("8 to decide")
     s.key("ArrowDown", "ArrowDown", "Home")
     assert s.focused() == names[1], s.focused()
     s.key("End")
     assert s.focused() == names[-1], s.focused()
     s.key("d")
-    s.see("7 ideas")
+    s.see("7 to decide")
     s.key("i")
-    s.see("6 ideas")
+    s.see("6 to decide")
     for left in (7, 8, 9):
         s.key("z")
-        s.see(f"{left} ideas")
+        s.see(f"{left} to decide")
 
 
 @check("Escape three times when NeedHound has stopped")
@@ -72,6 +72,15 @@ def stopped(s):
     s.network(down=False)
     s.press("Try again")
     expect(s.page.locator("dialog[open]")).to_have_count(0)
+
+
+@check("NeedHound stops while its answer is on the way")
+def half_answer(s):
+    s.page.evaluate("""async () => {
+        globalThis.fetch = async () => new Response('{"version":')
+        await import('/assets/js/api.js').then(m => m.get('/state')).catch(() => {})
+    }""")
+    s.see("NeedHound is not running")
 
 
 @check("Search closes and opens again and again")
@@ -228,7 +237,7 @@ def try_again(s):
     s.see("Saved")
     assert history(s)[0]["state"] == "saved"
     s.open("/library/saved")
-    s.see("Remove from Saved")
+    s.row()
     s.network(faults=["/library/"])
     s.press("Remove from Saved")
     s.see("was not saved")
@@ -295,7 +304,7 @@ def search_more(s):
 @check("A click anywhere in a row opens the idea")
 def row_click(s):
     name = s.titles()[2]
-    s.page.get_by_text("The same timeout appears in 14 runs").first.click()
+    s.page.get_by_text("History groups by test name only").first.click()
     s.see("The gap that remains")
     assert name in s.text("h1"), s.text("h1")
     s.rest()
@@ -343,7 +352,7 @@ def back_to_list(s):
     s.see("The gap that remains")
     s.press("Dismiss")
     s.key("Escape")
-    s.see("8 ideas")
+    s.see("8 to decide")
     s.rest()
     assert s.focused() == name, s.focused()
 

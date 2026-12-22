@@ -119,7 +119,7 @@ def search(s):
     s.go(f"/projects/{s.rivet}")
     s.see("Set a schedule")
     s.go("/")
-    s.see("What was reported")
+    s.see("Newest ideas")
     s.key("Control+k")
     for words in ("Recent", "Go to", "Commands"):
         s.see(words)
@@ -144,7 +144,7 @@ def search(s):
     show(s, "S02.3")
     s.key("Enter")
     s.see("Find a need worth")
-    expect(s.page.get_by_label("Topic")).to_have_value("invoice reminders")
+    expect(s.page.get_by_role("textbox", name="Topic")).to_have_value("invoice reminders")
     assert s.get("/state")["version"] == before and not s.contacted("invoice reminders")
     s.key("Control+k")
     find("учёт смен", "The public search accepts English letters only.")
@@ -188,28 +188,33 @@ def theme_fails(s):
 def home(s):
     decide(s, ideas(s)[WEBHOOK]["id"], "saved")
     s.open("/")
-    s.see("9 ideas")
+    s.see("8 to decide")
     show(s, "S06.1")
-    s.press("For my projects")
-    s.see("6 ideas")
-    s.press("New projects")
-    s.see("3 ideas")
+    s.open("/?for=projects")
+    s.see("6 of 8 ideas")
+    s.open("/?for=new")
+    s.see("2 of 8 ideas")
     with s.library() as db:
         db.execute("UPDATE ideas SET snapshot=json_remove(snapshot, '$.type', '$.audience', '$.summary.need_line', '$.summary.gap_line')")
+    s.open("/ideas")
+    s.see("Audience not recorded")
+    s.see("Not recorded")
+    show(s, "S12.10")
     s.open("/")
-    s.see("Type and audience not recorded")
     show(s, "S06.10")
     for one in ideas(s).values():
         if "analysis" in one:
             decide(s, one["id"], "dismissed", start=len(one["history"]))
     s.open("/?for=new")
-    s.see("No new project ideas")
+    s.see("No idea matches these filters")
     show(s, "S06.5")
+    s.press("Clear filters")
+    s.see("6 ideas")
 
 
 @check("S06.2 Home without a project", empty=True)
 def home_empty(s):
-    s.go("/?for=projects")
+    s.go("/")
     s.see("Where should NeedHound look?")
     show(s, "S06.2")
 
@@ -247,10 +252,12 @@ def home_decided(s):
             close(s, one["id"])
     s.open("/")
     s.see("You decided on every idea")
-    assert re.search(r"Saved\s+2\s+Dismissed\s+4\s+Implemented\s+3\s+Resolved\s+2", s.text()), s.text()
+    assert re.search(r"To decide\s+0\s", s.text()) and re.search(r"Saved\s+2\s", s.text()) and re.search(r"Implemented\s+3\s", s.text()), s.text()
     show(s, "S06.4")
+    s.press("Dismissed ideas")
+    assert re.search(r"To decide\s+Saved\s+2\s+Dismissed\s+4\s+Implemented\s+3\s+Resolved\s+2", s.text()), s.text()
     s.press("Resolved")
-    s.see("also saved")
+    s.see("Also saved")
 
 
 @check("S06.6, S06.7 and S06.8 Results that wait, and new data that never moves the rows")
@@ -258,22 +265,21 @@ def home_waits(s):
     first = s.page.locator(IDEAS).first
     result(s, "a", "Show why a CI cache key changed", later)
     s.returned()
-    s.see("Show 1 update")
-    s.absent("to compare with your ideas")
-    show(s, "S06.8")
+    s.see("1 result to compare")
+    s.absent("Show 1 update")
     expect(first).to_have_text("Explain CI cache misses")
-    s.press("Show 1 update")
-    s.see("1 new result to compare with your ideas")
     show(s, "S06.6")
     with s.window("/updates/" + "a" * 32) as other:
         comparing(other)
         other.press("Separate idea")
         other.see("Show why a CI cache key changed")
     s.returned()
-    s.see("Every new result is compared")
+    s.see("Nothing is waiting")
     s.see("Show 1 update")
+    expect(first).to_have_text("Explain CI cache misses")
+    show(s, "S06.8")
     s.press("Show 1 update")
-    s.see("10 ideas")
+    s.see("10 to decide")
     expect(first).to_have_text("Show why a CI cache key changed")
 
 
@@ -286,40 +292,53 @@ def home_reads(s):
 
     wait("project", s.rivet)
     s.returned()
-    s.see("Show 1 update")
-    s.press("Show 1 update")
-    s.see("1 scheduled read to review")
+    s.see("1 scheduled read")
     wait("discover", "webhook retries")
     s.open("/")
-    s.see("2 scheduled reads to review")
+    s.see("2 scheduled reads")
     show(s, "S06.7")
+    s.press("To review")
+    s.see("Scheduled reads to review")
 
 
 @check("S06.9 300 ideas by keyboard, and back to the same row", many=True)
 def home_many(s):
-    s.see("300 ideas")
+    s.see("273 to decide")
     show(s, "S06.9")
-    s.open("/")
+    s.open("/ideas")
+    s.see("273 ideas")
     s.row()
     s.key("End")
     s.rest(200)
     last = s.focused()
     s.key("ArrowUp", "Enter")
     s.see("The gap that remains")
-    s.see("299 of 300")
+    s.see("272 of 273")
     name = s.text("h1")
     s.key("Escape")
-    s.see("300 ideas")
+    s.see("273 ideas")
     s.rest()
     assert s.focused() == name != last, s.focused()
     s.key("s")
     s.see("Saved")
     s.key("d")
-    s.see("299 ideas")
+    s.see("272 ideas")
     assert s.focused() == last, s.focused()
-    s.page.locator(IDEAS).nth(298).wait_for(state="attached")
+    s.page.locator(IDEAS).nth(271).wait_for(state="attached")
     s.open("/library/saved")
     show(s, "S12.4")
+
+
+@check("A change that arrives while the page still handles an earlier one")
+def two_changes(s):
+    flaky = ideas(s)[FLAKY]["id"]
+    s.page.route("**/api/activity", lambda route: (s.page.wait_for_timeout(1500), route.continue_()))
+    decide(s, CACHE, "dismissed")
+    s.returned()
+    s.rest(700)
+    decide(s, flaky, "implemented")
+    s.see("Dismissed in another window")
+    s.see("Marked as implemented in another window")
 
 
 @check("A decision in one window shows in every other one")
@@ -327,20 +346,20 @@ def two_windows(s):
     with s.window("/") as other, s.window(f"/ideas/{CACHE}") as detail:
         s.row()
         s.key("d")
-        s.see("8 ideas")
+        s.see("8 to decide")
         other.returned()
         other.see("Dismissed in another window")
-        other.see("8 ideas")
+        other.see("8 to decide")
         text = other.text()
         assert text.index("Dismissed in another window") < text.index(WEBHOOK), "The rows moved"
         detail.returned()
         detail.see("This idea changed in another window")
         detail.see("Restore")
         other.press("Undo dismissed in another window for Explain")
-        other.see("9 ideas")
+        other.see("9 to decide")
         s.returned()
         s.see("Restored in another window")
-        s.see("9 ideas")
+        s.see("9 to decide")
     s.open("/library/dismissed")
     s.see("Nothing dismissed")
     s.open("/")
@@ -361,7 +380,7 @@ def removed(s):
     s.forget(CACHE)
     s.returned()
     s.see("Removed in another window")
-    s.see("8 ideas")
+    s.see("8 to decide")
     assert not s.page.get_by_role("button", name=re.compile("^Undo")).count()
 
 
@@ -567,7 +586,7 @@ def revisions(s):
     s.see("It is now its own idea")
     s.see("Show costs to billing admins")
     s.open("/")
-    s.see("10 ideas")
+    s.see("9 to decide")
     s.open("/library/saved")
     assert s.titles() == ["Show why a CI cache key changed"]
 
@@ -587,7 +606,7 @@ def decided_target(s):
     s.see("revision 2")
     s.see("Dismissed")
     s.open("/")
-    s.see("8 ideas")
+    s.see("8 to decide")
     s.open("/updates/" + "a" * 32)
     s.see("That result was already reviewed")
     s.open("/updates/" + "b" * 32)
@@ -628,7 +647,7 @@ def conflict(s, name):
     now = idea(s, target)
     assert now["checks"][0]["source"] and now["revision"] == (2 if name == "Update evidence" else 1)
     s.open("/")
-    s.see("8 ideas")
+    s.see("8 to decide")
     s.absent("webhook retr")
 
 
@@ -692,9 +711,9 @@ def gap(s):
     s.see("Saved")
     show(s, "S11.3")
     s.open("/")
-    s.see("8 ideas")
+    s.see("8 to decide")
     s.open("/library/resolved")
-    s.see("also saved")
+    s.see("Also saved")
     s.see("Rivet 5.2 release notes")
     s.open(f"/ideas/{CACHE}")
     show(s, "S07.6")
@@ -705,7 +724,7 @@ def gap(s):
     s.press("Reopen the gap")
     s.see("Not saved.")
     s.press("Reopen the gap")
-    s.see("The idea is back on Home")
+    s.see("The gap is open again, and so is the idea.")
     assert [one["source"] for one in idea(s)["checks"]] == [None, "Rivet 5.2 release notes"]
     assert [one["state"] for one in idea(s)["history"]] == ["saved"]
 
@@ -766,12 +785,13 @@ def library(s):
         assert len(s.titles()) == total, tab
         show(s, f"S12.1-{tab}")
     s.open("/library/saved")
-    s.see("also resolved")
+    s.see("Also resolved")
     s.press("Remove from Saved")
     s.see("Removed from Saved")
     show(s, "S12.x1")
     s.press("Undo")
-    assert s.page.get_by_role("button", name=re.compile("^Remove from Saved")).count() == 3
+    s.absent("Removed from Saved")
+    assert len(s.titles()) == 3
     s.open("/library/unknown")
     s.see("There is nothing at this address")
     s.open(f"/ideas/{CACHE}/unknown")

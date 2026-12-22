@@ -129,7 +129,7 @@ def first_topic(s):
     s.type("What did you find", "It only replays recorded events.")
     s.press("Save my check")
     s.open("/")
-    s.see("1 idea")
+    s.see("1 to decide")
     s.see("Preview a retry schedule")
 
 
@@ -186,7 +186,7 @@ def comes_back(s):
     s.see("NeedHound is not running")
     s.network(down=False)
     s.press("Try again")
-    expect(s.page.get_by_label("Topic")).to_have_value("my typed words")
+    expect(s.page.get_by_role("textbox", name="Topic")).to_have_value("my typed words")
     s.absent("NeedHound is not running")
 
 
@@ -207,8 +207,8 @@ def too_old(s):
 def remove_project(s):
     s.press("Folio")
     s.see("Results")
-    s.press("Manage")
-    s.see("Manage Folio")
+    s.page.locator("#main").get_by_role("link", name="Settings").click()
+    s.see("If you moved the folder, show the new place.")
     s.press("Remove project")
     s.see("This cannot be undone")
     s.calm()
@@ -216,7 +216,7 @@ def remove_project(s):
     expect(s.page.locator("dialog")).to_have_count(0)
     assert s.focused().startswith("Remove project"), s.focused()
     s.press("Remove project", "Remove project")
-    s.see("Linked projects")
+    s.see("projects linked")
     s.absent("Folio", "#main")
 
 
@@ -232,16 +232,16 @@ def keyboard(s):
     assert s.focused().startswith("A sandbox"), s.focused()
     s.key("d")
     s.see("Dismissed")
-    s.see("8 ideas")
+    s.see("8 to decide")
     assert s.focused().startswith("Group flaky"), s.focused()
     s.key("z")
-    s.see("9 ideas")
+    s.see("9 to decide")
     s.row()
     s.key("Enter")
     s.see("The gap that remains")
     assert s.focused() == RIVET_FIRST, s.focused()
     s.key("Escape")
-    s.see("9 ideas")
+    s.see("9 to decide")
     s.rest()
     assert s.path() == "/" and s.focused() == RIVET_FIRST, s.focused()
     s.key("Control+k")
@@ -258,10 +258,10 @@ def letters(s):
     s.page.get_by_role("link", name="Discover").first.focus()
     s.key("d")
     s.rest(200)
-    s.see("9 ideas")
+    s.see("9 to decide")
     s.open("/discover")
     s.type("Topic", "dismiss")
-    expect(s.page.get_by_label("Topic")).to_have_value("dismiss")
+    expect(s.page.get_by_role("textbox", name="Topic")).to_have_value("dismiss")
 
 
 @check("Every address opens and changes nothing", mock_only=True)
@@ -279,7 +279,7 @@ def addresses(s):
     ]:
         s.open(address)
         assert s.page.locator("h1").count() == 1, address
-        s.absent("trail ends here")
+        s.absent("There is nothing at this address")
         state = s.get("/state")
         assert state["version"] == before and not state["run"], address
     assert len(s.get("/activity")["events"]) == events
@@ -291,20 +291,24 @@ def addresses(s):
 def quick(s):
     """The first rows can be used at once. The rest of a long list may follow, but not much later."""
     limits = (200, 400) if s.engine == "chromium" else (300, 600)
-    places = ["/"] if s.real else ["S06.9", "S12.4"]
+    places = ["/", "/ideas"] if s.real else ["S06.9", "S12.4"]
     for place in places:
         s.open(place) if s.real else s.state(place)
-        first, whole = s.page.evaluate("""async titles => {
+        s.rest(1500)
+        rows = s.page.locator(IDEAS).count()
+        assert rows == 8 if place in ("/", "S06.9") else rows > 250, f"{place} shows {rows} ideas"
+        first, whole = s.page.evaluate("""async ([titles, rows]) => {
             const { go } = await import('/assets/js/router.js'), here = location.pathname + location.search
             const rest = ms => new Promise(done => setTimeout(done, ms)), shown = () => document.querySelectorAll(titles).length
+            const until = async wanted => { for (const end = performance.now() + 5000; shown() < wanted && performance.now() < end;) await rest(1) }
             go('/settings'); await rest(300)
             const start = performance.now(); go(here)
-            while (shown() < 15) await rest(1)
+            await until(Math.min(15, rows))
             await new Promise(done => requestAnimationFrame(() => setTimeout(done)))
             const first = performance.now() - start
-            while (shown() < 300) await rest(1)
+            await until(rows)
             return [first, performance.now() - start]
-        }""", IDEAS)
+        }""", [IDEAS, rows])
         assert first < limits[0] and whole < limits[1], f"{place} took {first:.0f} ms, all rows {whole:.0f} ms"
 
 
@@ -348,16 +352,16 @@ def by_mouse(s):
 
     for row, name in [(1, "Dismiss"), (2, "Dismiss"), (3, "Save"), (4, "Mark as implemented"), (5, "Dismiss")]:
         act(row, name)
-    s.see("5 ideas")
+    s.see("4 to decide")
     act(2, "Undo")
-    s.see("6 ideas")
+    s.see("5 to decide")
     s.open("/library/dismissed")
     s.see("A sandbox for webhook retries")
     s.absent("Group flaky tests by failure")
     s.press("Restore")
     s.see("Undo")
     s.open("/")
-    s.see("7 ideas")
+    s.see("6 to decide")
 
 
 if __name__ == "__main__":

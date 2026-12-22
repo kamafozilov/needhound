@@ -1,6 +1,0 @@
-.ways { display: grid; border: 1.5px solid var(--edge); border-radius: 12px; background: var(--paper); }
-.way { display: grid; gap: var(--s4); padding: var(--s5); }
-.way + .way { border-top: 1.5px solid var(--line); }
-.way-head { display: flex; gap: 14px; align-items: flex-start; }
-.way-head h2 { font-size: var(--t3); }
-.way-head svg { margin-top: 2px; }
