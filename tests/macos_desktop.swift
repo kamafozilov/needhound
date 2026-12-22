@@ -7,10 +7,10 @@ func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
     return value
 }
 
-func find(_ element: AXUIElement, _ identifier: String) -> AXUIElement? {
-    if attribute(element, "AXIdentifier") as? String == identifier { return element }
+func find(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+    if ["AXIdentifier", "AXTitle", "AXDescription"].contains(where: { attribute(element, $0) as? String == name }) { return element }
     for child in attribute(element, "AXChildren") as? [AXUIElement] ?? [] {
-        if let match = find(child, identifier) { return match }
+        if let match = find(child, name) { return match }
     }
     return nil
 }
@@ -43,8 +43,8 @@ case "type":
     for character in arguments[2] { key(0, [], String(character)) }
 case "has", "press":
     let application = AXUIElementCreateApplication(Int32(arguments[2])!)
-    guard let button = find(application, arguments[3]) else { exit(1) }
-    if arguments[1] == "press" { exit(AXUIElementPerformAction(button, "AXPress" as CFString) == .success ? 0 : 1) }
+    guard let element = find(application, arguments[3]) else { exit(1) }
+    if arguments[1] == "press" { exit(AXUIElementPerformAction(element, "AXPress" as CFString) == .success ? 0 : 1) }
 default:
     exit(2)
 }

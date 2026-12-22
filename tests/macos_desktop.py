@@ -35,6 +35,9 @@ def verify(home, helper, shots):
     def windows(title):
         return [(owner, pid) for owner, pid, name in json.loads(desktop("windows")) if name == title]
 
+    def has(pid, name):
+        return subprocess.run([helper, "has", str(pid), name]).returncode == 0
+
     def shot(name):
         output("/usr/sbin/screencapture", "-x", shots / f"{name}.png")
 
@@ -42,9 +45,10 @@ def verify(home, helper, shots):
     printed = output(BINARY, cwd=home, env=env)
     port = int(re.search(r"http://127\.0\.0\.1:(\d+)/", printed).group(1))
     try:
-        [(browser, _)] = until(lambda: windows("Home | NeedHound"), "No browser window shows Home")
+        [(browser, page)] = until(lambda: windows("Home | NeedHound"), "No browser window shows Home")
+        until(lambda: has(page, "Refresh library"), "The browser did not load the controls on Home")
         shot("browser")
-        print(f"Browser: open handed the address to {browser}, which shows Home", flush=True)
+        print(f"Browser: open handed the address to {browser}, which loaded Home", flush=True)
 
         def call(method, path, body=None, headers={}):
             connection = HTTPConnection("127.0.0.1", port, timeout=90)
@@ -67,8 +71,7 @@ def verify(home, helper, shots):
                     [(owner, pid)] = until(lambda: windows("Choose a Folder"), "No folder dialog appeared")
                     assert owner == "osascript"
                     until(lambda: desktop("front").strip() == str(pid), "The dialog has no keyboard focus")
-                    until(lambda: subprocess.run([helper, "has", str(pid), "CancelButton"]).returncode == 0,
-                          "Assistive tools cannot read the dialog")
+                    until(lambda: has(pid, "CancelButton"), "Assistive tools cannot read the dialog")
                     assert call("PUT", "/api/folder", "{}", headers)[0] == 423
                     answer(str(pid))
                     result = until(lambda: reply.done() and reply.result(), "The dialog did not finish", 15)
