@@ -3,66 +3,12 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::time::SystemTime;
 
 use super::{
-    GitHubRevision, Library, Recommendation, Refusal, check_field, check_line,
+    Library, Recommendation, Refusal, check_field, check_line,
     discover::Reply,
     evidence::EvidenceNote,
     runs::{ProjectInput, Review, Source},
 };
 use crate::packet::{Agent, Found, IdeaReply, ItemState, Placed, Record, Submission, Summary};
-
-#[derive(Debug, PartialEq)]
-pub enum Outcome {
-    Recommendation { recommendation: Box<Recommendation> },
-    InsufficientEvidence { reason: String },
-}
-
-#[derive(Debug, PartialEq)]
-pub struct LocalResult {
-    pub project_id: String,
-    pub recorded_at: String,
-    pub idea_id: Option<String>,
-    pub github: Option<GitHubRevision>,
-    pub outcome: Outcome,
-}
-
-fn read(
-    db: &Connection,
-    project: &str,
-    key: Option<&[u8]>,
-    reference: Option<&str>,
-) -> Result<Vec<LocalResult>> {
-    let mut query = db.prepare(
-        "SELECT r.recorded_at, v.idea_id, r.reason, i.snapshot, r.github
-         FROM local_results r JOIN projects p ON p.id = r.project_id
-         LEFT JOIN ideas i ON i.id = r.idea_id AND i.project_id = p.id
-         LEFT JOIN idea_versions v ON v.snapshot_id=r.idea_id
-         WHERE p.scope = 'personal' AND p.id = ?1 AND (?2 IS NULL OR r.fingerprint = ?2)
-           AND (?3 IS NULL OR r.reference = ?3)
-         ORDER BY r.rowid DESC",
-    )?;
-    let mut rows = query.query(params![project, key, reference])?;
-    let mut results = Vec::new();
-    while let Some(row) = rows.next()? {
-        let outcome = match row.get(2)? {
-            Some(reason) => Outcome::InsufficientEvidence { reason },
-            None => Outcome::Recommendation {
-                recommendation: serde_json::from_str(&row.get::<_, String>(3)?)?,
-            },
-        };
-        results.push(LocalResult {
-            project_id: project.to_owned(),
-            recorded_at: row.get(0)?,
-            idea_id: row.get(1)?,
-            github: row
-                .get::<_, Option<String>>(4)?
-                .as_deref()
-                .map(serde_json::from_str)
-                .transpose()?,
-            outcome,
-        });
-    }
-    Ok(results)
-}
 
 impl Library {
     pub fn folder_version(&self, identity: &str) -> Result<Option<(String, i64)>> {
@@ -91,14 +37,6 @@ impl Library {
             .optional()?)
     }
 
-    pub fn results(&self, project: &str) -> Result<Vec<LocalResult>> {
-        read(&self.db, project, None, None)
-    }
-
-    pub fn result_by_reference(&self, project: &str, reference: &str) -> Result<Vec<LocalResult>> {
-        read(&self.db, project, None, Some(reference))
-    }
-
     pub fn recorded(&self, project: &str, fingerprint: &[u8; 32]) -> Result<Option<String>> {
         Ok(self
             .db
@@ -108,90 +46,6 @@ impl Library {
                 |row| row.get(0),
             )
             .optional()?)
-    }
-
-    pub fn record_result<G>(
-        &mut self,
-        project: &str,
-        fingerprint: &[u8; 32],
-        outcome: Outcome,
-        authorize: impl FnOnce() -> Result<G>,
-    ) -> Result<Option<LocalResult>> {
-        self.record_review(project, fingerprint, None, outcome, authorize)
-    }
-
-    pub fn record_review<G>(
-        &mut self,
-        project: &str,
-        fingerprint: &[u8; 32],
-        github: Option<&GitHubRevision>,
-        outcome: Outcome,
-        authorize: impl FnOnce() -> Result<G>,
-    ) -> Result<Option<LocalResult>> {
-        self.record_review_at(
-            project,
-            fingerprint,
-            github,
-            SystemTime::now(),
-            outcome,
-            authorize,
-        )
-    }
-
-    pub fn record_review_at<G>(
-        &mut self,
-        project: &str,
-        fingerprint: &[u8; 32],
-        github: Option<&GitHubRevision>,
-        started: SystemTime,
-        outcome: Outcome,
-        authorize: impl FnOnce() -> Result<G>,
-    ) -> Result<Option<LocalResult>> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        let linked: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM projects p
-             LEFT JOIN local_links l ON l.project_id = p.id
-             LEFT JOIN github_links g ON g.project_id = p.id
-             WHERE p.id = ?1 AND p.scope = 'personal'
-             AND ((?2 IS NULL AND l.project_id IS NOT NULL) OR g.repository_id = ?2))",
-            params![project, github.map(|g| g.repository_id)],
-            |row| row.get(0),
-        )?;
-        ensure!(linked, "Not a linked project");
-        let result = if let Some(existing) = read(&tx, project, Some(fingerprint), None)?.pop() {
-            (existing.outcome == outcome).then_some(existing)
-        } else {
-            let (idea, reason) = match outcome {
-                Outcome::Recommendation { recommendation } => {
-                    let id: String = tx.query_row(
-                        "INSERT INTO ideas (project_id, revision, snapshot) VALUES (?1, 1, ?2) RETURNING id",
-                        params![project, serde_json::to_string(&recommendation)?],
-                        |row| row.get(0),
-                    )?;
-                    (Some(id), None)
-                }
-                Outcome::InsufficientEvidence { reason } => (None, Some(reason)),
-            };
-            tx.execute(
-                "INSERT INTO local_results (project_id, fingerprint, idea_id, reason, github) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![project, fingerprint, idea, reason, github.map(serde_json::to_string).transpose()?],
-            )?;
-            if let Some(id) = &idea {
-                let micros =
-                    i64::try_from(started.duration_since(SystemTime::UNIX_EPOCH)?.as_micros())?;
-                tx.execute(
-                    "INSERT INTO project_observations (snapshot_id, started) VALUES (?1, ?2)",
-                    params![id, micros],
-                )?;
-                super::identity::queue(&tx, &[id], Some(project))?;
-            }
-            read(&tx, project, Some(fingerprint), None)?.pop()
-        };
-        let _grant = authorize()?;
-        tx.commit()?;
-        Ok(result)
     }
 }
 

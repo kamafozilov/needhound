@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{Recommendation, demo};
+use crate::Recommendation;
 
 mod activity;
 mod decisions;
@@ -12,6 +12,8 @@ pub mod discover;
 mod evidence;
 mod identity;
 mod migrate;
+#[doc(hidden)]
+pub mod old_records;
 mod projects;
 mod refusal;
 mod removal;
@@ -27,7 +29,7 @@ pub use identity::{GapCheck, Placement};
 pub use projects::Place;
 pub use refusal::{Refusal, check_field, check_line};
 pub use removal::Removal;
-pub use results::{LocalResult, Outcome, Recorded};
+pub use results::Recorded;
 pub use runs::{Earlier, ProjectInput, Review, Seen, Source};
 pub use settings::{Counts, Settings, Theme};
 pub use text::validate_text;
@@ -37,27 +39,10 @@ use migrate::{RESULTS_V3, SCHEMA_V1};
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Scope {
-    Personal,
-    Sample,
-}
-
-impl Scope {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Personal => "personal",
-            Self::Sample => "sample",
-        }
-    }
-}
-
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Project {
     pub id: String,
     pub name: String,
-    pub scope: Scope,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -108,48 +93,6 @@ impl Library {
             directory: data_dir.to_path_buf(),
             erased: 0,
         })
-    }
-
-    pub fn seed_sample(&mut self) -> Result<()> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let exists: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM projects WHERE scope = 'sample')",
-            [],
-            |r| r.get(0),
-        )?;
-        if !exists {
-            let snapshot = serde_json::to_string(&demo::sample()?)?;
-            let project_id: String = tx.query_row(
-                "INSERT INTO projects (scope, name) VALUES ('sample', 'Rivet') RETURNING id",
-                [],
-                |r| r.get(0),
-            )?;
-            tx.execute(
-                "INSERT INTO ideas (project_id, revision, snapshot) VALUES (?1, 1, ?2)",
-                params![project_id, snapshot],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    pub fn link_folder(&mut self, identity: &str, root: &Path, files: &[&str]) -> Result<String> {
-        self.link(ReadSource::Folder(identity, root), files, None)
-    }
-
-    pub fn link_github(&mut self, source: &GitHubRevision, files: &[&str]) -> Result<String> {
-        self.link(ReadSource::GitHub(source), files, None)
-    }
-
-    pub fn link(
-        &mut self,
-        source: ReadSource<'_>,
-        files: &[&str],
-        read: Option<(Option<i64>, usize)>,
-    ) -> Result<String> {
-        self.save_link(source, files, read, None).map(|(id, _)| id)
     }
 
     pub fn link_review(
@@ -222,15 +165,11 @@ impl Library {
         Ok((id, revision))
     }
 
-    pub fn ideas(&self, scope: Scope) -> Result<Vec<Idea>> {
-        self.read(scope, None, false)
+    pub fn ideas(&self) -> Result<Vec<Idea>> {
+        self.read(false)
     }
 
-    pub fn idea(&self, scope: Scope, id: &str) -> Result<Option<Idea>> {
-        Ok(self.read(scope, Some(id), false)?.pop())
-    }
-
-    fn read(&self, scope: Scope, id: Option<&str>, pending: bool) -> Result<Vec<Idea>> {
+    fn read(&self, pending: bool) -> Result<Vec<Idea>> {
         let mut query = self.db.prepare(
             "SELECT coalesce(v.idea_id, i.id), p.id, p.name, coalesce(v.revision, 0), i.snapshot,
                     coalesce((SELECT state = 'saved' FROM decisions WHERE idea_id = v.idea_id
@@ -239,11 +178,10 @@ impl Library {
              JOIN idea_versions v ON v.snapshot_id=i.id
              LEFT JOIN result_ideas n ON n.idea_id = i.id
              LEFT JOIN local_results r ON r.reference = n.reference AND p.id = r.project_id
-             WHERE p.scope = ?1 AND (?2 IS NULL OR v.idea_id = ?2)
-             AND CASE WHEN ?3 THEN v.idea_id IS NULL ELSE v.is_current END
+             WHERE p.scope = 'personal' AND CASE WHEN ?1 THEN v.idea_id IS NULL ELSE v.is_current END
              ORDER BY i.rowid DESC",
         )?;
-        let mut rows = query.query(params![scope.name(), id, pending])?;
+        let mut rows = query.query([pending])?;
         let mut ideas = Vec::new();
         while let Some(row) = rows.next()? {
             ideas.push(Idea {
@@ -251,7 +189,6 @@ impl Library {
                 project: Project {
                     id: row.get(1)?,
                     name: row.get(2)?,
-                    scope,
                 },
                 revision: row.get(3)?,
                 recommendation: serde_json::from_str(&row.get::<_, String>(4)?)

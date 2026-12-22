@@ -1,4 +1,5 @@
 use super::*;
+use crate::{demo, old_records::Outcome};
 
 pub(super) use migrate::tests::downgrade_to_v12;
 
@@ -29,7 +30,7 @@ fn downgrade_to_v6(db: &Connection) -> Result<()> {
 fn v9_activity_never_invents_reads_or_loses_results_on_interruption() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Library::open(dir.path())?;
-    db.seed_sample()?;
+    old_example(&db.db)?;
     let root = dir.path().join("private-marker").join("tide");
     let project = db.link_folder("identity", &root, &["README.md"])?;
     db.link_folder("empty", &dir.path().join("unused"), &["README.md"])?;
@@ -72,6 +73,34 @@ fn v9_activity_never_invents_reads_or_loses_results_on_interruption() -> Result<
     Ok(())
 }
 
+/// The example that `serve --sample` once stored. It stays in an old library and is never a project or an idea.
+pub(super) fn old_example(db: &Connection) -> Result<(String, String)> {
+    let project: String = db.query_row(
+        "INSERT INTO projects (scope, name) VALUES ('sample', 'Rivet') RETURNING id",
+        [],
+        |r| r.get(0),
+    )?;
+    let idea = db.query_row(
+        "INSERT INTO ideas (project_id, revision, snapshot) VALUES (?1, 1, ?2) RETURNING id",
+        params![project, serde_json::to_string(&demo::sample()?)?],
+        |r| r.get(0),
+    )?;
+    Ok((project, idea))
+}
+
+fn unchanged_example(db: &Library, (project, idea): &(String, String)) -> Result<()> {
+    let row: (String, i64, String) = db.db.query_row(
+        "SELECT project_id, revision, snapshot FROM ideas WHERE id=?1",
+        [idea],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let snapshot = serde_json::to_string(&demo::sample()?)?;
+    assert_eq!(row, (project.clone(), 1, snapshot));
+    let shown = db.personal()?.to_string();
+    assert!(!shown.contains(project.as_str()) && !shown.contains(idea.as_str()));
+    Ok(())
+}
+
 fn change(version: i64, action: &str) -> Change {
     serde_json::from_value(serde_json::json!({
         "revision":1, "version":version, "action":action
@@ -83,8 +112,7 @@ fn change(version: i64, action: &str) -> Change {
 fn v7_notes_are_scoped_append_only_and_independent_of_decisions() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Library::open(dir.path())?;
-    db.seed_sample()?;
-    let sample = db.ideas(Scope::Sample)?.remove(0);
+    let example = old_example(&db.db)?;
     let project = db.link_folder("local", &dir.path().join("private"), &["README.md"])?;
     let other = db.link_folder("other", &dir.path().join("other"), &["README.md"])?;
     let result = db
@@ -112,8 +140,8 @@ fn v7_notes_are_scoped_append_only_and_independent_of_decisions() -> Result<()> 
     };
     for invalid in [
         IdeaTarget {
-            idea_id: sample.id,
-            project_id: Some(sample.project.id),
+            idea_id: example.1,
+            project_id: Some(example.0),
             ..target(0)
         },
         IdeaTarget {
@@ -188,8 +216,7 @@ fn v7_notes_are_scoped_append_only_and_independent_of_decisions() -> Result<()> 
 fn migrating_mixed_bookmarks_keeps_the_original_results_and_decision_order() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut library = Library::open(dir.path())?;
-    library.seed_sample()?;
-    let sample = library.ideas(Scope::Sample)?.remove(0);
+    let example = old_example(&library.db)?;
     let project = library.link_folder("local", &dir.path().join("example"), &["README.md"])?;
     let result = || Outcome::Recommendation {
         recommendation: Box::new(demo::sample().unwrap()),
@@ -207,11 +234,10 @@ fn migrating_mixed_bookmarks_keeps_the_original_results_and_decision_order() -> 
         Placement::Separate,
     )?;
     let second = library.results(&project)?.remove(0);
-    let reference = library.recorded(&project, &[1; 32])?.unwrap();
     downgrade_to_v6(&library.db)?;
     library.db.execute(
         "INSERT INTO decisions VALUES (?1,1),(?2,1),(?3,0)",
-        params![sample.id, id, second.idea_id],
+        params![example.1, id, second.idea_id],
     )?;
     drop(library);
 
@@ -224,7 +250,7 @@ fn migrating_mixed_bookmarks_keeps_the_original_results_and_decision_order() -> 
     assert_eq!(ideas[1]["id"], *id);
     assert_eq!(ideas[1]["history"][0]["state"], "saved");
     assert!(ideas[1]["history"][0]["decided_at"].is_null());
-    assert!(!library.decide(&sample.id, change(1, "dismiss"))?);
+    assert!(!library.decide(&example.1, change(1, "dismiss"))?);
     assert!(!library.decide(id, change(1, "undo"))?);
     assert!(library.decide(id, change(1, "save"))?);
     assert!(library.decide(id, change(1, "dismiss"))?);
@@ -244,7 +270,7 @@ fn migrating_mixed_bookmarks_keeps_the_original_results_and_decision_order() -> 
     assert!(!other.decide(id, change(4, "unsave"))?);
     assert!(other.decide(id, change(4, "restore"))?);
     assert_eq!(library.decision(id)?, "active");
-    assert_eq!(library.decision(&sample.id)?, "saved");
+    assert_eq!(library.decision(&example.1)?, "saved");
     assert_eq!(
         library.personal()?["ideas"][1]["history"]
             .as_array()
@@ -252,7 +278,7 @@ fn migrating_mixed_bookmarks_keeps_the_original_results_and_decision_order() -> 
             .len(),
         5
     );
-    assert_eq!(library.result_by_reference(&project, &reference)?, [first]);
+    assert_eq!(library.results(&project)?, [second, first]);
     Ok(())
 }
 
@@ -388,7 +414,7 @@ fn discover_review_survives_upgrade_refresh_and_conflicting_retries() -> Result<
     let mut db = Library::open(dir.path())?;
     assert_eq!(snapshot(&db)?, original_record);
     assert!(db.decide(&saved, change(0, "save"))?);
-    assert_eq!(db.discover_decision(&a)?.as_deref(), Some("saved"));
+    assert_eq!(db.decision(&saved)?, "saved");
     assert!(
         db.assess("replay", 2, &a, serde_json::from_value(support())?)
             .is_err()
@@ -451,9 +477,8 @@ fn discover_review_survives_upgrade_refresh_and_conflicting_retries() -> Result<
 #[test]
 fn v4_upgrade_keeps_the_library_and_rejects_stale_checkpoints() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let mut library = Library::open(dir.path())?;
-    library.seed_sample()?;
-    let sample = library.ideas(Scope::Sample)?;
+    let library = Library::open(dir.path())?;
+    let example = old_example(&library.db)?;
     downgrade_to_v6(&library.db)?;
     library.db.execute_batch(
         "DROP TABLE discover_analyses; DROP TABLE discover; PRAGMA user_version = 4",
@@ -483,7 +508,7 @@ fn v4_upgrade_keeps_the_library_and_rejects_stale_checkpoints() -> Result<()> {
     assert!(library.search("tools")?.complete.is_none());
     library.checkpoint("tools", search.revision, &collection)?;
     assert!(library.search("tools")?.complete.is_some());
-    assert_eq!(library.ideas(Scope::Sample)?, sample);
+    unchanged_example(&library, &example)?;
     Ok(())
 }
 
@@ -536,7 +561,6 @@ fn v3_upgrade_preserves_old_results_and_separates_repository_identity() -> Resul
     let first = library
         .record_review(&id, &[1; 32], Some(&source), missing(), || Ok(()))?
         .unwrap();
-    let reference = library.recorded(&id, &[1; 32])?.unwrap();
     source.commit = "2".repeat(40);
     source.repository = "example/renamed".into();
     assert_eq!(library.link_github(&source, &files)?, id);
@@ -550,11 +574,10 @@ fn v3_upgrade_preserves_old_results_and_separates_repository_identity() -> Resul
     assert_ne!(other, id);
     drop(library);
     let library = Library::open(dir.path())?;
-    assert!(library.result_by_reference(&other, &reference)?.is_empty());
-    assert_eq!(library.results(&id)?.len(), 2);
-    let matched = library.result_by_reference(&id, &reference)?;
-    assert_eq!(matched.len(), 1);
-    let origin = matched[0].github.as_ref().unwrap();
+    assert!(library.results(&other)?.is_empty());
+    let results = library.results(&id)?;
+    assert_eq!(results.len(), 2);
+    let origin = results[1].github.as_ref().unwrap();
     assert_eq!(origin.repository, "example/tide");
     assert_eq!(origin.commit, "1".repeat(40));
     Ok(())
@@ -566,8 +589,7 @@ fn upgrading_v2_preserves_links_and_records_only_committed_results() -> Result<(
     let mut library = Library::open(dir.path())?;
     let project = library.link_folder("first", &dir.path().join("first"), &["README.md"])?;
     let other = library.link_folder("other", &dir.path().join("other"), &["README.md"])?;
-    library.seed_sample()?;
-    let sample = library.ideas(Scope::Sample)?.pop().unwrap();
+    let example = old_example(&library.db)?;
     downgrade_to_v6(&library.db)?;
     library.db.execute_batch(
         "DROP TABLE discover_analyses; DROP TABLE discover; DROP TABLE github_links; DROP TABLE local_results; PRAGMA user_version = 2",
@@ -583,7 +605,7 @@ fn upgrading_v2_preserves_links_and_records_only_committed_results() -> Result<(
     let key = [1; 32];
     assert!(
         library
-            .record_result(&sample.project.id, &key, outcome(), || Ok(()))
+            .record_result(&example.0, &key, outcome(), || Ok(()))
             .is_err()
     );
     assert!(
@@ -593,16 +615,13 @@ fn upgrading_v2_preserves_links_and_records_only_committed_results() -> Result<(
             })
             .is_err()
     );
-    assert!(library.ideas(Scope::Personal)?.is_empty());
+    assert!(library.ideas()?.is_empty());
     assert!(library.results(&project)?.is_empty());
     let first = library
         .record_result(&project, &key, outcome(), || Ok(()))?
         .unwrap();
     let id = first.idea_id.as_ref().unwrap();
-    assert_eq!(
-        library.idea(Scope::Personal, id)?.unwrap().project.id,
-        project
-    );
+    assert_eq!(library.idea(id)?.unwrap().project.id, project);
     drop(library);
     let mut library = Library::open(dir.path())?;
     let retry = library
@@ -621,19 +640,20 @@ fn upgrading_v2_preserves_links_and_records_only_committed_results() -> Result<(
     assert!(missing.idea_id.is_none());
     assert_eq!(library.results(&project)?, [first]);
     assert_eq!(library.results(&other)?, [missing]);
-    assert_eq!(library.ideas(Scope::Personal)?.len(), 1);
-    assert_eq!(library.ideas(Scope::Sample)?, [sample]);
+    assert_eq!(library.ideas()?.len(), 1);
+    unchanged_example(&library, &example)?;
     Ok(())
 }
 
 #[test]
 fn folder_links_upgrade_an_existing_library_and_preserve_decisions() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let mut library = Library::open(dir.path())?;
-    library.seed_sample()?;
-    let mut sample = library.ideas(Scope::Sample)?.pop().unwrap();
-    library.set_saved(Scope::Sample, &sample.id, 1, true)?;
-    sample.saved = true;
+    let library = Library::open(dir.path())?;
+    let example = old_example(&library.db)?;
+    library.db.execute(
+        "INSERT INTO decisions VALUES (?1, 1, 'saved', NULL)",
+        [&example.1],
+    )?;
     downgrade_to_v6(&library.db)?;
     library.db.execute_batch(
         "DROP TABLE discover_analyses; DROP TABLE discover; DROP TABLE github_links; DROP TABLE local_results; DROP TABLE local_links; PRAGMA user_version = 1",
@@ -642,7 +662,7 @@ fn folder_links_upgrade_an_existing_library_and_preserve_decisions() -> Result<(
     let mut library = Library::open(dir.path())?;
     let path = dir.path().join("Rivet");
     let id = library.link_folder("first", &path, &["README.md"])?;
-    assert_ne!(sample.project.id, id);
+    assert_ne!(example.0, id);
     drop(library);
     let mut library = Library::open(dir.path())?;
     let moved = dir.path().join("Renamed");
@@ -662,8 +682,9 @@ fn folder_links_upgrade_an_existing_library_and_preserve_decisions() -> Result<(
             r#"["package.json"]"#.into()
         )
     );
-    assert_eq!(library.ideas(Scope::Sample)?, [sample]);
-    assert!(library.ideas(Scope::Personal)?.is_empty());
+    unchanged_example(&library, &example)?;
+    assert_eq!(library.decision(&example.1)?, "saved");
+    assert!(library.ideas()?.is_empty());
     Ok(())
 }
 
@@ -688,9 +709,9 @@ fn failed_links_leave_no_project() -> Result<()> {
 }
 
 #[test]
-fn sample_and_personal_projects_can_share_names_and_citation_ids() -> Result<()> {
+fn a_stored_example_cannot_be_opened_or_decided_and_shares_no_text() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let mut library = Library::open(dir.path())?;
+    let library = Library::open(dir.path())?;
     let mut private = demo::sample()?;
     private.reports[0].text = "Private observation".into();
     library.db.execute(
@@ -701,87 +722,77 @@ fn sample_and_personal_projects_can_share_names_and_citation_ids() -> Result<()>
         "INSERT INTO ideas (id, project_id, revision, snapshot) VALUES ('i1', 'p1', 1, ?1)",
         [serde_json::to_string(&private)?],
     )?;
-    library.set_saved(Scope::Personal, "i1", 1, true)?;
-    library.seed_sample()?;
-    let sample = library.ideas(Scope::Sample)?.pop().unwrap();
-    assert_eq!(sample.recommendation, demo::sample()?);
-    assert!(!sample.saved);
-    assert!(library.idea(Scope::Sample, "i1")?.is_none());
-    assert!(library.idea(Scope::Personal, &sample.id)?.is_none());
-    assert!(library.set_saved(Scope::Sample, "i1", 1, false).is_err());
-    assert!(
-        library
-            .set_saved(Scope::Personal, &sample.id, 1, true)
-            .is_err()
-    );
-    assert!(
-        library
-            .set_saved(Scope::Personal, "missing", 1, true)
-            .is_err()
-    );
+    assert!(library.decide("i1", change(0, "save"))?);
+    let example = old_example(&library.db)?;
+    assert!(library.idea(&example.1)?.is_none());
+    assert!(!library.decide(&example.1, change(0, "save"))?);
+    assert!(library.decide("missing", change(0, "save")).is_err());
     drop(library);
 
     let library = Library::open(dir.path())?;
-    assert_eq!(library.ideas(Scope::Sample)?, [sample]);
-    let personal = library.ideas(Scope::Personal)?;
-    assert_eq!(personal.len(), 1);
-    assert_eq!(personal[0].recommendation, private);
-    assert!(personal[0].saved);
+    unchanged_example(&library, &example)?;
+    let ideas = library.ideas()?;
+    assert_eq!(ideas.len(), 1);
+    assert_eq!(ideas[0].recommendation, private);
+    assert!(ideas[0].saved);
     Ok(())
+}
+
+/// A library with one idea.
+fn one_idea(dir: &Path) -> Result<(Library, String)> {
+    let mut library = Library::open(dir)?;
+    let project = library.link_folder("folder", &dir.join("tide"), &["README.md"])?;
+    let result = library.record_result(&project, &[1; 32], found()?, || Ok(()))?;
+    Ok((library, result.unwrap().idea_id.unwrap()))
+}
+
+fn found() -> Result<Outcome> {
+    Ok(Outcome::Recommendation {
+        recommendation: Box::new(demo::sample()?),
+    })
 }
 
 #[test]
 fn a_revised_recommendation_keeps_its_decision_and_rejects_stale_writes() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let mut library = Library::open(dir.path())?;
-    library.seed_sample()?;
-    let mut idea = library.ideas(Scope::Sample)?.pop().unwrap();
-    library.set_saved(Scope::Sample, &idea.id, 1, true)?;
+    let (library, id) = one_idea(dir.path())?;
+    assert!(library.decide(&id, change(0, "save"))?);
+    let mut idea = library.idea(&id)?.unwrap();
     idea.recommendation.summary.title = "Compare cache inputs".into();
     library.db.execute(
         "UPDATE ideas SET snapshot = ?1, revision = 2 WHERE id = ?2",
-        params![serde_json::to_string(&idea.recommendation)?, idea.id],
+        params![serde_json::to_string(&idea.recommendation)?, id],
     )?;
-    assert!(
-        library
-            .set_saved(Scope::Sample, &idea.id, 1, false)
-            .is_err()
-    );
+    assert!(!library.decide(&id, change(1, "unsave"))?);
     idea.revision = 2;
-    idea.saved = true;
-    assert_eq!(library.idea(Scope::Sample, &idea.id)?, Some(idea));
+    assert!(idea.saved);
+    assert_eq!(library.idea(&id)?, Some(idea));
     Ok(())
 }
 
 #[test]
-fn failed_writes_do_not_leave_partial_samples_or_change_a_decision() -> Result<()> {
+fn failed_writes_do_not_leave_partial_results_or_change_a_decision() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let mut library = Library::open(dir.path())?;
+    let (mut library, id) = one_idea(dir.path())?;
+    assert!(library.decide(&id, change(0, "save"))?);
+    let project = library.idea(&id)?.unwrap().project.id;
     library.db.execute_batch(
-        "CREATE TEMP TRIGGER fail_insert BEFORE INSERT ON ideas
+        "CREATE TEMP TRIGGER fail_insert BEFORE INSERT ON project_observations
          BEGIN SELECT RAISE(ABORT, 'interrupted'); END;",
     )?;
-    assert!(library.seed_sample().is_err());
-    let count: i64 = library
+    let failed = library.record_result(&project, &[2; 32], found()?, || Ok(()));
+    assert!(failed.is_err());
+    assert_eq!(library.results(&project)?.len(), 1);
+    let ideas: i64 = library
         .db
-        .query_row("SELECT count(*) FROM projects", [], |r| r.get(0))?;
-    assert_eq!(count, 0);
-    drop(library);
-
-    let mut library = Library::open(dir.path())?;
-    library.seed_sample()?;
-    let idea = library.ideas(Scope::Sample)?.pop().unwrap();
-    library.set_saved(Scope::Sample, &idea.id, 1, true)?;
+        .query_row("SELECT count(*) FROM ideas", [], |r| r.get(0))?;
+    assert_eq!(ideas, 1);
     library.db.pragma_update(None, "query_only", true)?;
-    assert!(
-        library
-            .set_saved(Scope::Sample, &idea.id, 1, false)
-            .is_err()
-    );
+    assert!(library.decide(&id, change(1, "unsave")).is_err());
     drop(library);
 
     let library = Library::open(dir.path())?;
-    assert!(library.idea(Scope::Sample, &idea.id)?.unwrap().saved);
+    assert!(library.idea(&id)?.unwrap().saved);
     Ok(())
 }
 

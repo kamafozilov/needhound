@@ -365,10 +365,6 @@ impl Library {
         )?.query_map(params![now,kind], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn claim_topic(&self, topic: &str, runner_started: i64, now: i64) -> Result<Option<Job>> {
-        self.claim_topic_at(topic, runner_started, || now)
-    }
-
     pub fn claim_topic_at(
         &self,
         topic: &str,
@@ -514,10 +510,6 @@ impl Library {
             )
         };
         self.end_entry(&job.entry(), outcome, text, now)
-    }
-
-    pub fn finish_topic(&self, job: Job, pages: Collection, now: i64) -> Result<()> {
-        self.finish_topic_at(job, pages, || Some(now))
     }
 
     pub fn finish_topic_at(
