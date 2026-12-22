@@ -1,41 +1,62 @@
-# NeedHound on Linux
+# NeedHound packages
 
-This is an unsigned desktop preview, not a hosted service. Tested on x86-64 Ubuntu 24.04.4 (glibc 2.39, Linux 6.1.158+, Chrome 159.0.8154.58). Use a trusted local filesystem, a private home and a desktop browser on the same computer. Project reads and schedules use Linux file identity and safe path resolution, `/proc`, clocks, locking and local peer credentials. No macOS or Windows package.
+A package holds NeedHound for one kind of computer, so that it runs without Rust. There is no release yet, so you build the package yourself or get it from someone you trust. If you have Rust, the [install command](https://github.com/kamafozilov/needhound#install) is easier.
 
-## Install for your user
+| Package | Tested on |
+| --- | --- |
+| `needhound-0.1.0-macos-arm64.tar.gz` | GitHub's hosted Mac, macOS 26, Apple silicon |
+| `needhound-0.1.0-linux-x86_64.tar.gz` | GitHub's hosted Ubuntu 24.04, glibc 2.39 |
 
-Use an archive from a trusted build. Check the SHA-256 against an independently trusted digest. A checksum alone does not authenticate the download. In a new private directory with the archive and its `.sha256` file, run:
+Packages are not signed. A checksum shows that a file arrived complete, not who made it.
+
+## Install
+
+Put the archive and its `.sha256` file in a new folder and open a terminal there.
+
+**On a Mac:**
 
 ```sh
-pkg=needhound-0.1.0-linux-x86_64
-sha256sum -c "$pkg.tar.gz.sha256" &&
-tar -xzf "$pkg.tar.gz" &&
-sh "$pkg/manage.sh" install
+shasum -a 256 -c needhound-0.1.0-macos-arm64.tar.gz.sha256
+tar -xzf needhound-0.1.0-macos-arm64.tar.gz
+sh needhound-0.1.0-macos-arm64/manage.sh install
 ```
 
-Stop on error. Keep the extracted directory for upgrades and removal. The helper uses standard Linux shell tools, never `sudo`. It installs just `~/.local/bin/needhound`, refuses existing files and does not edit your shell or register services. Or run the extracted binary directly. No Rust, Python, Node, database server or account needed.
+**On Linux:**
 
-In each terminal you use:
+```sh
+sha256sum -c needhound-0.1.0-linux-x86_64.tar.gz.sha256
+tar -xzf needhound-0.1.0-linux-x86_64.tar.gz
+sh needhound-0.1.0-linux-x86_64/manage.sh install
+```
+
+Stop if a step reports an error. The last step copies one program to `~/.local/bin/needhound`. It never replaces a file that is already there, asks for no password and changes no settings. Keep the extracted folder. You need it to update or remove NeedHound.
+
+If your terminal does not find `needhound`, add its folder first:
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
-needhound --version
-needhound
 ```
 
-Home starts offline in the background. Run `needhound` again to reopen it, `needhound status` for the address or `needhound stop` to stop it. If `xdg-open` is unavailable, open the printed `http://127.0.0.1:…/` address. Never forward that port. Closing a tab doesn’t stop the app. Nothing starts at login.
+Then run `needhound`. The [README](https://github.com/kamafozilov/needhound#start) explains the rest.
 
-The [README](https://github.com/kamafozilov/needhound#readme) explains how to link a project, search public reports and set a schedule.
+## If macOS blocks it
 
-## Upgrade, recover or remove
+GATEKEEPER
 
-1. Run `needhound stop` before changing versions. The private `~/.needhound` directory holds the SQLite library, including local paths, evidence, decisions, schedules and pending reviews. Treat it as sensitive. Keep the old package. If the directory exists, back up the **whole** directory while stopped:
+## Update
+
+1. Run `needhound stop`. Keep the old extracted folder.
+2. Make a copy of your library:
 
    ```sh
-   backup=$(mktemp -d "$HOME/needhound-backup.XXXXXXXX") &&
-   cp -a "$HOME/.needhound" "$backup/" && printf '%s\n' "$backup"
+   cp -Rp ~/.needhound ~/needhound-backup
    ```
 
-2. Verify and extract the new archive in a fresh directory. From the new package directory run `sh manage.sh upgrade /absolute/path/to/old-package`. This replaces only a binary matching the old package. For an earlier source build, leave it separate and use **install** instead. Check `needhound --version` and open the library before you turn schedules on. The first open upgrades older data to version 13. Check your ideas and Schedule.
-3. If opening fails, stop. Do not edit SQLite or run an older app on upgraded data. To roll back, keep the new library by moving the entire directory to a fresh private location. Restore a **copy** of the stopped pre-upgrade backup to `~/.needhound` with its original owner and private permissions. Switch back to the matching old binary. Later decisions and drafts stay in the set-aside copy. Review restored schedules before you turn them on.
-4. To uninstall, run `sh manage.sh uninstall` from the matching package directory. It removes only the matching installed binary. Reinstall to reopen your data. Neither operation removes the library, backups, original projects, CLI settings or client accounts.
+3. Extract the new archive in a new folder. There, run `sh manage.sh upgrade` with the full path of the old extracted folder. It replaces only the program that came from that folder.
+4. Run `needhound`. The first start brings an older library up to date.
+
+An older NeedHound cannot open a library that a newer one has updated. To go back, stop NeedHound, put your copy back at `~/.needhound` and install the old package. What you decided after the copy is not in it.
+
+## Remove
+
+Run `needhound stop`, then `sh manage.sh uninstall` in the extracted folder. This removes only the program. Your library stays in `~/.needhound` until you delete that folder. If you connected an agent, remove NeedHound under **Settings**, **Agents** first.

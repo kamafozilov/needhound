@@ -14,7 +14,7 @@ Loopback is not authentication. Check the exact Host and port. Require an unpred
 
 The service binds `127.0.0.1` on a port that the OS chooses at the first start. The library keeps that port for the next start, so open tabs and bookmarks still work. If another program has taken it, the OS chooses a new one. The page passes a random session value to the API in a request header, not in a URL or cookie. These checks keep other websites out. They do not protect against untrusted programs running on the same computer.
 
-The [launcher](../src/launcher.rs) starts one background library per private `~/.needhound` on Linux and in the experimental macOS source build. One file lock serializes commands. The child starts a new session and holds a separate lock until shutdown. A relative Unix socket inside the private directory avoids platform path length limits. Both ends check the peer user ID and match parent and child PIDs on startup. Only a live control connection can report the port. That connection and an authenticated `POST /api/quit` can request shutdown. No PID files, saved tokens or login service. A stale socket is removed only with the service lock and a refused connection.
+The [launcher](../src/launcher.rs) starts one background library per private `~/.needhound` on Linux and macOS. It resolves links on the way to the home folder first, because SQLite refuses a library behind a link. `~/.needhound` itself must be a real private folder. One file lock serializes commands. The child starts a new session and holds a separate lock until shutdown. A relative Unix socket inside the private directory avoids platform path length limits. Both ends check the peer user ID and match parent and child PIDs on startup. Only a live control connection can report the port. That connection and an authenticated `POST /api/quit` can request shutdown. No PID files, saved tokens or login service. A stale socket is removed only with the service lock and a refused connection.
 
 Before creating its own locks and pipes, the launcher marks inherited descriptors above standard error close-on-exec using `/proc/self/fd` on Linux or `/dev/fd` on macOS. Neither the background service nor the browser opener keeps a caller’s pipes or locks alive.
 
@@ -212,22 +212,26 @@ uv run --with playwright==1.66.0 tests/runs.py
 
 SQLite refuses links in the library path. Before `cargo +stable test --locked` on a Mac, run `export TMPDIR="$(cd "$TMPDIR" && pwd -P)"` to replace the `/var` alias.
 
-## Linux package
+## Packages
 
-From a clean checkout on native x86-64 Linux with glibc, use stable Rust via rustup, GCC, CMake, Make and Python 3.12. Use the default Cargo target directory and paths without spaces. No cross-compilation. The first build needs the locked crates. Build and verify from the repository root:
+`cargo install --locked --git` is the normal way to install, because it needs no release and no signature. A program that was built on the same Mac has no download mark, so macOS runs it without a question.
+
+From a clean checkout on x86-64 Linux with glibc or on a Mac with Apple silicon, use stable Rust via rustup, a C compiler and Python 3.12 or newer. Use the default Cargo target directory and paths without spaces. No cross-compilation. The first build needs the locked crates. Build and check from the repository root:
 
 ```sh
-python3 packaging/linux.py
+python3 packaging/build.py
 sh tests/package.sh target/needhound-0.1.0-linux-x86_64.tar.gz
 ```
 
-The [builder](../packaging/linux.py) runs `cargo +stable build --release --locked`, remaps build paths and emits a versioned archive and SHA-256 file in `target/`. It packages one executable, the [user instructions](linux.md), shell helper and notices for NeedHound, the typefaces, Rust and the locked Linux dependencies. File order, modes, timestamps and ownership are fixed. Compare checksums with the same toolchain and inputs, not across compiler or system upgrades.
+The [builder](../packaging/build.py) runs `cargo +stable build --release --locked`, remaps build paths and writes a versioned archive and its SHA-256 file to `target/`. The archive holds the program, the [instructions](install.md), a [shell helper](../packaging/manage.sh) and the licences of NeedHound, Rust, every locked dependency, and each typeface and icon set in `web/`. The build fails if a dependency has no licence file. File order, modes, timestamps and ownership are fixed. Compare checksums with the same toolchain and inputs, not across compiler or system upgrades.
 
-The [check](../tests/package.sh) additionally needs Chromium, `uv` and standard GNU shell tools. It verifies the checksum and contents, installs outside the checkout, checks version, help, upgrade, removal, conflicts and reinstall, then runs the desktop check and Home baseline with the installed program. App launches use temporary homes and only the installed binary directory on `PATH`. No agent or live sources required.
+The [check](../tests/package.sh) also needs Chromium and `uv`. It verifies the checksum and contents, installs in a home folder with a space in its path, checks version, help, upgrade, removal, conflicts and reinstall, then runs the desktop check and the Home baseline with the installed program. No agent or live source is needed.
+
+The program is not signed or notarised. That needs a paid Apple developer account.
 
 ## Home quality
 
-With the same Linux build, Chromium and `uv`, run the [top-five check](../tests/home_quality.py) separately:
+With a debug build, Chromium and `uv`, run the [top-five check](../tests/home_quality.py) separately:
 
 ```sh
 uv run --with playwright==1.66.0 python -B tests/home_quality.py
