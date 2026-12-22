@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::discover::Candidate;
 
@@ -59,17 +58,6 @@ pub struct Item {
     pub heading: Option<String>,
     pub text: String,
     pub state: ItemState,
-}
-
-impl Item {
-    /// Stands for the text of a shared item, so that NeedHound recognises it later without keeping it.
-    pub fn fingerprint(&self) -> [u8; 32] {
-        let mut hash = Sha256::new();
-        for part in ["item-v1", &self.file, "\0", &self.text] {
-            hash.update(part);
-        }
-        hash.finalize().into()
-    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]

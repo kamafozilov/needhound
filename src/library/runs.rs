@@ -140,14 +140,8 @@ impl Library {
         if !self.update_run(run)? {
             return Ok(false);
         }
-        if let Source::Project(input) = source {
-            for item in &input.items {
-                tx.execute(
-                    "INSERT INTO shared_items VALUES (?1,?2,?3)
-                     ON CONFLICT DO UPDATE SET shared=excluded.shared",
-                    params![input.id, item.fingerprint(), run.read_at],
-                )?;
-            }
+        if let (Source::Project(input), Some(now)) = (source, run.read_at) {
+            evidence::remember_shared(&tx, &input.id, &input.items, now)?;
         }
         tx.commit()?;
         Ok(true)

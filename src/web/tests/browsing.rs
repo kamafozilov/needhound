@@ -105,7 +105,7 @@ fn tabs_cannot_exchange_or_repeat_repository_approvals() -> Result<()> {
         preview["items"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("CI, cache")
+            .contains("CI cache.")
     );
     assert!(preview["read"].is_string() && !preview.to_string().contains("private-marker"));
     assert_eq!(app.get("/api/projects")[0]["eligible"], true);

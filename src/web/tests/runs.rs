@@ -618,7 +618,10 @@ fn text_leaves_only_after_the_library_recorded_it() -> Result<()> {
         |r| r.get(0),
     )?;
     let shared: i64 = hold.query_row("SELECT count(*) FROM shared_items", [], |r| r.get(0))?;
-    assert_eq!((texts, shared), (0, 2));
+    let count = scene.preview["items"].as_array().unwrap().len();
+    assert_eq!((texts, shared), (0, count as i64));
+    let again = app.preview(&scene.root, &["README.md", "package.json"]);
+    assert_eq!(again["items"][0]["state"], "shared");
     Ok(())
 }
 

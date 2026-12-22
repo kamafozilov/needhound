@@ -28,6 +28,10 @@ jobs:
         if: runner.os == 'macOS'
         run: echo "TMPDIR=$(cd "$TMPDIR" && pwd -P)" >> "$GITHUB_ENV"
       - run: cargo +stable test --locked
+      - name: Check the agent socket against a second account
+        run: cargo +stable test --locked --bin needhound another_account -- --ignored
+      - name: Play an agent against the real app
+        run: python3 tests/agent.py
       - name: Check crash recovery and terminal hangup
         run: python3 tests/terminal.py
       - name: Check the real browser handoff and folder dialog
