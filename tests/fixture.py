@@ -87,8 +87,10 @@ def tab(browser, url, size=(1440, 900), **options):
 
     page.route("**/*", local)
     page.on("pageerror", lambda error: errors.append(str(error)))
+    # Firefox also reports a font that it stopped loading because the page changed.
+    quiet = re.compile("^Failed to load resource|downloadable font: download failed .* status=2152398850 ")
     page.on("console", lambda message: errors.append(message.text)
-            if message.type == "error" and not message.text.startswith("Failed to load resource") else None)
+            if message.type == "error" and not quiet.search(message.text) else None)
     try:
         yield page
         assert not errors, errors

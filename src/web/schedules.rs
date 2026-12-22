@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::{
     approvals::Approvals,
-    error::{BUSY, STALE},
+    error::{BUSY, LOCAL, STALE},
     runner, *,
 };
 use crate::summary;
@@ -127,13 +127,16 @@ pub(super) fn routes(app: &Arc<App>) -> Router {
 async fn list(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     query(&app.clone(), move |db| {
         let mut targets = vec![];
+        let projects = db.projects()?;
         for entry in db.activity()? {
             let schedule = &entry["schedule"];
             let pending = schedule["pending"] == true;
             targets.push(match entry["project_id"].as_str() {
                 Some(id) => {
                     let reviewed = app.schedules.current(db, id);
+                    let project = projects.iter().find(|p| p["id"] == id).ok_or(LOCAL)?;
                     json!({
+                        "mark": project["mark"], "root": project["root"], "state": project["state"],
                         "kind": Kind::Project, "target": id, "name": entry["name"],
                         "source": if entry["github"] == true { "github" } else { "folder" },
                         "schedule": schedule,

@@ -247,6 +247,13 @@ fn a_folder_schedule_reads_only_approved_files_and_waits_for_review() -> Result<
     let listed = app.listed(&id);
     assert_eq!(listed["source"], "folder");
     assert_eq!(listed["eligible"], true);
+    assert_eq!(listed["root"], json!(root));
+    let project = &app.get("/api/projects")[0];
+    assert_eq!(
+        (&listed["mark"], &listed["state"]),
+        (&project["mark"], &project["state"])
+    );
+    assert_eq!(listed["mark"], 0);
     assert_eq!(listed["files"], json!(["README.md"]));
     assert_eq!(listed["schedule"]["mode"], "manual");
     for hours in [1, 12, 25] {
