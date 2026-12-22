@@ -70,10 +70,8 @@ def delete_everything(s):
     s.absent("Rivet")
 
 
-@check("First launch to a project idea", empty=True)
-def first_project(s):
-    empty(s)
-    s.press("Improve a project")
+def project_idea(s):
+    """From "Add a project" to a saved idea for the folder kite, which NeedHound does not know yet."""
     s.see("Add a project")
     if s.real:
         s.type("Or type", str(s.home / "code/kite"))
@@ -102,10 +100,8 @@ def first_project(s):
     s.see("kite" if s.real else "Kite")
 
 
-@check("First launch to a saved Discover idea", empty=True)
-def first_topic(s):
-    empty(s)
-    s.press("Find something new")
+def topic_idea(s):
+    """From the first page of Discover to an idea that the person has checked."""
     s.see("Find a need worth")
     s.type("Topic", "webhook retries")
     s.press("Review the search")
@@ -128,6 +124,20 @@ def first_topic(s):
     s.type("What did you check", "Relaybin docs, version 4")
     s.type("What did you find", "It only replays recorded events.")
     s.press("Save my check")
+
+
+@check("First launch to a project idea", empty=True)
+def first_project(s):
+    empty(s)
+    s.press("Improve a project")
+    project_idea(s)
+
+
+@check("First launch to a saved Discover idea", empty=True)
+def first_topic(s):
+    empty(s)
+    s.press("Find something new")
+    topic_idea(s)
     s.open("/")
     s.see("1 to decide")
     s.see("Preview a retry schedule")
