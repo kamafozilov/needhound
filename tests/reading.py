@@ -477,7 +477,7 @@ def verify(browser, output):
             long(walk)
             repository(walk)
         restart(browser, home, output)
-        for file in (home / ".needhound").iterdir():
+        for file in filter(Path.is_file, (home / ".needhound").iterdir()):
             data = file.read_bytes()
             for text in (b"Run 8421", b"publishes release", b"k3j2h1"):
                 assert text not in data, f"{file.name} holds text that nobody shared"
