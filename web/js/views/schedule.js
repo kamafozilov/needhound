@@ -88,7 +88,7 @@ const overview = ctx => {
 
 const placeOf = consent => {
   const source = consent.project?.scope.source
-  if (!source) return [['Topic', consent.scope.name], ['GitHub query', h('span.mono', consent.scope.query)], ['Ask HN', 'The first 12 public posts. It never receives the topic.'], ['Your IP address', 'Both services see it']]
+  if (!source) return [['Topic', consent.scope.name], ['Sent to GitHub', [h('span.mono', consent.scope.query), ' to api.github.com']], ['Sent for Ask HN', [h('span.mono', consent.scope.words), ' to hn.algolia.com, the search of Hacker News that Algolia runs']], ['Your IP address', 'Both services see it']]
   if (source.kind === 'folder') return [['Folder', h('span.mono', source.root)], ['Files', h('span.mono', consent.project.scope.files.join(', '))], ['Ignore rules', h('span.mono', source.rules.map(rule => rule.name).join(', ') || 'None')], ['Contents', 'Your current files, with edits that are not in Git yet'], ['Network', 'None. No service is contacted']]
   return [['Repository', h('span.mono', source.repository)], ['ID and branch', h('span.mono', `${source.repository_id}, ${source.branch}`)], ['Files', h('span.mono', consent.project.scope.files.join(', '))], ['GitHub', 'It sees your IP address and the repository name']]
 }

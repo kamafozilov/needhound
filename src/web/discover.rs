@@ -1,5 +1,5 @@
 use needhound::{
-    discover::{Assessment, Collection, Page, PublicScope, Search, Unfinished},
+    discover::{ASK_HOST, Assessment, Collection, Page, PublicScope, Search, Unfinished, sent},
     packet::{Placed, TargetKind},
 };
 use serde::Serialize;
@@ -11,7 +11,10 @@ use super::{
     state::{Progress, Stage, Stages},
     *,
 };
-use crate::{discover::collect, public};
+use crate::{
+    discover::collect,
+    public::{self, Endpoint},
+};
 
 struct Discover {
     app: Arc<App>,
@@ -32,7 +35,7 @@ struct Plan {
     topic: String,
     revision: i64,
     retry: bool,
-    ask: bool,
+    ask: Option<String>,
     query: Option<String>,
 }
 
@@ -166,7 +169,7 @@ async fn review(
             Collection::default()
         };
         let plan = Plan {
-            ask: Collection::needs(&pages.ask),
+            ask: Collection::needs(&pages.ask).then_some(scope.words),
             query: Collection::needs(&pages.github).then_some(scope.query),
             topic,
             revision,
@@ -224,18 +227,19 @@ fn begin(app: &App, plan: &Plan) -> ApiResult<(Progress, Collection)> {
     if plan.query.is_some() {
         pages.github = None;
     }
-    if plan.ask {
+    if plan.ask.is_some() {
         pages.ask = None;
     }
-    let out = plan
-        .query
-        .is_some()
-        .then(|| json!({"left":"GitHub", "what":format!("The words “{}”", plan.topic)}));
-    let event = db.begin_search(&plan.topic, plan.revision, &pages, out.as_ref(), app.now())?;
+    let first = match plan.query {
+        Some(_) => "GitHub",
+        None => ASK_HOST,
+    };
+    let out = sent(&plan.topic, &[first]);
+    let event = db.begin_search(&plan.topic, plan.revision, &pages, Some(&out), app.now())?;
     let stage = |needed| if needed { Stage::Waiting } else { Stage::Done };
     let stages = Stages {
         github: stage(plan.query.is_some()),
-        ask: stage(plan.ask),
+        ask: stage(plan.ask.is_some()),
     };
     Ok((app.live.collect(&plan.topic, stages, event, claim), pages))
 }
@@ -248,9 +252,15 @@ fn gather(
     mut pages: Collection,
 ) -> ApiResult<Option<Collection>> {
     let fetch = |endpoint, path: &str| {
+        let db = lock(&app.store);
         if progress.stopped() {
             return Err(public::Error::Unavailable);
         }
+        if matches!(endpoint, Endpoint::Ask) && plan.query.is_some() {
+            db.add_service(progress.event(), &sent(&plan.topic, &["GitHub", ASK_HOST]))
+                .map_err(|_| public::Error::Unavailable)?;
+        }
+        drop(db);
         (app.fetch)(endpoint, path)
     };
     let mut revision = plan.revision + 1;

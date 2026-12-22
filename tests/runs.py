@@ -205,6 +205,7 @@ def gone(s):
     s.shot("S50.7")
     s.open(address)
     s.see("Read the files again first")
+    s.see("A reload, another tab or a restart ends that sooner.")
     s.open("/runs/new?topic=webhook%20retries")
     s.see("Choose reports first")
     s.shot("S50.7b")
@@ -677,12 +678,18 @@ def topic(s):
     assert text.endswith(seen.removeprefix("{")), "The agent read another text"
     returns(agent, read, candidate(read))
     record(s, "One candidate to check", ["S54.4"])
+    ran = s.path()
     s.press("Check the candidate")
     s.press("The gap is real", "The reports come from", "They describe", "The existing solution still")
     s.type("What did you check", "Relaybin docs, version 4")
     s.type("What did you find", "It only replays recorded events.")
     s.press("Save my check")
     s.see("Your check is saved")
+    s.open(ran)
+    s.see("You checked this candidate")
+    s.absent("Check it yourself")
+    s.press("Open your check")
+    s.see("You confirmed this gap")
 
 
 @check("One note on an idea", real_only=True)

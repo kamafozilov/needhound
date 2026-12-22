@@ -1,10 +1,13 @@
-use std::{fs, path::Path};
+use std::{fs, path::Path, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use crate::Recommendation;
+
+/// Longer than most disks stall, and short enough that a person still gets an answer.
+const BUSY: Duration = Duration::from_secs(7);
 
 mod activity;
 mod decisions;
@@ -88,6 +91,8 @@ impl Library {
         db.pragma_update(None, "secure_delete", true)?;
         db.pragma_update(None, "temp_store", "MEMORY")?;
         migrate::initialize(&mut db)?;
+        // The schedules write through their own connection, and a slow disk can hold it for seconds.
+        db.busy_timeout(BUSY)?;
         Ok(Self {
             db,
             directory: data_dir.to_path_buf(),

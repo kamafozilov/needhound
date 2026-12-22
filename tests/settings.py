@@ -235,6 +235,7 @@ def restarted(browser, page, url, home):
     audit(page)  # S61.3
     page.goto(url + "/settings/data")
     expect(page.locator("main").get_by_role("definition")).to_have_count(4)
+    page.wait_for_load_state("networkidle")
     subprocess.check_call([BINARY, "stop"], env={"HOME": home, "PATH": home}, stdout=subprocess.DEVNULL)
     page.get_by_role("link", name="General").click()
     stopped = page.get_by_role("dialog", name="NeedHound is not running")

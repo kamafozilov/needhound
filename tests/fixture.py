@@ -5,7 +5,7 @@ the folder window and the clock. Change it while it runs by writing files in its
 
   mode      complete (default), offline, updated and the other modes in src/web/tests/sources.rs
   hold      while this file exists, GitHub, Ask HN and the folder window do not answer. It can name a part of an
-            address, such as askstories, to hold only those requests
+            address, such as search/issues, to hold only those requests
   commit    "changed" gives example/tide a new commit
   offset    seconds to add to the clock. Approvals and text in memory get older too
   github    private, limited, offline or odd: GitHub gives no file list. broken: a download fails.

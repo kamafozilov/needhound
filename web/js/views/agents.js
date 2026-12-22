@@ -1,6 +1,6 @@
 import { h, button, go, act, icon, card, say, time, command, notice, waiting, redraw, focus } from '../ui.js'
 import { get, approve } from '../api.js'
-import { need } from '../state.js'
+import { need, store, changes } from '../state.js'
 import { AGENTS } from '../gates.js'
 import { draft } from '../draft.js'
 import { frame } from './settings.js'
@@ -15,13 +15,15 @@ export const render = ({ agents }, ctx) => {
   const root = h('div.fill'), waits = ctx.query.get('back') === 'text' && draft.back; let checking = false, working = null, failed = {}
   const ready = () => agents.some(one => one.agent === waits.agent && one.added && !one.off && one.command_matches !== false)
   const never = () => agents.every(one => one.found == null), checked = () => Math.max(0, ...agents.map(one => one.checked ?? 0))
-  const check = async () => { checking = true; draw(); try { agents = await approve('/agents/check'); failed = {} } catch (error) { notice(`The check did not finish. ${error.message}`, { kind: 'alert' }) } checking = false; if (ctx.active()) draw() }
+  // The sidebar shows the same agents.
+  const tell = () => { store.agents = agents; changes.dispatchEvent(new Event('state')) }
+  const check = async () => { checking = true; draw(); try { agents = await approve('/agents/check'); failed = {}; tell() } catch (error) { notice(`The check did not finish. ${error.message}`, { kind: 'alert' }) } checking = false; if (ctx.active()) draw() }
   // Repair is a removal and an addition. If it stops half way, the card shows what is true now.
   const change = async (one, verb, ...steps) => {
     working = `${one.agent}-${verb}`; delete failed[one.agent]; draw()
     try { for (const step of steps) agents = await approve(`/agents/${one.agent}/${step}`, { command: one.commands[step] }) }
     catch (error) { failed[one.agent] = { verb, error }; try { agents = await get('/agents') } catch {} }
-    working = null; if (!ctx.active()) return
+    working = null; tell(); if (!ctx.active()) return
     draw(); if (failed[one.agent]) focus(root.querySelector(`#${one.agent} .say.is-alert`)); else notice(verb === 'remove' ? `NeedHound was removed from ${AGENTS[one.agent]}.` : `${AGENTS[one.agent]} knows NeedHound now. Start a new session there to use it.`)
   }
   ctx.changed = async () => { if (checking || working) return; const now = await get('/agents'); if (!ctx.active() || checking || working) return; agents = now; draw() }
