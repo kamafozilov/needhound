@@ -133,10 +133,10 @@ pub(super) fn with_clock(
             store.clone(),
             Box::new(move |endpoint, path| fetch(endpoint, path)),
         ))
-        .merge(super::schedules::routes(schedules));
+        .merge(super::schedules::routes(schedules.clone()));
     let api = library_api(store.clone())
         .nest("/public", public)
-        .merge(folder::routes(store, directory, picker));
+        .merge(folder::routes(store, directory, picker, schedules));
     let nav = include_str!("../../web/public-nav.html");
     let home = include_str!("../../web/library.html")
         .replace("{{access}}", "")

@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     github::tests::{UPDATED, logged, scheduled},
     web::{
-        browsing::with_clock,
+        browsing::{folder::Picker, with_clock},
         runner,
         schedules::{Run, work},
     },
@@ -10,7 +10,9 @@ use crate::{
 use needhound::{GitHubRevision, ReadSource, schedule::Mode};
 use serde_json::json;
 use std::{
+    fs,
     io::{BufRead, BufReader},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicBool, AtomicI64, Ordering},
     time::{Duration, Instant},
@@ -34,6 +36,22 @@ struct Fixture {
 
 impl Fixture {
     fn new(db: Library) -> Result<Self> {
+        Self::with_picker(db, Box::new(|| panic!("unexpected folder dialog")))
+    }
+
+    fn with_folder(db: Library, root: &Path) -> Result<Self> {
+        let root = root.to_owned();
+        Self::with_picker(
+            db,
+            Box::new(move || {
+                let mut picker = tokio::process::Command::new("/usr/bin/printf");
+                picker.arg("%s/\n").arg(&root);
+                picker
+            }),
+        )
+    }
+
+    fn with_picker(db: Library, picker: Picker) -> Result<Self> {
         let calls = Calls::default();
         let clock = Arc::new(AtomicI64::new(START));
         let updated = Arc::new(AtomicBool::new(false));
@@ -66,7 +84,7 @@ impl Fixture {
             db,
             select,
             fetch,
-            Box::new(|| panic!("unexpected folder dialog")),
+            picker,
             Arc::new(move || time.load(Ordering::SeqCst)),
         )?;
         let session = token(&app);
@@ -142,6 +160,27 @@ impl Fixture {
             StatusCode::OK,
         );
         preview["project_id"].as_str().unwrap().to_owned()
+    }
+
+    fn folder(&self, files: &[&str]) -> String {
+        let plan = self.call("PUT", "/api/folder", json!({}), StatusCode::OK);
+        let preview = self.call(
+            "POST",
+            "/api/folder",
+            json!({"nonce":plan["nonce"],"files":files}),
+            StatusCode::OK,
+        );
+        preview["project_id"].as_str().unwrap().to_owned()
+    }
+
+    fn listed(&self, id: &str) -> Value {
+        self.state()["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["target"] == id)
+            .unwrap()
+            .clone()
     }
 
     fn offer(&self, kind: &str, target: &str, version: i64, status: StatusCode) -> Value {
@@ -309,7 +348,7 @@ fn schedule_offers_are_one_use_versioned_and_bound_to_this_launch() -> Result<()
 }
 
 #[test]
-fn browser_runner_skips_missed_and_busy_slots_and_leaves_folders_alone() -> Result<()> {
+fn browser_runner_skips_missed_and_busy_slots_and_pauses_an_unlinked_folder() -> Result<()> {
     let dir = private()?;
     let app = Fixture::new(Library::open(dir.path())?)?;
     app.search();
@@ -328,9 +367,8 @@ fn browser_runner_skips_missed_and_busy_slots_and_leaves_folders_alone() -> Resu
         ],
     )?;
     assert!(
-        db.due_projects_from(START + SLOT, &["git_hub"])?
-            .iter()
-            .all(|t| t == &id)
+        db.due_projects(START + SLOT)?
+            .contains(&"folder-marker".to_owned())
     );
     let history = db.github_history()?;
     let revision = GitHubRevision {
@@ -353,11 +391,11 @@ fn browser_runner_skips_missed_and_busy_slots_and_leaves_folders_alone() -> Resu
     });
     assert_eq!(app.calls(), before + 13);
     assert_eq!(app.runner(false), json!({"active":false}));
-    assert_eq!(status(&db, "project", "folder-marker"), None);
-    assert!(
-        db.due_projects(START + SLOT)?
-            .contains(&"folder-marker".to_owned())
+    assert_eq!(
+        status(&db, "project", "folder-marker").as_deref(),
+        Some("Scope changed. Review again")
     );
+    assert!(db.due_projects(START + SLOT)?.is_empty());
     drop(lock);
     let missed = START + 2 * SLOT + 40;
     app.remote.store(true, Ordering::SeqCst);
@@ -407,6 +445,176 @@ fn browser_runner_skips_missed_and_busy_slots_and_leaves_folders_alone() -> Resu
     assert!(!db.schedule(TOPIC)?.pending);
     assert_eq!(db.search(TOPIC)?.revision, revision + 1);
     assert_eq!(app.calls(), calls);
+    Ok(())
+}
+
+fn tide(dir: &Path) -> Result<PathBuf> {
+    let root = dir.canonicalize()?.join("tide");
+    fs::create_dir(&root)?;
+    fs::write(root.join("README.md"), "Testing private-marker")?;
+    fs::write(root.join("package.json"), "{}")?;
+    fs::write(root.join(".gitignore"), "Cargo.toml\n# private-marker")?;
+    Ok(root)
+}
+
+#[test]
+fn a_folder_schedule_reads_only_approved_files_and_waits_for_review() -> Result<()> {
+    let dir = private()?;
+    let data = private()?;
+    let root = tide(dir.path())?;
+    let app = Fixture::with_folder(Library::open(data.path())?, &root)?;
+    let id = app.folder(&["README.md"]);
+    let listed = app.listed(&id);
+    assert_eq!(listed["source"], "folder");
+    assert_eq!(listed["eligible"], true);
+    assert_eq!(listed["files"], json!(["README.md"]));
+    assert_eq!(listed["schedule"]["mode"], "manual");
+    for hours in [1, 12, 25] {
+        app.call(
+            "PUT",
+            &format!("{SCHEDULE}/review"),
+            json!({"kind":"project","target":id,"version":0,"hours":hours}),
+            StatusCode::CONFLICT,
+        );
+    }
+    let stale = app.offer("project", &id, 0, StatusCode::OK);
+    app.folder(&["README.md"]);
+    app.enable(&stale, StatusCode::CONFLICT);
+    let offer = app.offer("project", &id, 0, StatusCode::OK);
+    let scope = &offer["consent"]["project"]["scope"];
+    assert_eq!(scope["files"], json!(["README.md"]));
+    assert_eq!(scope["source"]["root"], json!(root));
+    assert_eq!(scope["source"]["rules"][0]["name"], ".gitignore");
+    assert!(!offer.to_string().contains("private-marker"));
+    app.enable(&offer, StatusCode::OK);
+    app.enable(&offer, StatusCode::CONFLICT);
+    let other = Fixture::new(Library::open(data.path())?)?;
+    assert_eq!(other.listed(&id)["eligible"], false);
+    assert_eq!(other.state()["runner"]["active"], false);
+    other.offer("project", &id, 1, StatusCode::CONFLICT);
+
+    let db = Library::open(data.path())?;
+    fs::write(root.join("README.md"), "Deployment private-marker")?;
+    #[cfg(target_os = "linux")]
+    let watch = {
+        use rustix::fs::inotify;
+        let watch = inotify::init(inotify::CreateFlags::NONBLOCK)?;
+        inotify::add_watch(&watch, &root, inotify::WatchFlags::ACCESS)?;
+        watch
+    };
+    app.clock.store(START + SLOT, Ordering::SeqCst);
+    assert_eq!(status(&db, "project", &id), None);
+    app.clock.store(START, Ordering::SeqCst);
+    app.runner(true);
+    app.clock.store(START + SLOT, Ordering::SeqCst);
+    until("a scheduled folder read", || {
+        db.project_schedule(&id).unwrap().pending
+    });
+    app.runner(false);
+    #[cfg(target_os = "linux")]
+    {
+        let mut buf = [std::mem::MaybeUninit::uninit(); 1024];
+        let mut events = rustix::fs::inotify::Reader::new(&watch, &mut buf);
+        for name in [c".gitignore", c"README.md"] {
+            assert_eq!(events.next()?.file_name().unwrap(), name);
+        }
+        assert!(matches!(events.next(), Err(rustix::io::Errno::WOULDBLOCK)));
+    }
+    let plan = app.call("PUT", "/api/folder", json!({}), StatusCode::OK);
+    app.call(
+        "POST",
+        "/api/folder",
+        json!({"nonce":plan["nonce"],"files":["README.md"]}),
+        StatusCode::LOCKED,
+    );
+    let listed = app.listed(&id);
+    assert_eq!(listed["eligible"], false);
+    let ticket = app.call(
+        "PUT",
+        &format!("{SCHEDULE}/pending"),
+        json!({"kind":"project","target":id,"version":listed["schedule"]["version"]}),
+        StatusCode::OK,
+    );
+    assert_eq!(ticket["view"]["root"], json!(root));
+    assert_eq!(ticket["view"]["repository"], Value::Null);
+    assert_eq!(ticket["view"]["files"], json!(["README.md"]));
+    assert!(ticket["view"]["facts"].to_string().contains("Deployment"));
+    assert!(!ticket.to_string().contains("private-marker"));
+    let summary = app.call(
+        "POST",
+        &format!("{SCHEDULE}/pending"),
+        json!({"kind":"project","target":id,"nonce":ticket["nonce"],"keep":true}),
+        StatusCode::OK,
+    );
+    assert_eq!(summary["github"], Value::Null);
+    assert_eq!(summary["snapshot"]["used"], json!(["README.md"]));
+    assert_eq!(app.listed(&id)["eligible"], true);
+
+    fs::write(root.join("README.md"), "Usage")?;
+    app.clock.store(START + 2 * SLOT + 40, Ordering::SeqCst);
+    runner::project_tick(&db, START, |_| panic!(), || START + 2 * SLOT + 40, || false)?;
+    assert_eq!(
+        status(&db, "project", &id).as_deref(),
+        Some("Missed interval")
+    );
+    assert!(!db.project_schedule(&id)?.pending);
+    assert_eq!(app.calls() + other.calls(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_changed_folder_pauses_and_needs_a_new_review() -> Result<()> {
+    for change in ["root", "rules", "extra", "ancestor", "link", "missing"] {
+        let dir = private()?;
+        let data = private()?;
+        let root = tide(dir.path())?;
+        let app = Fixture::with_folder(Library::open(data.path())?, &root)?;
+        let id = app.folder(&["README.md"]);
+        app.enable(
+            &app.offer("project", &id, 0, StatusCode::OK),
+            StatusCode::OK,
+        );
+        let outside = dir.path().join("outside");
+        match change {
+            "root" => {
+                fs::rename(&root, &outside)?;
+                tide(dir.path())?;
+            }
+            "rules" => fs::write(root.join(".gitignore"), "package.json")?,
+            "extra" => fs::write(root.join(".ignore"), "package.json")?,
+            "ancestor" => fs::write(dir.path().join(".gitignore"), "package.json")?,
+            "link" => {
+                fs::write(&outside, "Deployment")?;
+                fs::remove_file(root.join("README.md"))?;
+                std::os::unix::fs::symlink(&outside, root.join("README.md"))?;
+            }
+            _ => fs::remove_file(root.join("README.md"))?,
+        }
+        let db = Library::open(data.path())?;
+        let due = START + SLOT;
+        runner::project_tick(&db, START, |_| panic!(), || due, || false)?;
+        app.clock.store(due, Ordering::SeqCst);
+        let listed = app.listed(&id);
+        assert_eq!(listed["schedule"]["mode"], "manual", "{change}");
+        assert_eq!(listed["schedule"]["pending"], false, "{change}");
+        assert_eq!(listed["eligible"], false, "{change}");
+        assert!(
+            listed["schedule"]["status"]
+                .as_str()
+                .unwrap()
+                .starts_with("Paused. "),
+            "{change}"
+        );
+        let version = listed["schedule"]["version"].as_i64().unwrap();
+        app.offer("project", &id, version, StatusCode::CONFLICT);
+        if change == "rules" {
+            assert_eq!(app.folder(&["README.md"]), id);
+            app.enable(
+                &app.offer("project", &id, version, StatusCode::OK),
+                StatusCode::OK,
+            );
+        }
+    }
     Ok(())
 }
 
@@ -608,7 +816,12 @@ fn serve_fixture() -> Result<()> {
         db,
         select,
         fetch,
-        Box::new(|| panic!("unexpected folder dialog")),
+        Box::new(|| {
+            let mut picker = tokio::process::Command::new("/bin/sh");
+            picker.args(["-c", r#"printf '%s/Demo project/\n' "$PWD""#]);
+            picker.current_dir(std::env::current_dir().unwrap());
+            picker
+        }),
         Arc::new(clock),
     )?;
     listen(socket, app)

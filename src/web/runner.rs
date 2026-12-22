@@ -1,9 +1,7 @@
 use super::*;
-#[cfg(target_os = "linux")]
-use crate::local;
 use crate::{
     discover::{Fetch, collect},
-    github, public,
+    github, local, public,
 };
 use jiff::Timestamp;
 use needhound::{
@@ -135,7 +133,6 @@ pub(super) fn topic_tick(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 pub(super) fn project_tick(
     db: &Library,
     started: i64,
@@ -143,22 +140,7 @@ pub(super) fn project_tick(
     clock: impl Fn() -> i64,
     interrupted: impl Fn() -> bool,
 ) -> Result<()> {
-    sources_tick(db, None, started, target, clock, interrupted)
-}
-
-pub(super) fn sources_tick(
-    db: &Library,
-    kinds: Option<&[&str]>,
-    started: i64,
-    target: impl Fn(&str) -> Result<github::Target>,
-    clock: impl Fn() -> i64,
-    interrupted: impl Fn() -> bool,
-) -> Result<()> {
-    let due = match kinds {
-        Some(kinds) => db.due_projects_from(clock(), kinds)?,
-        None => db.due_projects(clock())?,
-    };
-    for id in due {
+    for id in db.due_projects(clock())? {
         if interrupted() {
             break;
         }
@@ -190,16 +172,16 @@ fn read(
 ) -> Result<(ProjectDraft, [u8; 32]), &'static str> {
     let started = SystemTime::now();
     let (snapshot, commit) = match &scope.source {
-        #[cfg(target_os = "linux")]
         ProjectSource::Folder {
             root,
             identity,
             rules,
         } => {
-            let changed = "Check the folder, selected files and project ignore rules";
+            let changed =
+                "The folder, approved files or ignore rules changed. Review the folder again";
             let review = local::Review::prepare(root).map_err(|_| changed)?;
-            if &review.identity != identity {
-                return Err("Folder identity changed");
+            if &review.root != root || &review.identity != identity {
+                return Err("This is not the approved folder. Review the folder again");
             }
             let snapshot = review
                 .read_checked(&scope.files, Some(rules), allowed)
@@ -220,8 +202,6 @@ fn read(
                 .map_err(failure)?;
             (snapshot, Some(review.github.commit))
         }
-        #[cfg(not(target_os = "linux"))]
-        ProjectSource::Folder { .. } => return Err("Folder schedules need the Linux runner"),
     };
     if snapshot.used != scope.files {
         return Err("Selected files are ignored or invalid");

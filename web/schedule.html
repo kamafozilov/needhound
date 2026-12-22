@@ -29,7 +29,7 @@
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 9a8.5 8.5 0 1 0 .4 5M20 4v5h-5"/></svg>
       </button>
     </header>
-    <p id="intro">Choose a mode for each public topic and for repositories you read in this launch. Manual is the default. The runner is off on every launch and collects only while it is on.</p>
+    <p id="intro">Choose a mode for each public topic and for folders and repositories you read in this launch. Manual is the default. The runner is off on every launch and collects only while it is on.</p>
     <p id="status" role="status">Loading schedules...</p>
     <section id="ready" hidden>
       <div class="context"><h3 id="ready-title">Ready to review</h3><span>Nothing is shared or sent to an agent</span></div>
@@ -41,7 +41,7 @@
     </section>
     <section id="schedule-rules">
       <h4>How Review first works here</h4>
-      <p>Each run reads only the approved public scope and waits here for your review. No agent or model request.</p>
+      <p>Each run reads only the approved scope and waits here for your review. No agent or model request.</p>
       <p>Missed times are skipped, not replayed. A busy target or a stopped runner skips the slot. Keep the computer awake and NeedHound running. Closing this tab does not stop the runner. Stop runner or needhound stop does.</p>
     </section>
   </main>
@@ -65,7 +65,7 @@
         <h3 class="schedule-topic"></h3>
         <p class="accent" id="first-run"></p>
         <div id="review-sources"></div>
-        <div class="privacy">Each contacted service sees your IP address. No sign-in or project data. New evidence waits here for review. No agent or model request. Sharing and possible costs are separate.</div>
+        <div class="privacy"><span id="review-network">Each contacted service sees your IP address. No sign-in or project data. </span>New evidence waits here for review. No agent or model request. Sharing and possible costs are separate.</div>
       </div>
       <div id="schedule-draft">
         <h3 class="schedule-topic"></h3>
