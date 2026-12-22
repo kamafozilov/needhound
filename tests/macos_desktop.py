@@ -79,11 +79,11 @@ def verify(home, helper, shots):
         def choose(pid):
             shot("dialog")
             desktop("go-to")
-            time.sleep(1)
+            time.sleep(2)
             desktop("type", str(project))
-            time.sleep(1)
+            time.sleep(2)
             desktop("return")
-            time.sleep(1)
+            time.sleep(2)
             shot("chosen")
             desktop("press", pid, "OKButton")
 

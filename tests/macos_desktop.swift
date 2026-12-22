@@ -43,8 +43,15 @@ case "go-to":
 case "type":
     for character in arguments[2] { key(0, [], String(character)) }
 case "press":
-    guard let button = find(AXUIElementCreateApplication(Int32(arguments[2])!), arguments[3]) else { exit(3) }
-    exit(AXUIElementPerformAction(button, "AXPress" as CFString) == .success ? 0 : 4)
+    let application = AXUIElementCreateApplication(Int32(arguments[2])!)
+    let deadline = Date(timeIntervalSinceNow: 20)
+    while Date() < deadline {
+        if let button = find(application, arguments[3]),
+            AXUIElementPerformAction(button, "AXPress" as CFString) == .success
+        { exit(0) }
+        usleep(200_000)
+    }
+    exit(3)
 default:
     exit(2)
 }
