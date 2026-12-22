@@ -23,7 +23,7 @@ const latestOf = (items, word) => { const last = items.map(item => item.decided)
 
 export const render = ({ log }, ctx) => {
   const root = h('div.fill')
-  let events = log?.events ?? [], fresh = 0
+  let { events } = log, fresh = 0
   const items = ideas().filter(waits).sort(newest(item => item.updated)), shown = items.slice(0, NEWEST), heading = h('span.card-note', { role: 'status' })
   const known = new Set(items.map(item => item.id)), compares = new Set(store.library.pending.map(one => one.snapshot)), plans = new Set(store.schedule.targets.filter(one => one.schedule.pending).map(one => one.target))
   from('Home', '/', items)
