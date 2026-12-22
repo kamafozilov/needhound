@@ -60,7 +60,7 @@ class Walk:
 
     def again(self):
         self.press("Look again")
-        expect(self.page.locator(".say.is-alert")).to_have_count(0)
+        expect(self.button("Look again")).to_have_count(0)
 
     def path(self, path):
         self.open("/add/folder")
