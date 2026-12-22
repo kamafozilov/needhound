@@ -247,7 +247,7 @@ def addresses(s):
     ]:
         s.open(address)
         assert s.page.locator("h1").count() == 1, address
-        s.absent("trail ends here")
+        s.absent("There is nothing at this address")
         state = s.get("/state")
         assert state["version"] == before and not state["run"], address
     assert len(s.get("/activity")["events"]) == events

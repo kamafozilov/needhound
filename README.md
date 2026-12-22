@@ -52,8 +52,8 @@ A moved folder, a missing file or a changed ignore rule pauses a schedule. Read 
 
 ## Decide
 
-- **Save** keeps an idea on Home and in the Library. **Dismiss** and **Mark as implemented** move it to the Library only. **Undo** returns to the last decision. None of them changes your files.
-- A result that may match an idea you have waits under **new results to compare**. You decide whether it is the same need. Both choices are permanent.
+- **Save** adds an idea to **Saved** and keeps it on Home. **Dismiss** and **Mark as implemented** take it off Home and move it to a tab with the same name in **Ideas**. **Undo** returns to the last decision. None of them changes your files.
+- A result that may match an idea you have waits under **To review** on Home. You decide whether it is the same need. Both choices are permanent.
 - If an upstream fix closes the gap, record its source on the idea. It moves to **Resolved** and keeps your decision.
 
 ## Where we're headed
