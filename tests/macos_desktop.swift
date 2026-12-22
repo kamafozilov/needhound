@@ -36,12 +36,6 @@ case "front":
     print(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0)
 case "escape":
     key(53)
-case "click":
-    let at = CGPoint(x: 600, y: 107)
-    for kind in [CGEventType.leftMouseDown, .leftMouseUp] {
-        CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: .left)!.post(tap: .cghidEventTap)
-        usleep(50_000)
-    }
 case "return":
     key(36)
 case "go-to":

@@ -65,8 +65,7 @@ def verify(home, helper, shots):
                 try:
                     [(owner, pid)] = until(lambda: windows("Choose a Folder"), "No folder dialog appeared")
                     assert owner == "osascript"
-                    time.sleep(1)
-                    print("dialog", pid, "front", desktop("front").strip(), flush=True)
+                    until(lambda: desktop("front").strip() == str(pid), "The dialog has no keyboard focus")
                     assert call("PUT", "/api/folder", "{}", headers)[0] == 423
                     answer(str(pid))
                     result = until(lambda: reply.done() and reply.result(), "The dialog did not finish", 15)
@@ -80,24 +79,21 @@ def verify(home, helper, shots):
         def choose(pid):
             shot("dialog")
             desktop("go-to")
-            time.sleep(2)
+            time.sleep(1)
             desktop("type", str(project))
-            time.sleep(2)
-            shot("typed")
+            time.sleep(1)
             desktop("return")
-            time.sleep(2)
-            shot("selected")
+            time.sleep(1)
+            shot("chosen")
             desktop("press", pid, "OKButton")
 
-        def attempt(name, answer):
-            try:
-                print(name, dialog(answer), flush=True)
-            except Exception as error:
-                print(name, "FAILED", repr(error), flush=True)
-
-        attempt("cancel", lambda pid: desktop("press", pid, "CancelButton"))
-        attempt("escape", lambda pid: desktop("escape"))
-        attempt("choose", choose)
+        for answer in [lambda pid: desktop("press", pid, "CancelButton"), lambda _: desktop("escape")]:
+            assert dialog(answer) == (200, "null")
+        status, body = dialog(choose)
+        review = json.loads(body)
+        assert (status, review["root"]) == (200, str(project)), body
+        assert [source["name"] for source in review["sources"]] == ["README.md"]
+        print("Folder dialog: focus, one at a time, Cancel, Escape and a chosen project passed")
     finally:
         output(BINARY, "stop", cwd=home, env=env)
 
