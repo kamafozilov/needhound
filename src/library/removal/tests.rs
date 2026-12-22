@@ -222,6 +222,8 @@ fn a_removed_project_is_in_no_table_and_not_in_the_raw_file() -> Result<()> {
     assert!(db.removal(&what)?.is_none());
     let again = db.remove(&what).unwrap_err();
     assert_eq!(again.downcast_ref::<Refusal>(), Some(&Refusal::NotFound));
+    let target = (crate::packet::TargetKind::Project, "birinchi");
+    assert!(db.begin_event("read", target, None, 1).is_err());
     assert_eq!(dump(&db)?, after);
     drop(db);
     assert_eq!(dump(&Library::open(dir.path())?)?, after);
@@ -276,7 +278,22 @@ fn everything_leaves_no_row_and_starts_again() -> Result<()> {
         json!({"ideas":5, "saved":3, "dismissed":0, "implemented":0, "results":16, "runs":8,
             "projects":3, "topics":2})
     );
+    let old = Connection::open(dir.path().join("needhound.sqlite3"))?;
+    old.execute_batch(
+        "PRAGMA secure_delete=OFF;
+         INSERT INTO settings VALUES ('old', json_quote('Left by an older version'));
+         DELETE FROM settings WHERE key='old'",
+    )?;
+    assert_eq!(found(dir.path(), &["Left by an older"])?.len(), 1);
+    old.execute(
+        "INSERT INTO settings VALUES ('large', json_quote(?1))",
+        ["words ".repeat(50_000)],
+    )?;
+    let size = || fs::metadata(dir.path().join("needhound.sqlite3")).map(|file| file.len());
+    let before = size()?;
     db.remove(&Removal::Everything)?;
+    assert_eq!(found(dir.path(), &["Left by an older"])?.len(), 0);
+    assert!(size()? < before);
     assert_eq!(db.erased(), 1);
     for (table, rows) in dump(&db)? {
         assert_eq!(rows, Vec::<String>::new(), "{table}");

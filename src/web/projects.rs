@@ -16,7 +16,6 @@ struct Desk {
 }
 
 struct Move {
-    project: String,
     old: Place,
     new: local::Review,
 }
@@ -165,11 +164,7 @@ async fn locate(
         let owner = db.folder_owner(&id, &place(&new))?;
         let mut view = json!({"old":root, "new":new.root, "same":new.identity == identity,
             "other_project":owner});
-        let offer = Move {
-            project: id.clone(),
-            old,
-            new,
-        };
+        let offer = Move { old, new };
         view["nonce"] = json!(desk.moves.issue(id, offer)?);
         Ok(Json(view))
     })
@@ -197,7 +192,7 @@ async fn relocate(
     blocking(move || {
         let offer = desk.moves.take(&ticket.nonce)?;
         let again = local::Review::prepare_outside(&offer.new.root, Some(&desk.app.directory));
-        if offer.project != id || !again.is_ok_and(|now| place(&now) == place(&offer.new)) {
+        if !again.is_ok_and(|now| place(&now) == place(&offer.new)) {
             return Err(STALE);
         }
         let app = &desk.app;

@@ -36,6 +36,7 @@ pub(super) fn tide(dir: &Path) -> Result<PathBuf> {
 }
 
 pub(super) struct Fixture {
+    pub(super) service: Arc<App>,
     pub(super) app: Router,
     pub(super) session: String,
     pub(super) clock: Arc<AtomicI64>,
@@ -92,8 +93,10 @@ impl Fixture {
             picker,
             clock: Box::new(move || time.load(Ordering::SeqCst)),
         };
-        let app = open(PORT, db, outside)?.0;
+        let service = start(PORT, db, outside)?;
+        let app = router(&service);
         Ok(Self {
+            service,
             session: token(&app),
             app,
             clock,

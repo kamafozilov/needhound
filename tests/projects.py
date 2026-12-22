@@ -3,7 +3,7 @@
   python3 tests/projects.py OUTPUT [chromium|firefox|webkit] [--only words]
 
 Each state gets the number that it has in the design. At each one the page is checked in both themes at three sizes,
-and OUTPUT gets a picture. After a removal, the raw library files are searched for what was removed.
+and OUTPUT gets a picture, except in WebKit. After a removal, the raw library files are searched for what was removed.
 """
 
 import argparse
@@ -48,7 +48,7 @@ def scene(empty=False):
 class Projects(Stage):
     """The real server with the library of the design, and the ways to change what is around it."""
 
-    output = None
+    output, pictures = None, True
 
     def shot(self, name):
         """The state as a person sees it, in both themes and at three sizes. It leaves the page as it was."""
@@ -61,8 +61,8 @@ class Projects(Stage):
                     audit(self.page)
                 except AssertionError as error:
                     raise AssertionError(f"{name} {theme} {width}: {error}") from None
-                # A hidden text cursor needs a style that WebKit refuses here.
-                self.page.screenshot(path=self.output / f"{name}-{theme}-{width}.png", caret="initial")
+                if self.pictures:
+                    self.page.screenshot(path=self.output / f"{name}-{theme}-{width}.png")
         self.page.evaluate(THEME, None)
         self.page.set_viewport_size({"width": 1440, "height": 900})
         self.rest(100)
@@ -644,6 +644,8 @@ def play(body, browser, home, output, empty):
                 page.add_init_script(NETWORK)
                 stage = Projects(page, url, home)
                 stage.output = output
+                # To take a picture, Playwright adds a style that WebKit refuses here, and that counts as an error.
+                stage.pictures = browser.browser_type.name != "webkit"
                 stage.second = page_again
                 stage.restart = restart
                 yield stage

@@ -209,6 +209,11 @@ fn a_moved_folder_keeps_every_record_and_loses_its_schedule() -> Result<()> {
     fs::write(changed.join("keep"), "")?;
     fs::rename(&changed, dir.path().join("away"))?;
     app.refuse("POST", &path, json!({"nonce":offer["nonce"]}), "stale");
+    fs::create_dir(&changed)?;
+    let offer = locate(&app, &id, &changed);
+    fs::rename(&changed, dir.path().join("replaced"))?;
+    fs::create_dir(&changed)?;
+    app.refuse("POST", &path, json!({"nonce":offer["nonce"]}), "stale");
     app.refuse(
         "PUT",
         &path,

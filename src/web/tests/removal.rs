@@ -283,6 +283,42 @@ fn a_read_that_loses_its_project_saves_nothing_and_opens_no_more_files() -> Resu
 }
 
 #[test]
+fn the_text_in_memory_goes_with_its_project() -> Result<()> {
+    for action in ["project", "everything", "disconnect", "locate"] {
+        let (dir, data, away) = (private()?, private()?, private()?);
+        let app = Fixture::new(Library::open(data.path())?)?;
+        let read = |root: &Path| {
+            let body = json!({"nonce":app.choose(root)["nonce"], "files":["README.md"]});
+            app.call("POST", "/api/folder", body, StatusCode::OK)
+        };
+        let preview = read(&tide(dir.path())?);
+        let other = read(&tide(away.path())?);
+        let known = |preview: &Value| {
+            let handle = preview["read"].as_str().unwrap();
+            app.service.reads.get(handle).is_ok()
+        };
+        assert!(known(&preview) && known(&other));
+        let id = preview["project_id"].as_str().unwrap();
+        let path = format!("/api/projects/{id}/{action}");
+        match action {
+            "project" => _ = remove(&app, action, Some(id)),
+            "everything" => _ = remove(&app, action, None),
+            "disconnect" => _ = app.call("POST", &path, json!({}), StatusCode::NO_CONTENT),
+            _ => {
+                let moved = dir.path().canonicalize()?.join("moved");
+                fs::create_dir(&moved)?;
+                let offer = app.call("PUT", &path, json!({"path":moved}), StatusCode::OK);
+                let body = json!({"nonce":offer["nonce"]});
+                app.call("POST", &path, body, StatusCode::NO_CONTENT);
+            }
+        }
+        assert!(!known(&preview), "{action}");
+        assert_eq!(known(&other), action != "everything");
+    }
+    Ok(())
+}
+
+#[test]
 fn deleting_everything_during_a_first_read_leaves_no_project() -> Result<()> {
     let data = private()?;
     let (app, gate) = gated(data.path())?;
@@ -374,6 +410,15 @@ fn scheduled_job(removed: &str, at: &'static str) -> Result<()> {
     assert!(held > before);
     assert_eq!(rows(data.path()), Vec::<String>::new(), "{removed} at {at}");
     assert_eq!(app.state()["runner"]["active"], !all);
+    if all && topic {
+        // The old runner must not take up a schedule that is approved after everything was deleted.
+        app.search();
+        app.enable(&app.offer("discover", TOPIC, 0));
+        app.clock.fetch_add(SLOT, Ordering::SeqCst);
+        let held = app.calls();
+        std::thread::sleep(Duration::from_secs(6));
+        assert_eq!(app.calls(), held);
+    }
     app.runner(false);
     Ok(())
 }
@@ -415,6 +460,19 @@ fn an_open_run_ends_with_its_project_topic_or_idea() -> Result<()> {
         (&state["run"], &state["last_run"]),
         (&Value::Null, &Value::Null)
     );
+
+    let (id, _) = project(&mut db, "second")?;
+    db.save_run(&run(TargetKind::Project, &id))?;
+    app.call(
+        "POST",
+        &format!("/api/projects/{id}/disconnect"),
+        json!({}),
+        StatusCode::NO_CONTENT,
+    );
+    let state = app.get("/api/state");
+    assert_eq!(state["run"], Value::Null);
+    assert_eq!(state["last_run"]["id"], format!("run-{id}"));
+    remove(&app, "project", Some(&id));
 
     app.search();
     db.save_run(&run(TargetKind::Topic, TOPIC))?;

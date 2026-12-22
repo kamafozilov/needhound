@@ -124,7 +124,7 @@ const PAGES: [&str; 32] = [
     "/settings/about",
 ];
 
-pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Router, Arc<Live>)> {
+fn start(port: u16, library: Library, outside: Outside) -> Result<Arc<App>> {
     let app = Arc::new(App {
         port,
         session: approvals::random().map_err(|_| anyhow::anyhow!("No random numbers"))?,
@@ -145,6 +145,15 @@ pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Rou
         db.recover(app.now())?;
         db.sweep_locks()?;
     }
+    Ok(app)
+}
+
+pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Router, Arc<Live>)> {
+    let app = start(port, library, outside)?;
+    Ok((router(&app), app.live.clone()))
+}
+
+fn router(app: &Arc<App>) -> Router {
     let api = [
         activity::routes,
         agents::routes,
@@ -161,7 +170,7 @@ pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Rou
         state::routes,
     ]
     .iter()
-    .fold(Router::new(), |api, routes| api.merge(routes(&app)))
+    .fold(Router::new(), |api, routes| api.merge(routes(app)))
     .fallback(error::not_found)
     .method_not_allowed_fallback(error::no_method)
     .layer(DefaultBodyLimit::max(1024))
@@ -175,11 +184,9 @@ pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Rou
         .route("/assets/{*path}", get(assets::file))
         .fallback(async |app| (StatusCode::NOT_FOUND, shell(app).await))
         .with_state(app.clone());
-    let live = app.live.clone();
-    let router = pages
+    pages
         .nest("/api", api)
-        .layer(middleware::from_fn_with_state(app, guard));
-    Ok((router, live))
+        .layer(middleware::from_fn_with_state(app.clone(), guard))
 }
 
 async fn shell(State(app): State<Arc<App>>) -> Html<String> {
