@@ -40,9 +40,10 @@ jobs:
           diskutil info / | grep Personality
           python3 tests/macos_desktop.py "$RUNNER_TEMP/desktop"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() && runner.os == 'macOS'
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
         with:
-          name: desktop
+          name: macos-desktop
+          retention-days: 7
           path: ${{ runner.temp }}/desktop
       - name: Install Playwright and Chromium
         run: |
