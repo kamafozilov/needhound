@@ -67,8 +67,10 @@ def verify(home, helper, shots):
                     [(owner, pid)] = until(lambda: windows("Choose a Folder"), "No folder dialog appeared")
                     assert owner == "osascript"
                     until(lambda: desktop("front").strip() == str(pid), "The dialog has no keyboard focus")
+                    until(lambda: subprocess.run([helper, "has", str(pid), "CancelButton"]).returncode == 0,
+                          "Assistive tools cannot read the dialog")
                     assert call("PUT", "/api/folder", "{}", headers)[0] == 423
-                    answer()
+                    answer(str(pid))
                     result = until(lambda: reply.done() and reply.result(), "The dialog did not finish", 15)
                 except BaseException:
                     shot("failure")
@@ -77,7 +79,7 @@ def verify(home, helper, shots):
             until(lambda: not windows("Choose a Folder"), "The dialog stayed open")
             return result
 
-        def choose():
+        def choose(pid):
             shot("dialog")
             desktop("go-to")
             time.sleep(2)
@@ -86,14 +88,15 @@ def verify(home, helper, shots):
             desktop("return")
             time.sleep(2)
             shot("chosen")
-            desktop("return")
+            desktop("press", pid, "OKButton")
 
-        assert dialog(lambda: desktop("escape")) == (200, "null")
+        for cancel in [lambda pid: desktop("press", pid, "CancelButton"), lambda _: desktop("escape")]:
+            assert dialog(cancel) == (200, "null")
         status, body = dialog(choose)
         review = json.loads(body)
         assert (status, review["root"]) == (200, str(project)), body
         assert [source["name"] for source in review["sources"]] == ["README.md"]
-        print("Folder dialog: focus, one at a time, cancel with Escape and a chosen project passed")
+        print("Folder dialog: focus, accessibility, one at a time, Cancel, Escape and a chosen project passed")
     finally:
         output(BINARY, "stop", cwd=home, env=env)
 

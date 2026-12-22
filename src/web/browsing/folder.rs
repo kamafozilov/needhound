@@ -17,6 +17,7 @@ pub(crate) fn dialog() -> Command {
 use scripting additions
 set picker to current application's NSApplication's sharedApplication()
 picker's setActivationPolicy:1
+picker's finishLaunching()
 picker's activateIgnoringOtherApps:true
 try
     return POSIX path of (choose folder with prompt "Choose a project to review in NeedHound")

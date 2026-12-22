@@ -1,6 +1,20 @@
 // Input and window helper for tests/macos_desktop.py.
 import AppKit
 
+func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
+    var value: AnyObject?
+    AXUIElementCopyAttributeValue(element, name as CFString, &value)
+    return value
+}
+
+func find(_ element: AXUIElement, _ identifier: String) -> AXUIElement? {
+    if attribute(element, "AXIdentifier") as? String == identifier { return element }
+    for child in attribute(element, "AXChildren") as? [AXUIElement] ?? [] {
+        if let match = find(child, identifier) { return match }
+    }
+    return nil
+}
+
 func key(_ code: CGKeyCode, _ flags: CGEventFlags = [], _ text: String? = nil) {
     for down in [true, false] {
         let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)!
@@ -27,6 +41,10 @@ case "go-to":
     key(5, [.maskCommand, .maskShift])
 case "type":
     for character in arguments[2] { key(0, [], String(character)) }
+case "has", "press":
+    let application = AXUIElementCreateApplication(Int32(arguments[2])!)
+    guard let button = find(application, arguments[3]) else { exit(1) }
+    if arguments[1] == "press" { exit(AXUIElementPerformAction(button, "AXPress" as CFString) == .success ? 0 : 1) }
 default:
     exit(2)
 }
