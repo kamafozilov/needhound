@@ -47,9 +47,9 @@ const page = ({ project, results, agents, next, tab }, ctx) => {
     const acts = [!off && !lost && go(plan.mode === 'review_first' ? 'Change the schedule' : 'Set a schedule', `/schedule/project/${project.id}?set=1`, { glyph: 'calendar' }), !blocked && button('Get ideas', start, { kind: 'main', glyph: 'agent' })]
     const fact = (name, ...value) => h('div', h('dt', name), h('dd', value)), newest = results[0]
     const state = h('dl.strip',
-      fact('Last read', item.last_read ? time(item.last_read, at) : 'Not read yet', item.last_read && !target.eligible && !blocked && h('small', 'Before NeedHound last started')),
+      fact('Last read', item.last_read ? time(item.last_read) : 'Not read yet', item.last_read && !target.eligible && !blocked && h('small', 'Before NeedHound last started')),
       fact('Files', h('span.mono', item.files?.join(', ') || 'None yet')),
-      fact('Last result', newest ? [time(newest.recorded, at), h('small', newest.reason ? 'Not enough evidence' : count(newest.ideas.length, 'idea'))] : 'None yet'),
+      fact('Last result', newest ? [time(newest.recorded), h('small', newest.reason ? 'Not enough evidence' : count(newest.ideas.length, 'idea'))] : 'None yet'),
       fact('Schedule', plan.mode === 'review_first' ? every(plan.hours) : 'Read only when you ask'))
     if (tab === 'ideas') from(project.name, home, items)
     const list = tab === 'results' ? history()
@@ -60,7 +60,7 @@ const page = ({ project, results, agents, next, tab }, ctx) => {
     put(root, frame({ ...projectHead(item, tab, { acts, ideas: items.length, results: results.length }), kind: 'project' }, notes, state, list))
   }
   const history = () => !results.length ? h('section.card', empty('result', 'No result yet', 'Every answer from your agent stays here, also when it found no idea.'))
-    : h('section.card', h('div.entry.is-result.ledger-head', { 'aria-hidden': 'true' }, ['Result', 'Decision', 'Agent', 'Returned'].map(name => h('span', name))), h('ul.ledger', { 'aria-label': 'Results' }, results.map(one => { const made = ideasOf(one); return h('li.entry.is-result', h('div', h('a.entry-title', { href: `${home}/results/${one.reference}`, 'data-keep': one.reference }, one.reason ? 'Not enough evidence' : made.length ? made.map(two => two.title).join(', ') : 'Ideas removed'), one.reason && h('p.small.faint', one.reason)), h('p.cell', made.map(two => two.resolved ? 'Resolved' : DECISION[two.decision]).join(', ') || h('span.faint', 'No idea')), h('p.cell', AGENTS[one.agent] ?? 'Not recorded', one.commit && [', ', h('span.mono', one.commit.slice(0, 7))]), h('p.cell', time(one.recorded, at))) })))
+    : h('section.card', h('div.entry.is-result.ledger-head', { 'aria-hidden': 'true' }, ['Result', 'Decision', 'Agent', 'Returned'].map(name => h('span', name))), h('ul.ledger', { 'aria-label': 'Results' }, results.map(one => { const made = ideasOf(one); return h('li.entry.is-result', h('div', h('a.entry-title', { href: `${home}/results/${one.reference}`, 'data-keep': one.reference }, one.reason ? 'Not enough evidence' : made.length ? made.map(two => two.title).join(', ') : 'Ideas removed'), one.reason && h('p.small.faint', one.reason)), h('p.cell', made.map(two => two.resolved ? 'Resolved' : DECISION[two.decision]).join(', ') || h('span.faint', 'No idea')), h('p.cell', AGENTS[one.agent] ?? 'Not recorded', one.commit && [', ', h('span.mono', one.commit.slice(0, 7))]), h('p.cell', time(one.recorded))) })))
   const start = async () => {
     if (live(project.id)) return ctx.go(`/runs/new?project=${project.id}`)
     try { await readAgain(root, ctx, store.projects.find(one => one.id === project.id), { leave: () => { draw(); root.querySelector('h1').focus({ preventScroll: true }) } }) }
@@ -81,7 +81,7 @@ const old = ({ project, result }) => {
   const items = ideasOf(result), fact = (name, ...value) => h('div', h('dt', name), h('dd', value))
   from(`Result for ${project.name}`, `/projects/${project.id}/results/${result.reference}`, items)
   return frame({ crumb: back(project.name, `/projects/${project.id}?tab=results`), mark: badge(project, true), title: result.reason ? 'Not enough evidence' : `Result for ${project.name}`, acts: button('Copy as JSON', event => copy(JSON.stringify({ ...result, ideas: items.map(one => one.raw) }, null, 2), event.currentTarget), { glyph: 'copy' }), kind: 'project' },
-    h('dl.strip', fact('Returned', time(result.recorded, at)), fact('Agent', AGENTS[result.agent] ?? 'Not recorded'), result.commit && fact('Commit', h('span.mono', result.commit.slice(0, 7))), fact('Ideas', String(items.length))),
+    h('dl.strip', fact('Returned', time(result.recorded)), fact('Agent', AGENTS[result.agent] ?? 'Not recorded'), result.commit && fact('Commit', h('span.mono', result.commit.slice(0, 7))), fact('Ideas', String(items.length))),
     items.length ? h('section.card.is-list', { 'aria-label': 'Ideas in this result' }, rowsHead({ own: true }), ideaRows({ items, own: true, states: true, leaves: () => false, label: 'Ideas in this result' }))
       : card(result.reason ? 'What the agent said' : 'Nothing to show', {}, h('p.card-text', result.reason ?? 'The ideas in this result were removed.'), result.reason && h('p.card-text.small.faint', 'Agent’s claim, not checked.')))
 }

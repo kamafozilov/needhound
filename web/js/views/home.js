@@ -23,9 +23,9 @@ export const render = ({ log }, ctx) => {
   const root = h('div.fill')
   let events = log?.events ?? [], fresh = 0
   const known = new Set(store.library.ideas.map(raw => `${raw.id}:${raw.revision}`)), pendingBefore = store.library.pending.length
-  const items = open(ideas()), shown = items.slice(0, NEWEST), heading = h('span.card-note', { role: 'status' })
+  const items = open(ideas()).filter(waits), shown = items.slice(0, NEWEST), heading = h('span.card-note', { role: 'status' })
   from('Home', '/', items)
-  const list = shown.length ? ideaRows({ items: shown, current: origin.last, label: 'Newest ideas', onchange: ({ current }) => { origin.last = current?.id; draw() } }) : null
+  const list = shown.length ? ideaRows({ items: shown, current: origin.last, label: 'Newest ideas', leaves: item => !waits(item), onchange: ({ current }) => { origin.last = current?.id; draw() } }) : null
   const strip = h('nav.stats', { 'aria-label': 'What needs you' }), acts = h('div.slot'), side = h('div.home-side')
 
   const numbers = all => {
@@ -54,9 +54,9 @@ export const render = ({ log }, ctx) => {
   const latest = () => events.length > 0 && card('Latest activity', { more: link('Activity', '/activity') },
     h('ul.lines', events.slice(0, 4).map(one => h('li', h('a.line', { href: one.link, 'data-keep': `event-${one.id}` }, h('span.line-mark', icon(KIND[one.kind][0])), h('span.line-main', h('span.clip', `${KIND[one.kind][1]}, ${one.target.name}`), one.ended ? h('small.clip', { title: one.text }, one.text) : busy(one.text)), h('span.line-end', time(one.started, day)))))))
   const draw = () => {
-    const all = ideas(), rest = open(all).length
+    const all = ideas(), rest = all.filter(waits).length
     put(strip, numbers(all)); put(side, projects(), reads(), latest())
-    put(heading, count(rest, 'idea'))
+    put(heading, `${number(rest)} to decide`)
     put(acts, fresh > 0 && button(`Show ${count(fresh, 'update')}`, () => ctx.reload(), { glyph: 'again', keep: 'updates' }), go('Search public reports', '/discover', { glyph: 'discover' }), go('Add a project', '/add', { glyph: 'plus', kind: 'main' }))
   }
   // New data never moves the rows. The user asks for it.
@@ -72,7 +72,7 @@ export const render = ({ log }, ctx) => {
 
   const start = (glyph, name, text, href, action) => h('li.start', h('span.empty-mark', icon(glyph, 20)), h('h3', name), h('p', text), go(action, href, { kind: 'main' }))
   const linked = store.projects.length, decided = store.library.ideas.length
-  const main = list ? card('Newest ideas', { more: heading, kind: 'is-list', foot: link(items.length > NEWEST ? `See all ${count(items.length, 'idea')}` : 'Open the full list', '/ideas') }, list)
+  const main = list ? card('Newest ideas', { more: heading, kind: 'is-list', foot: link('See all ideas', '/ideas') }, list)
     : decided ? card('Newest ideas', {}, empty('done', 'You decided on every idea', 'New ideas appear here after your agent looks at a project or at public reports.', go('Saved ideas', '/library/saved'), go('Dismissed ideas', '/library/dismissed')))
     : linked ? card('Get your first ideas', {}, h('p.card-text', 'Your projects are linked. Choose what your agent may read to get the first ideas.'), h('ul.lines.is-tall', store.projects.slice(0, NEWEST).map(one => h('li.line', badge(one, true), h('span.line-main', h('span', one.name), h('small', one.last_read ? ['Read ', time(one.last_read, at)] : 'Not read yet')), go('Get ideas', `/projects/${one.id}?next=read`, { keep: `get-${one.id}`, 'aria-label': `Get ideas for ${one.name}` })))))
     : card('Start with one of these', { more: link('See an example', '/example') }, h('ul.starts', start('folder', 'Improve a project', 'Link a folder or a public GitHub repository and get ideas with evidence. You approve every read first.', '/add', 'Add a project'), start('discover', 'Find something new', 'Search public reports for a need that nobody has met yet. You see every request first.', '/discover', 'Search public reports')))

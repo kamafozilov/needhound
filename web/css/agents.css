@@ -5,3 +5,5 @@
 .agent .stages:last-child { margin-bottom: 0; }
 .agent .stages .small { padding-right: var(--s3); }
 .agent .link { font-size: inherit; }
+.stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s3) var(--s4); }
+.stages li { display: grid; align-content: start; min-width: 0; } .stages .small { color: var(--soft); }

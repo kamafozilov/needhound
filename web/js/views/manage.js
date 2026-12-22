@@ -1,21 +1,22 @@
-import { h, put, button, go, act, back, badge, time, facts, say, dialog, field, notice, waiting, focus, redraw } from '../ui.js'
-import { prepare, approve, cancel } from '../api.js'
+import { h, put, button, go, page, card, time, facts, say, dialog, field, notice, waiting, focus, redraw } from '../ui.js'
+import { get as fetched, prepare, approve, cancel } from '../api.js'
 import { need, refresh, store } from '../state.js'
 import { gate, crossing } from '../gates.js'
 import { removal } from '../removal.js'
-import { live } from '../reading.js'
-import { idea } from '../model.js'
+import { idea, open } from '../model.js'
+import { projectHead } from './project.js'
 import { placeOf } from './projects.js'
 import { every, next as upcoming, count, list } from '../format.js'
 
 export const section = 'projects'
 export const title = data => `Manage ${data.project.name}`
+export const place = data => data?.project?.id
 export const load = async ({ params, query }) => {
   await need('library', 'projects', 'schedule')
   const project = store.projects.find(one => one.id === params.id); if (!project) throw Object.assign(new Error(), { status: 404, what: 'project' })
-  return { project, next: query.get('next') }
+  return { project, next: query.get('next'), results: (await fetched(`/projects/${params.id}/results`)).length }
 }
-export const render = ({ project, next }, ctx) => {
+export const render = ({ project, next, results }, ctx) => {
   const root = h('div.fill'), home = `/projects/${project.id}`
   const get = () => store.projects.find(one => one.id === project.id)
   const removed = () => { ctx.go('/projects'); notice(`${project.name} was removed. Your files were not touched.`, { keep: true }) }
@@ -24,10 +25,8 @@ export const render = ({ project, next }, ctx) => {
       h('div.row-btns', button('Disconnect', async () => { try { await approve(`${home}/disconnect`); await refresh('state', 'projects', 'schedule'); close(); draw0(); notice(`${project.name} is disconnected. Its ideas stay.`) } catch (error) { trouble = error.code === 'busy' ? 'NeedHound is reading this project now. Wait until it ends, then try again.' : error.message; draw(); focus(document.querySelector('dialog .say')) } }, { kind: 'main' }), button('Cancel', () => close(), { kind: 'quiet' }))]) }
   const row = (name, text, control, held) => { if (held) { control = button(control.textContent, null, { disabled: true }) } return h('li', h('div', h('p.strong', name), h('p.soft', text)), control) }
   const draw0 = () => {
-    const item = get(), target = store.schedule.targets.find(one => one.target === project.id), plan = target.schedule, off = item.state === 'disconnected', lost = item.state === 'not_found', folder = item.source === 'folder', ideas = store.library.ideas.map(raw => idea(raw)).filter(one => one.from.id === project.id), busy = plan.running || store.state.run?.target.id === project.id
-    put(root, h('div.split', h('aside', back(project.name, home), h('div.stack', badge({ mark: item.mark, off }, true), h('h1', { tabindex: -1 }, `Manage ${item.name}`)),
-      facts([[folder ? 'Folder' : 'Repository', h('span.mono', folder ? item.root : item.repository)], !folder && ['ID, branch', h('span.mono', `${item.repository_id}, ${item.branch}`)], ['Files', h('span.mono', item.files.join(', ') || 'None yet')], ['Last read', time(item.last_read)], ['Last result', time(item.last_result)], ['Ideas', String(ideas.length)], ['Schedule', plan.mode === 'review_first' ? [every(plan.hours), h('br'), 'next ', time(plan.due, upcoming)] : 'None']])),
-    h('div.wide',
+    const item = get(), target = store.schedule.targets.find(one => one.target === project.id), plan = target.schedule, off = item.state === 'disconnected', lost = item.state === 'not_found', folder = item.source === 'folder', ideas = store.library.ideas.map(raw => idea(raw, store.library.projects)).filter(one => one.from.id === project.id), busy = plan.running || store.state.run?.target.id === project.id
+    put(root, page({ ...projectHead(item, 'settings', { ideas: open(ideas).length, results }), kind: 'is-manage' }, h('div.columns', h('div.column-main',
       lost && say(`NeedHound did not find ${item.root} at the last read. Your ideas are safe.`, { kind: 'alert', title: 'The folder was not found' }),
       item.gone && say('GitHub no longer shows this repository. It may be private, renamed or deleted. Your ideas are safe.', { kind: 'alert', title: 'The repository was not found' }),
       busy && say('A read or a run is open for this project. Changes wait until it ends. Disconnect and Remove stop it first.', { title: 'This project is busy' }),
@@ -37,7 +36,8 @@ export const render = ({ project, next }, ctx) => {
         !off && row('Schedule', plan.mode === 'review_first' ? `${every(plan.hours)}. Results wait for your review.` : 'None. NeedHound reads only when you ask.', go(plan.mode === 'review_first' ? 'Change' : 'Set a schedule', `/schedule/project/${project.id}?set=1`), busy),
         folder && row('Folder', 'If you moved the folder, show the new place. Ideas and history stay.', button('Locate folder', () => locate(), { kind: lost ? 'main' : '' }), busy),
         !off && row('Disconnect', 'Stop reads, schedules and runs. Ideas, decisions and history stay.', button('Disconnect', disconnect)),
-        row('Remove', 'Delete this project and everything NeedHound knows about it. Your files are not touched.', button('Remove project', () => removal('project', project.id, project.name, removed, { disconnect: off ? null : disconnect }), { kind: 'danger' }))))))
+        row('Remove', 'Delete this project and everything NeedHound knows about it. Your files are not touched.', button('Remove project', () => removal('project', project.id, project.name, removed, { disconnect: off ? null : disconnect }), { kind: 'danger' })))),
+      h('div.column-side', card('Details', {}, facts([[folder ? 'Folder' : 'Repository', h('span.mono', folder ? item.root : item.repository)], !folder && ['ID', h('span.mono', String(item.repository_id))], !folder && ['Branch', h('span.mono', item.branch)], ['Files', h('span.mono', item.files.join(', ') || 'None yet')], ['Last read', time(item.last_read)], ['Last result', time(item.last_result)], ['Ideas', String(ideas.length)], ['Schedule', plan.mode === 'review_first' ? [every(plan.hours), h('small', 'Next ', time(plan.due, upcoming))] : 'None']]))))))
   }
   // A moved folder. The user compares both places before the project changes.
   const locate = () => {
@@ -64,7 +64,7 @@ export const render = ({ project, next }, ctx) => {
     }
     draw(true)
   }
-  ctx.changed = async () => { await refresh('projects', 'schedule'); if (!get()) return ctx.reload(); if (root.querySelector('.split')) draw0() }
+  ctx.changed = async () => { await refresh('projects', 'schedule'); if (!get()) return ctx.reload(); if (root.querySelector('.is-manage')) draw0() }
   draw0(); if (next === 'locate') locate()
   return root
 }

@@ -7,7 +7,7 @@ import { size, bytes, count, at } from '../format.js'
 
 export const section = 'settings'
 const PAGES = [['/settings', 'General'], ['/settings/agents', 'Agents'], ['/settings/sharing', 'Sharing'], ['/settings/data', 'Your data'], ['/settings/about', 'About']]
-export const frame = (path, ...content) => h('div.split', h('aside', h('p.page-name', 'Settings'), h('nav.places', { 'aria-label': 'Settings' }, PAGES.map(([href, name]) => h('a', { href, 'aria-current': href === path ? 'page' : null, 'data-keep': href }, name)))), h('div.wide', content))
+export const frame = (path, ...content) => h('div.split', h('aside', h('p.split-name', 'Settings'), h('nav.places', { 'aria-label': 'Settings' }, PAGES.map(([href, name]) => h('a', { href, 'aria-current': href === path ? 'page' : null, 'data-keep': href }, name)))), h('div.wide', content))
 export const row = (name, text, control, more) => h('li', h('div', h('p.strong', name), text && h('p.soft', text)), control, more && h('div.full', more))
 
 export const title = data => ({ general: 'Settings', sharing: 'Sharing', data: 'Your data', about: 'About' })[data.page]

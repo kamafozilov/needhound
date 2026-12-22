@@ -64,7 +64,7 @@ const start = ({ list, prefill }, ctx) => {
     const result = idea ? [h('a.quiet-link.clip', { href: `/ideas/${idea.id}`, 'data-keep': `/ideas/${idea.id}`, title: idea.analysis.reply.title }, idea.analysis.reply.title), found.length > 1 && h('p.small.faint', `and ${count(found.length - 1, 'more idea')}`)]
       : h('span.faint', one.pending ? 'New reports are waiting for you' : !one.checked ? 'No search has finished' : one.leads < 2 ? 'One report is not enough' : one.analyses ? 'No idea yet' : 'No agent has looked yet')
     return h('li.entry.is-topic', h('div.entry-name', badge({}, true), h('div', h('a.entry-title', { href: path(one.topic), 'data-keep': one.topic }, one.topic), h('p.small.faint', one.partial ? 'One source failed' : one.scheduled ? 'On a schedule' : 'When you ask'))),
-      h('p.cell.nums', one.checked ? count(one.leads, 'report') : h('span.faint', 'None')), h('p.cell', one.checked ? time(one.checked, at) : h('span.faint', 'Not finished')), h('div.cell', result),
+      h('p.cell.nums', one.checked ? count(one.leads, 'report') : h('span.faint', 'None')), h('p.cell', one.checked ? time(one.checked) : h('span.faint', 'Not finished')), h('div.cell', result),
       h('div.entry-act', one.pending ? go('Review', `/schedule/discover/${encodeURIComponent(one.topic)}`, { kind: 'slim', keep: `do-${one.topic}` }) : go('Open', path(one.topic), { kind: 'slim', keep: `do-${one.topic}`, 'aria-label': `Open ${one.topic}` })))
   }
   const page = () => frame({ title: 'Discover', note: 'Find people who report the same problem in public, and the gap that no tool closes yet.' },

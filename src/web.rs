@@ -88,10 +88,11 @@ impl App {
     }
 }
 
-const PAGES: [&str; 32] = [
+const PAGES: [&str; 33] = [
     "/",
     "/welcome",
     "/example",
+    "/ideas",
     "/ideas/{id}",
     "/ideas/{id}/changes",
     "/ideas/{id}/history",

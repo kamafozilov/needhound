@@ -92,7 +92,7 @@ export const render = (data, ctx) => {
         item.kind === 'discover' ? ['Topic', from.topic] : ['Project', from.name],
         from.github && ['Commit', commit(from.github)],
         ['Returned by', item.agent ? agentName(item.agent) : h('span.faint', 'Agent not recorded')],
-        ['Returned', time(item.received, on)],
+        ['Returned', time(item.received)],
         ['Record', [h('span.mono', item.id.slice(0, 12)), `, revision ${item.revision}`]]])),
       card('Decisions', { more: item.history.length > 3 && h('a.link', { href: at(item.id, '/history'), 'data-keep': 'history' }, 'See all') },
         item.history.length ? h('ol.trace', item.history.slice(0, 3).map((entry, index) => h('li', h('span', chose(item, index)), h('span.faint', entry.decided_at ? time(entry.decided_at, on) : 'Date not recorded')))) : h('p.card-text', 'No decision yet.')),

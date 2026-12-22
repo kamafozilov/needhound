@@ -142,7 +142,6 @@ fn every_address_opens_the_shell_with_the_saved_theme() -> Result<()> {
     for page in [
         "/unknown",
         "/library/other",
-        "/ideas",
         "/settings/other",
         "/runs",
     ] {
