@@ -78,7 +78,7 @@
 .case h2 { font-size: var(--t1); font-weight: 500; color: var(--faint); margin-bottom: 2px; } .case-line { font-size: 15px; font-weight: 500; line-height: 1.45; }
 .case > .case-need { grid-column: 1 / -1; border-bottom: 1px solid var(--line); }
 .case > .is-gap { border-left: 1px solid var(--accent-line); background: var(--accent-soft); } .case > .is-gap h2 { color: var(--accent-text); }
-.case .text.is-cut { -webkit-line-clamp: 4; } .case .link { font-size: var(--t1); }
+.case .text.is-cut { -webkit-line-clamp: 4; } .case .link { font-size: var(--t1); } .case mark { margin-inline: 0; }
 .case-foot { display: grid; justify-items: start; gap: 5px; align-self: end; margin-top: 8px; font-size: var(--t1); }
 .case > section:not(.case-need) { grid-template-rows: none; grid-auto-rows: max-content; }
 .proof { padding: 13px var(--s4) 13px; } .proof + .proof { border-top: 1px solid var(--line); }

@@ -31,10 +31,10 @@ LAYOUT = r"""() => {
   for (const node of front.querySelectorAll('#top *, #main *, dialog *')) {
     if (!seen(node) || node.closest('svg')) continue
     const place = box(node), look = style(node)
-    if ((place.right > innerWidth + 1 || place.left < -1) && !above(node.parentElement, up => /auto|scroll|hidden/.test(up.overflowX)) && !node.closest('.river'))
+    if ((place.right > innerWidth + 1 || place.left < -1) && !above(node.parentElement, up => /auto|scroll|hidden/.test(up.overflowX)))
       found.push(['outside the window', name(node), Math.round(place.right - innerWidth)])
     if (node.clientWidth && node.scrollWidth > node.clientWidth + 1 && look.overflowX === 'visible' && look.display !== 'inline'
-      && node.matches('button, a, p, h1, h2, h3, dt, dd, label, .btn, .seg, small') && !node.querySelector('.sr') && !node.matches('.way-in'))
+      && node.matches('button, a, p, h1, h2, h3, dt, dd, label, .btn, .seg, small') && !node.querySelector('.sr'))
       found.push(['text spills out', name(node), node.scrollWidth - node.clientWidth])
     if (node.matches('.btn, .seg > *') && place.height > 60 && look.whiteSpace === 'nowrap') found.push(['button too tall', name(node), Math.round(place.height)])
   }

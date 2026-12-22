@@ -1,4 +1,4 @@
-import { h, put, button, go, act, link, back, icon, page, card, time, say, seg, field, notice, command, facts, redraw, waiting, focus } from '../ui.js'
+import { h, put, button, go, act, link, back, icon, page, card, time, say, seg, field, notice, command, facts, empty, redraw, waiting, focus } from '../ui.js'
 import { get, prepare, approve, cancel } from '../api.js'
 import { need, refresh, store, changes } from '../state.js'
 import { idea } from '../model.js'
@@ -66,14 +66,16 @@ const fresh = (data, ctx) => {
       h('span.strong', one.heading), h('span.aside', one.state === 'shared' ? 'Shared before, unchanged' : one.state === 'secret' ? 'Looks like a secret' : one.state === 'unavailable' ? 'Unavailable' : bytes(weight(one.text))),
       h('span.more-text', one.state === 'secret' ? 'This may hold a password or key, so it cannot be selected. NeedHound does not catch every secret. Check the rest yourself.' : one.state === 'unavailable' ? 'It has hidden characters, so it cannot be shared.' : one.text))) }
     const buttons = files.map(name => button('', () => { const mine = read.items.filter(one => one.file === name && usable(one)), all = mine.every(one => memory.chosen.has(one.id)); mine.forEach(one => all ? memory.chosen.delete(one.id) : memory.chosen.add(one.id)); draw() }, { kind: 'slim quiet', keep: `all-${name}` }))
-    const heads = () => files.forEach((name, index) => { const mine = read.items.filter(one => one.file === name && usable(one)), all = mine.length && mine.every(one => memory.chosen.has(one.id)); buttons[index].textContent = all ? 'Clear' : 'Select all'; buttons[index].setAttribute('aria-label', `${all ? 'Clear' : 'Select all'} in ${name}`) })
+    // The line follows the ticks, so it never says that something is selected when it is not.
+    const before = kind === 'project' ? read.items.filter(one => one.state === 'shared') : [], note = h('p')
+    const heads = () => { note.textContent = !memory.chosen.size ? 'Nothing is selected yet. Only what you select goes into the text.' : before.length && before.every(one => memory.chosen.has(one.id)) ? 'What you shared before is already selected. Only selected items go into the text.' : 'Only the items you select go into the text.'; files.forEach((name, index) => { const mine = read.items.filter(one => one.file === name && usable(one)), all = mine.length && mine.every(one => memory.chosen.has(one.id)); buttons[index].textContent = all ? 'Clear' : 'Select all'; buttons[index].setAttribute('aria-label', `${all ? 'Clear' : 'Select all'} in ${name}`) }) }
     const every = kind === 'project' ? read.items.filter(usable) : [], all = every.length > 0 && every.every(one => memory.chosen.has(one.id))
     const sheet = kind === 'project' ? h('div.sheet', { tabindex: 0, role: 'group', 'aria-label': 'Items found in your files' }, files.map((name, index) => [h('div.group', icon('file'), h('span.mono', name), h('span.push', buttons[index])), h('ul.ticks', read.items.filter(one => one.file === name).map(tick))]))
       : kind === 'discover' ? h('div.sheet', { tabindex: 0, role: 'group', 'aria-label': 'Chosen reports' }, h('ul.ticks', picked.reports.map(one => h('li', h('div.tick', { class: 'is-fixed' }, icon('check'), h('span.strong', one.title), h('span.aside', time(one.published, value => at(value).split(',')[0])), h('span.more-text', one.excerpt))))))
       : h('pre.sheet', { tabindex: 0, 'aria-label': 'The idea record' }, JSON.stringify(item.raw.recommendation ?? item.raw.analysis.reply, null, 2))
     heads(); totals()
     return step({ crumb: back(home[0], home[1]), aside: way(0), title: { idea: 'Ask an agent to check this idea', discover: 'Ask an agent about these reports' }[kind] ?? 'Choose what your agent may read',
-      note: kind === 'project' ? (memory.chosen.size ? 'Items you shared before start selected. Only selected items go into the text.' : 'Nothing is selected yet. Only what you select goes into the text.') : kind === 'discover' ? 'They go into the text with their titles and dates.' : 'The whole record of this idea goes into the text. There is nothing to select.' },
+      note: kind === 'project' ? note : kind === 'discover' ? 'They go into the text with their titles and dates.' : 'The whole record of this idea goes into the text. There is nothing to select.' },
     card({ project: 'Text in your files', discover: 'Reports', idea: 'Record' }[kind], { more: kind === 'project' ? button(all ? 'Clear all' : 'Select everything', () => { all ? memory.chosen.clear() : every.forEach(one => memory.chosen.add(one.id)); draw() }, { kind: 'slim quiet', keep: 'everything' }) : kind === 'discover' && link('Change the reports', home[1]) }, sheet),
     [from, gate('now', kind === 'project' ? 'Choose the text' : 'Add a question', [field('Your question (optional)', question, 'Your own words, up to 1,000 bytes. The agent reads them with the text.'), h('div.used', meter, total), hint, trouble && say(trouble, { kind: 'alert' }), next]),
       gate('later', 'Share it once', h('p', 'You see the exact text first.')), RETURN()])
@@ -108,7 +110,8 @@ const fresh = (data, ctx) => {
     return step({ crumb: button(h('span.clip', kind === 'project' ? 'Choose the text' : 'Add a question'), () => leave(), { kind: 'quiet back', glyph: 'left', keep: 'back' }), aside: way(1), title: 'Read the exact text', note: !offer.text ? 'Sharing is blocked, so there is no text to read yet.' : kind === 'project' ? `This is everything your agent gets from NeedHound about ${project.name}.` : 'This is everything your agent gets from NeedHound.' },
       [trouble && say(trouble.text, { kind: 'alert', actions: button('Prepare it again', review) }),
         offer.previous && !trouble && say(`You already have a result for exactly this text, from ${at(offer.previous.recorded)}.`, { actions: [go('Open that result', offer.previous.link, { kind: 'slim' }), button('Change the text', () => leave(), { kind: 'slim quiet' })] }),
-        offer.text && card('Exact text', { more: [h('span.card-note', bytes(offer.bytes)), h('span.state', icon('lock', 14), 'Nothing is shared yet')] }, sheetOf())],
+        offer.text && card('Exact text', { more: [h('span.card-note', bytes(offer.bytes)), h('span.state', icon('lock', 14), 'Nothing is shared yet')] }, sheetOf()),
+        !offer.text && !trouble && h('section.card', empty('lock', 'No text was prepared', 'NeedHound writes the exact text only while sharing is allowed. What you chose stays selected.'))],
       [gate('open', kind === 'project' ? `You chose ${count(chosen().length, 'item')}` : kind === 'discover' ? `You chose ${count(chosen().length, 'report')}` : 'You chose this idea', h('p', act('Change', () => leave()))), ask])
   }
   const leave = () => { const old = offer; offer = trouble = null; draw(true); if (old?.nonce) cancel('/runs', { nonce: old.nonce }).catch(() => {}) }

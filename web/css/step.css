@@ -11,7 +11,7 @@
 .gate.is-open .gate-mark { background: var(--good-soft); color: var(--good); } .gate.is-now .gate-mark { background: var(--accent-soft); color: var(--accent-text); }
 .gate-body { display: grid; gap: 4px; min-width: 0; } .gate p { color: var(--soft); font-size: var(--t1); } .gate.is-later:not(:has(input)) h2, .gate.is-later p { color: var(--faint); }
 .gate p + p { margin-top: 4px; }
-.gate-body > :is(.seg, .field, .row-btns, .pick, .say, .btn, .facts, .used, .command) { margin-top: 8px; } .gate .seg { display: flex; }
+.gate-body > :is(.seg, .field, .row-btns, .pick, .say, .btn, .facts, .used, .command) { margin-top: 8px; } .gate .seg { display: flex; } .gate .seg > * { padding: 0 6px; }
 .gate-act { display: grid; gap: 9px; padding: var(--s4); text-align: center; }
 .pick.is-switch { justify-content: space-between; align-items: flex-start; gap: var(--s4); } .pick.is-switch .strong { display: block; } .pick-note { display: block; margin-top: 1px; font-size: var(--t1); color: var(--soft); }
 .used { display: grid; gap: 6px; } .meter { height: 6px; border-radius: 3px; background: var(--press); overflow: hidden; } .meter i { display: block; height: 100%; border-radius: 3px; background: var(--accent); } .meter.is-over i { background: var(--bad); }
@@ -33,7 +33,7 @@ pre.sheet { margin: 0; padding: var(--s4); background: var(--sunk); font: 400 13
 .flow .is-now::before { background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); animation: beat 1.6s ease-in-out infinite; } .flow .is-later::before { background: var(--panel); border: 1.5px solid var(--line-strong); } .flow .is-later :is(h3, p) { color: var(--faint); } .flow .is-stop::before { background: var(--bad); border-radius: 3px; }
 .clock { padding: 14px var(--s4) var(--s4); } .clock-name { display: flex; align-items: center; gap: 7px; font-size: var(--t1); font-weight: 500; color: var(--soft); } .clock-name svg { color: var(--faint); } .clock-time { font-size: 34px; line-height: 1.35; font-weight: 600; letter-spacing: -.03em; font-variant-numeric: tabular-nums; } .clock .meter { margin-top: 8px; } .clock.is-late .clock-time { color: var(--accent-text); }
 @media (max-width: 1119px) { .step { grid-template-columns: minmax(0, 1fr) 330px; } }
-@media (max-width: 899px) { .step { grid-template-columns: minmax(0, 1fr); } .step-side { position: static; } .sheet { max-height: 46vh; } .steps li:not([aria-current]) span { display: none; } }
+@media (max-width: 899px) { .step { grid-template-columns: minmax(0, 1fr); } .step-side { position: static; } .sheet { max-height: 70vh; } .steps li:not([aria-current]) span { display: none; } }
 
 /* Adding a project, and showing where it went */
 .way { display: grid; gap: var(--s4); padding: var(--s5); } .way-head { display: flex; align-items: center; gap: 13px; } .way-head h2 { font-size: var(--t3); } .way-head p { color: var(--soft); } .way-head .empty-mark { flex: none; margin: 0; }
