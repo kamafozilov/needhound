@@ -374,6 +374,27 @@ fn a_program_that_the_person_did_not_choose_waits_for_them() -> Result<()> {
 }
 
 #[test]
+fn a_stop_answers_a_program_that_still_waits_for_the_person() -> Result<()> {
+    let scene = scene()?;
+    let app = &scene.app;
+    let run = scene.share("claude", true);
+    let link = joined(app, CODEX);
+    let waits = thread::spawn(move || {
+        let answer = read(&link);
+        (link, answer)
+    });
+    soon("asking", || app.run(&run)["asking"]["name"] == CODEX);
+    app.stop(&run);
+    let (link, answer) = waits.join().unwrap();
+    no(&answer, NOT_OPEN);
+    let late = json!({"client":"allow", "name":CODEX});
+    app.refuse("PUT", &path(&run), late, "stale");
+    no(&read(&link), NOT_OPEN);
+    assert_eq!(app.ends(&run, "stopped")["read_at"], Value::Null);
+    Ok(())
+}
+
+#[test]
 fn no_name_claims_a_review_for_another_agent() -> Result<()> {
     let scene = scene()?;
     let app = &scene.app;
