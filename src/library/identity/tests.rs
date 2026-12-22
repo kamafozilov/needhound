@@ -9,6 +9,14 @@ fn outcome(title: &str, observation: &str, proposal: &str) -> Result<Outcome> {
     Ok(Outcome::Recommendation { recommendation })
 }
 
+fn unlinked(db: &Library) -> Result<Value> {
+    let mut feed = db.personal()?;
+    for idea in feed["ideas"].as_array_mut().unwrap() {
+        idea.as_object_mut().unwrap().remove("linked").unwrap();
+    }
+    Ok(feed)
+}
+
 fn pending(db: &Library) -> Result<String> {
     Ok(db.personal()?["pending"][0]["snapshot"]
         .as_str()
@@ -52,11 +60,11 @@ fn v8_project_revisions_preserve_exports_notes_and_decisions() -> Result<()> {
         observation: "Fix passed".into(),
     };
     assert!(db.receive_note(&first, 20, &note, || Ok(()))?);
-    let before = db.personal()?;
+    let before = unlinked(&db)?;
     crate::library::tests::downgrade_to_v8(&db.db)?;
     drop(db);
     let mut db = Library::open(dir.path())?;
-    assert_eq!(db.personal()?, before);
+    assert_eq!(unlinked(&db)?, before);
     assert!(first.active(&db));
     let reworded = outcome(
         "Check the key",
@@ -80,7 +88,8 @@ fn v8_project_revisions_preserve_exports_notes_and_decisions() -> Result<()> {
     );
     assert!(db.place(&key, same(1, 1, true)).is_err());
     db.place(&key, same(1, 1, false))?;
-    assert_eq!(db.personal()?, before);
+    assert_eq!(db.personal()?["ideas"][0]["linked"], json!([key]));
+    assert_eq!(unlinked(&db)?, before);
     assert_eq!(db.results(&project)?[0].idea_id.as_deref(), Some(id));
     assert!(db.place(&key, Placement::Separate).is_err());
 
@@ -109,7 +118,7 @@ fn v8_project_revisions_preserve_exports_notes_and_decisions() -> Result<()> {
     );
     assert!(!second.packet().to_string().contains("Two misses"));
     assert!(db.receive_note(&second, 22, &note, || Ok(()))?);
-    let feed = db.personal()?;
+    let feed = unlinked(&db)?;
     let current = &feed["ideas"][0];
     assert_eq!(current["updates"][0]["changes"], preview["changes"]);
     assert_eq!(current["history"], before["ideas"][0]["history"]);
@@ -131,7 +140,7 @@ fn v8_project_revisions_preserve_exports_notes_and_decisions() -> Result<()> {
     let key = pending(&db)?;
     assert!(db.place(&key, same(2, 1, true)).is_err());
     db.place(&key, same(2, 1, false))?;
-    assert_eq!(db.personal()?, feed);
+    assert_eq!(unlinked(&db)?, feed);
 
     assert!(decide(&db, id, 2, 1, "implement")?);
     for (n, text) in [(5, "Four misses"), (6, "Five misses")] {
@@ -204,13 +213,13 @@ fn a_pending_match_requires_the_current_gap_check_even_after_reopening() -> Resu
             version,
             source: source.map(str::to_owned),
         })?;
-        let before = db.personal()?;
+        let before = unlinked(&db)?;
         for stale in 0..=version {
             assert!(db.place(&snapshot, compare(stale)).is_err());
             assert!(db.place(&snapshot, same(stale, false)).is_err());
             assert!(db.place(&snapshot, same(stale, true)).is_err());
         }
-        assert_eq!(db.personal()?, before);
+        assert_eq!(unlinked(&db)?, before);
     }
     db.place(&snapshot, same(2, false))?;
     assert_eq!(db.idea(Scope::Personal, &id)?.unwrap().revision, 1);
@@ -446,7 +455,7 @@ fn discover_topics_share_only_confirmed_needs_not_project_revisions() -> Result<
         decision_version: 1,
     };
     let stale = db.review_idea(target(1))?;
-    let before = db.personal()?;
+    let before = unlinked(&db)?;
     let copy = support(&mut db, "receipt", "hn:2", "Sent two receipts")?;
     let key = pending(&db)?;
     assert!(db.discover_decision(&copy)?.is_none());
@@ -469,7 +478,7 @@ fn discover_topics_share_only_confirmed_needs_not_project_revisions() -> Result<
             advance: false,
         },
     )?;
-    assert_eq!(db.personal()?, before);
+    assert_eq!(unlinked(&db)?, before);
     assert!(stale.active(&db));
     for (topic, account, text) in [
         ("older", "hn:8", "Outdated account"),
@@ -497,7 +506,7 @@ fn discover_topics_share_only_confirmed_needs_not_project_revisions() -> Result<
                 advance: false,
             },
         )?;
-        assert_eq!(db.personal()?, before);
+        assert_eq!(unlinked(&db)?, before);
     }
     let new = support(&mut db, "payment", "hn:3", "A second debit")?;
     let key = pending(&db)?;

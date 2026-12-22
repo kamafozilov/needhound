@@ -1,6 +1,9 @@
 use super::*;
 
+pub(super) use migrate::tests::downgrade_to_v12;
+
 pub(super) fn downgrade_to_v8(db: &Connection) -> Result<()> {
+    downgrade_to_v12(db)?;
     db.execute_batch(
         "DROP TABLE project_reviews; DROP TABLE schedules; DROP TABLE project_reads; DROP VIEW idea_versions; DROP TABLE idea_links; DROP TABLE project_observations;
          DROP TABLE gap_checks; PRAGMA user_version=8",
@@ -39,6 +42,7 @@ fn v9_activity_never_invents_reads_or_loses_results_on_interruption() -> Result<
     let id = result.idea_id.as_ref().unwrap();
     assert!(db.decide(id, change(0, "save"))?);
     let before = db.personal()?;
+    downgrade_to_v12(&db.db)?;
     db.db
         .execute_batch("DROP TABLE project_reviews; DROP TABLE schedules; DROP TABLE project_reads; PRAGMA user_version=9")?;
     drop(db);
@@ -783,7 +787,11 @@ fn failed_writes_do_not_leave_partial_samples_or_change_a_decision() -> Result<(
 #[test]
 fn unsupported_or_damaged_libraries_are_not_reinitialized() -> Result<()> {
     for change in [
-        "PRAGMA user_version = 13",
+        "PRAGMA user_version = 14",
+        "PRAGMA user_version = 12",
+        "DROP TABLE settings",
+        "DROP TRIGGER project_mark",
+        "DROP INDEX one_open_run",
         "PRAGMA user_version = 11",
         "DROP TABLE project_reviews",
         "PRAGMA user_version = 10",

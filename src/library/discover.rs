@@ -1,7 +1,7 @@
 use super::*;
 
 mod analysis;
-pub use analysis::{Analysis, Assessment, ConflictingReply, Reply, Reviewed, Selection};
+pub use analysis::{Analysis, Assessment, Candidate, Citation, Reply, Reviewed, Selection};
 
 pub const GITHUB_HOST: &str = "api.github.com";
 pub const ISSUES_PATH: &str = "/search/issues";
@@ -33,7 +33,10 @@ impl PublicScope {
                     .all(|b| b.is_ascii_alphanumeric() || b" -".contains(&b))
                 && topic.trim() == topic
                 && !topic.contains("  "),
-            "Invalid public topic"
+            Refusal::invalid(
+                "topic",
+                "Use up to 64 letters, digits, spaces and hyphens from the English alphabet."
+            )
         );
         Ok(Self {
             topic: topic.into(),
@@ -157,10 +160,7 @@ impl Library {
         collection: &Collection,
     ) -> Result<()> {
         let tx = rusqlite::Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
-        ensure!(
-            !self.schedule(topic)?.pending,
-            "Review scheduled reports first"
-        );
+        ensure!(!self.schedule(topic)?.pending, Refusal::PendingReview);
         Self::save_search(&tx, topic, revision, collection)?;
         tx.commit()?;
         Ok(())
@@ -180,7 +180,7 @@ impl Library {
             )
             .optional()?;
         let (current, complete) = previous.unwrap_or_default();
-        ensure!(revision == current, "Search changed");
+        ensure!(revision == current, Refusal::Stale);
         let snapshot = serde_json::to_string(collection)?;
         let (partial, complete, unchanged) =
             if Collection::needs(&collection.ask) || Collection::needs(&collection.github) {

@@ -111,7 +111,7 @@ pub(crate) fn record(
         "SELECT EXISTS(SELECT 1 FROM schedules WHERE kind='project' AND target=?1 AND pending IS NOT NULL)",
         [id], |r| r.get(0)
     )?;
-    ensure!(!pending, "Review the pending summary first");
+    ensure!(!pending, Refusal::PendingReview);
     let displaced = db
         .prepare(
             "SELECT project_id FROM local_links WHERE root=?1 AND project_id<>?3
@@ -183,7 +183,7 @@ impl Library {
         )?;
         ensure!(
             current && project.scope.matches(&self.db, &project.id)?,
-            "Review changed"
+            Refusal::Stale
         );
         Ok(state)
     }
@@ -194,9 +194,9 @@ impl Library {
         hours: i64,
         now: i64,
     ) -> Result<ProjectConsent> {
-        ensure!(matches!(hours, 6 | 24 | 168), "Invalid interval");
+        check_hours(hours)?;
         let state = self.reviewed_schedule(project)?;
-        ensure!(!state.pending, "Review pending summary first");
+        ensure!(!state.pending, Refusal::PendingReview);
         Ok(ProjectConsent {
             project: project.clone(),
             version: state.version,
@@ -210,10 +210,10 @@ impl Library {
         let mut current = self.review_project_schedule(&plan.project, plan.hours, clock())?;
         ensure!(
             (0..300).contains(&(current.first - plan.first)),
-            "Review expired"
+            Refusal::Expired
         );
         current.first = plan.first;
-        ensure!(current == *plan, "Review changed");
+        ensure!(current == *plan, Refusal::Stale);
         self.activate(
             "project",
             &plan.project.id,
@@ -233,11 +233,8 @@ impl Library {
         let Some(id) = source.project(&self.db)? else {
             return Ok(None);
         };
-        let lock = self.target_lock("project", &id)?.context("Project busy")?;
-        ensure!(
-            !self.project_schedule(&id)?.pending,
-            "Review the pending summary first"
-        );
+        let lock = self.target_lock("project", &id)?.context(Refusal::Busy)?;
+        ensure!(!self.project_schedule(&id)?.pending, Refusal::PendingReview);
         Ok(Some(lock))
     }
 
@@ -322,7 +319,7 @@ impl Library {
     ) -> Result<ProjectDraft> {
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let draft = self.project_draft(id, version)?;
-        ensure!(!keep || draft.scope.matches(&tx, id)?, "Project changed");
+        ensure!(!keep || draft.scope.matches(&tx, id)?, Refusal::Stale);
         remember(&tx, id, &draft.facts)?;
         let due = match self.project_schedule(id)?.mode {
             Mode::Manual => None,

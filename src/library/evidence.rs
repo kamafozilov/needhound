@@ -54,7 +54,8 @@ impl IdeaTarget {
             Some(project) => db.query_row(
                 "SELECT i.snapshot, r.recorded_at FROM ideas i
                  JOIN projects p ON i.project_id=p.id
-                 JOIN local_results r ON r.idea_id=i.id AND r.project_id=p.id
+                 JOIN result_ideas n ON n.idea_id=i.id
+                 JOIN local_results r ON r.reference=n.reference AND r.project_id=p.id
                  JOIN idea_versions v ON v.snapshot_id=i.id
                  WHERE p.scope='personal' AND p.id=?1 AND v.idea_id=?2 AND v.revision=?3 AND v.is_current",
                 params![project, self.idea_id, self.revision],
@@ -71,7 +72,7 @@ impl IdeaTarget {
             "SELECT version, state FROM decisions WHERE idea_id=?1 ORDER BY version DESC LIMIT 1",
             [&self.idea_id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
         ).optional()?.unwrap_or((0, "active".into()));
-        ensure!(version == self.decision_version, "Decision changed");
+        ensure!(version == self.decision_version, Refusal::Stale);
         let mut packet = json!({
             "idea_id":self.idea_id, "revision":self.revision, "decision":state,
             "decision_version":version, "recorded_at":recorded_at
@@ -88,6 +89,10 @@ impl IdeaTarget {
 }
 
 impl IdeaReview {
+    pub fn idea_id(&self) -> &str {
+        &self.target.idea_id
+    }
+
     pub fn packet(&self) -> &Value {
         &self.packet
     }
@@ -96,7 +101,7 @@ impl IdeaReview {
         ensure!(
             self.target.resolve(db)? == self.packet
                 && self.gap_version == identity::gap_version(db, &self.target.idea_id)?,
-            "Idea changed"
+            Refusal::Stale
         );
         Ok(())
     }
@@ -126,8 +131,8 @@ impl Library {
         note: &EvidenceNote,
         authorize: impl FnOnce() -> Result<G>,
     ) -> Result<bool> {
-        validate_text(&note.source, 160)?;
-        validate_text(&note.observation, 1024)?;
+        check_field("source", &note.source, 160)?;
+        check_field("observation", &note.observation, 1024)?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Exclusive)?;
