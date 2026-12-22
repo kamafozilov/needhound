@@ -1,6 +1,6 @@
 """Run the same browser checks against the mock in tests/mock and against the real server.
 
-flows.py and breaks.py hold the checks. Run one of them by hand:
+flows.py, breaks.py and discover.py hold the checks. Run one of them by hand:
 
   python3 tests/breaks.py                      both servers, in Chromium
   python3 tests/breaks.py app                  only the real server
@@ -269,6 +269,8 @@ def fill(home, data):
         for idea in reversed(data["ideas"]):
             if one := idea.get("analysis"):
                 reference = one["reference"]
+                one["reviewed"]["selection"]["ids"].sort()
+                one["reviewed"]["reports"].sort(key=lambda report: report["id"])
                 db.execute("INSERT INTO discover_analyses VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL)", (
                     reference, one["reviewed"]["selection"]["topic"], reference.encode(), json.dumps(one["reviewed"]),
                     json.dumps(one["reply"]), one["received"]))
@@ -288,7 +290,7 @@ def app(home, empty):
     """The real server with a fresh copy of the library. Rivet is read once, so its schedule can be set."""
     library = home / ".needhound"
     shutil.rmtree(library, ignore_errors=True)
-    for name in ("offset", "requests"):
+    for name in ("offset", "requests", "mode", "hold"):
         (home / name).unlink(missing_ok=True)
     if not empty:
         shutil.copytree(home / "library", library)

@@ -21,7 +21,7 @@ const projectIdea = (key, project_id, day, hour, type, audience, summary, report
 })
 const discoverIdea = (key, topic, day, hour, reply, reports, check, extra = {}) => ({
   id: hex(key, 32), revision: 1, recorded_at: sql(day, hour, 30), history: [], checks: [], notes: [], agent: 'claude', ...extra,
-  analysis: { reference: hex(key + 'ref', 24), reviewed: { selection: { topic, revision: 1, ids: reports.map(report => report.id) }, ask_checked: rfc(day, hour), github_checked: rfc(day, hour), reports }, reply: { kind: 'candidate', ...reply }, received: sql(day, hour, 10), assessment: { kind: 'supported', independent: true, same_need: true, gap_confirmed: true, ...check }, assessed: sql(day, hour, 30), idea_id: hex(key, 32), current: null, agent: 'claude' }
+  analysis: { reference: hex(key + 'ref', 24), reviewed: { selection: { topic, revision: 1, ids: reports.map(report => report.id) }, ask_checked: rfc(day, hour), github_checked: rfc(day, hour), reports }, reply: { kind: 'candidate', ...reply }, received: sql(day, hour, 10), assessment: { kind: 'supported', independent: true, same_need: true, gap_confirmed: true, ...check }, assessed: sql(day, hour, 30), idea_id: hex(key, 32), current: true, agent: 'claude' }
 })
 const report = (id, url, published, title, excerpt) => ({ id, url, published, title, excerpt, digest: hex(id, 64) })
 
@@ -64,23 +64,29 @@ export const ideas = () => [
     { id: 'Folio preview', text: 'It shows the notebook as it will look.', url: '' })
 ]
 
+// A search in the shape of the API. A source is null until it has finished.
+export const page = (checked, leads, errors = {}, sources = ['github', 'ask']) => {
+  const kept = leads.map(lead => lead.filter(one => sources.some(key => one.id.startsWith(key) && !errors[key]))).filter(lead => lead.length)
+  const part = key => sources.includes(key) ? { checked, error: errors[key] ?? null, count: kept.flat().filter(one => one.id.startsWith(key)).length } : null
+  return { ask: part('ask'), github: part('github'), leads: kept }
+}
 export const topics = () => {
   const lead = (...reports) => reports
   const webhook = [
     lead(report('ask:41830022', 'https://news.example/item?id=41830022', '2026-12-03', 'Ask HN: How do you test webhook retries?', 'Our payment provider retries for three days. When one of our handlers fails, we copy the payload out of the logs and curl it at staging. It takes an hour each time and we still miss the header that says which attempt it is.')),
     lead(report('github:relaybin/relaybin#67', 'https://github.example/relaybin/relaybin/issues/67', '2026-11-18', 'Preview the retry schedule', 'I want to see what the third retry looks like before it happens for real. Relaybin only replays events that it has already recorded. We lost a day in October because our handler refused the second attempt.')),
-    lead(report('github:hookline/hookline#212', 'https://github.example/hookline/hookline/issues/212', '2026-12-14', 'Signature check fails when an event is replayed', 'The timestamp in the signature is old by the time we replay the event, so our check refuses it. We turned the check off on staging, which is not great.'), report('ask:41846610', 'https://news.example/item?id=41846610', '2026-12-15', 'Ask HN: Replaying signed webhooks?', 'I opened hookline issue 212 yesterday. Replayed events fail our signature check because the timestamp is old. How do others handle this?')),
+    lead(report('github:hookline/hookline#212', 'https://github.example/hookline/hookline/issues/212', '2026-12-14', 'Signature check fails when an event is replayed', 'The timestamp in the signature is old by the time we replay the event, so our check refuses it. We turned the check off on staging, which is not great.'), report('ask:41846610', 'https://news.example/item?id=41846610', '2026-12-15', 'Ask HN: Replaying signed webhooks?', 'I opened https://github.example/hookline/hookline/issues/212 yesterday. Replayed events fail our signature check because the timestamp is old. How do others handle this?')),
     lead(report('github:hookline/hookline#198', 'https://github.example/hookline/hookline/issues/198', '2026-11-30', 'Retries arrive out of order', 'The second attempt of event A can arrive after event B. Our handler applies B first and then overwrites it with the older state.')),
     lead(report('github:parcelkit/parcelkit#80', 'https://github.example/parcelkit/parcelkit/issues/80', '2026-10-22', 'Show the headers of each attempt', 'The dashboard shows the body but not the headers. We need the attempt number to know which retry we are looking at…'))
   ]
-  const search = (days, hour, leads, github = {}, ask = {}) => ({ ask: { checked: rfc(days, hour), error: null, count: 12, ...ask }, github: { checked: rfc(days, hour), error: null, count: 10, ...github }, leads })
+  const search = (days, hour, leads) => page(rfc(days, hour), leads)
   const [, hooks, , , changes, , , inbox] = ideas()
   const quiet = lead(report('github:tablekit/tablekit#51', 'https://github.example/tablekit/tablekit/issues/51', '2026-12-10', 'CSV export drops the header row', 'When the table is filtered, the export starts at the first row and the header is missing.'))
   return {
     'webhook retries': { topic: 'webhook retries', revision: 3, unchanged: false, schedule: { mode: 'manual', version: 0 }, analyses: [hooks.analysis], partial: null, complete: search(0, 9, webhook) },
     'api changelogs': { topic: 'api changelogs', revision: 1, unchanged: true, schedule: { mode: 'manual', version: 0 }, analyses: [changes.analysis], partial: null, complete: search(-4, 10, changes.analysis.reviewed.reports.map(one => [one])) },
     'email previews': { topic: 'email previews', revision: 1, unchanged: false, schedule: { mode: 'manual', version: 0 }, analyses: [inbox.analysis], partial: null, complete: search(-7, 9, inbox.analysis.reviewed.reports.map(one => [one])) },
-    'csv exports': { topic: 'csv exports', revision: 1, unchanged: false, schedule: { mode: 'manual', version: 0 }, analyses: [], partial: null, complete: search(-9, 13, [quiet], { count: 1 }, { count: 0 }) }
+    'csv exports': { topic: 'csv exports', revision: 1, unchanged: false, schedule: { mode: 'manual', version: 0 }, analyses: [], partial: null, complete: search(-9, 13, [quiet]) }
   }
 }
 

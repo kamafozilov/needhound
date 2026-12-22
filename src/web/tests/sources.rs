@@ -21,6 +21,9 @@ pub(super) fn fixture(
 ) -> Box<crate::discover::Fetch> {
     Box::new(move |endpoint, path| {
         log(path);
+        if mode == "down" {
+            return Err(Error::Unavailable);
+        }
         let data = match (endpoint, path) {
             (Endpoint::GitHub, path) => {
                 if mode == "limited" {

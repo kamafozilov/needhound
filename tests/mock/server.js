@@ -95,7 +95,7 @@ export const agentReturns = () => {
   if (run.target.kind === 'idea') { const idea = db.ideas.find(one => one.id === run.target.id); idea.notes.unshift({ revision: idea.revision, received: stamp(), source: 'Rivet cache logs, version 4', observation: 'The log prints the full key for each run. It still does not say which part changed, so the gap looks open.' }); return endRun('done', { result: { kind: 'note', idea_id: idea.id } }) }
   if (run.target.kind === 'topic') {
     const topic = db.topics[run.target.id], leads = (topic.complete ?? topic.partial).leads.flat(), picked = run.items.map(id => leads.find(one => one.id === id)), reference = hex(run.id, 24)
-    topic.analyses.unshift({ reference, reviewed: { selection: { topic: run.target.id, revision: topic.revision, ids: run.items }, ask_checked: (topic.complete ?? topic.partial).ask.checked, github_checked: (topic.complete ?? topic.partial).github.checked, reports: picked }, agent: run.agent, received: stamp(), assessment: null, assessed: null, idea_id: null, current: null,
+    topic.analyses.unshift({ reference, reviewed: { selection: { topic: run.target.id, revision: topic.revision, ids: run.items }, ask_checked: (topic.complete ?? topic.partial).ask.checked, github_checked: (topic.complete ?? topic.partial).github.checked, reports: picked }, agent: run.agent, received: stamp(), assessment: null, assessed: null, idea_id: null, current: true,
       reply: { kind: 'candidate', ...candidate(run.target.id, picked) } })
     return endRun('done', { result: { kind: 'candidate', topic: run.target.id, reference } })
   }
@@ -112,22 +112,27 @@ const candidate = (topic, reports) => ({ title: topic.includes('webhook') ? 'Pre
 const simulate = () => { if (!db.auto) return; const run = db.run; later(4500, () => { if (db.run === run) agentReads() }); const back = () => later(9500, () => { if (db.run === run) run.allow_result ? agentReturns() : later(4000, back) }); back() }
 
 // Searching public reports
-const collect = async (topic, retry) => {
-  const known = db.topics[topic], mine = db
-  db.collecting = [topic]; if (!db.topicOrder.includes(topic)) db.topicOrder.unshift(topic)
-  db.topics[topic] = { topic, revision: known?.revision ?? 0, unchanged: false, schedule: known?.schedule ?? { mode: 'manual', version: 0 }, analyses: known?.analyses ?? [], partial: known?.partial ?? null, complete: known?.complete ?? null, stage: { github: 'checking', ask: 'waiting' } }; touch()
-  await wait(2200); if (mine !== db) return
-  const entry = db.topics[topic]; if (!entry.stage) return
-  if (!db.collecting.length) { entry.stage = null; return }
-  entry.stage = { github: db.failGithub ? 'failed' : 'done', ask: 'checking' }; touch()
-  await wait(2200); if (mine !== db || !db.collecting.length) return
-  const leads = known?.complete?.leads ?? data.topics()['webhook retries'].leads ?? data.topics()['webhook retries'].complete.leads
-  const checked = new Date(now() * 1000).toISOString().slice(0, 19) + 'Z', stop = db.failGithub
-  const result = { ask: { checked, error: null, count: 12 }, github: { checked, error: stop ? 'GitHub did not answer in time.' : null, count: stop ? 0 : 10 }, leads: stop ? leads.map(lead => lead.filter(one => one.id.startsWith('ask'))).filter(lead => lead.length) : leads }
-  entry.revision++; entry.stage = null; db.failGithub = false
-  if (stop) entry.partial = result; else { entry.partial = null; entry.complete = result }
-  db.collecting = []
-  event('search', topicTarget(topic), stop ? 'partial' : 'done', stop ? 'GitHub failed. 12 Ask HN posts checked' : '10 GitHub issues and 12 Ask HN posts checked', { left: 'GitHub', what: `The words “${topic}”` }, `/discover/${encodeURIComponent(topic)}`)
+const leadsOf = topic => (db.topics[topic]?.complete ?? data.topics()['webhook retries'].complete).leads
+const collect = async ({ topic, retry, query, ask }) => {
+  const known = db.topics[topic], mine = db, pages = { github: query ? null : known.partial.github, ask: ask ? null : known.partial.ask }, errors = {}
+  if (!db.topicOrder.includes(topic)) db.topicOrder.unshift(topic)
+  const entry = db.topics[topic] = { topic, revision: (known?.revision ?? 0) + 1, unchanged: false, schedule: known?.schedule ?? { mode: 'manual', version: 0 }, analyses: known?.analyses ?? [], partial: retry ? known.partial : null, complete: known?.complete ?? null, stopped: null, interrupted: null, unsaved: null, stage: { github: query ? 'waiting' : 'done', ask: ask ? 'waiting' : 'done' } }
+  db.collecting = [topic]; touch()
+  for (const key of ['github', 'ask']) {
+    if (pages[key]) continue
+    entry.stage = { ...entry.stage, [key]: 'checking' }; touch()
+    await wait(2200); if (mine !== db || !entry.stage) return
+    if (key === 'github' && db.failGithub) { errors.github = 'Unavailable'; db.failGithub = false }
+    const checked = new Date(now() * 1000).toISOString().slice(0, 19) + 'Z', found = data.page(checked, leadsOf(topic), errors)
+    pages[key] = found[key]
+    const sources = Object.keys(pages).filter(name => pages[name]), old = Object.fromEntries(sources.filter(name => pages[name].error).map(name => [name, pages[name].error]))
+    entry.partial = { ...pages, leads: data.page(checked, leadsOf(topic), old, sources).leads }; entry.revision++
+    entry.stage = { ...entry.stage, [key]: pages[key].error ? 'failed' : 'done' }; touch()
+  }
+  const bad = ['github', 'ask'].filter(key => pages[key].error)
+  if (!bad.length) Object.assign(entry, { complete: entry.partial, partial: null })
+  entry.stage = null; db.collecting = []
+  event('search', topicTarget(topic), bad.length ? 'partial' : 'done', bad.length ? 'GitHub failed. Ask HN finished' : 'GitHub and Ask HN finished', { left: 'GitHub', what: `The words “${topic}”` }, `/discover/${encodeURIComponent(topic)}`)
   touch()
 }
 
@@ -243,25 +248,26 @@ on('POST', '/public/github/files', async (_, body) => {
 on('DELETE', '/public/github', (_, body) => { delete db.offers[body.nonce]; return null })
 on('GET', '/reads/{read}', ({ read }) => { const found = db.reads[read]; if (!found || found.expires < now()) fail(409, 'expired', 'This text is no longer in memory. Read the files again.'); return { ...found, name: project(found.project).name } })
 
-on('GET', '/public/discover', () => db.topicOrder.map(name => { const topic = db.topics[name], last = topic.partial ?? topic.complete; return { topic: name, checked: last?.github.checked ?? null, leads: last?.leads.length ?? 0, analyses: topic.analyses.length, partial: Boolean(topic.partial), scheduled: topic.schedule.mode === 'review_first', pending: Boolean(topic.schedule.pending) } }))
+const needs = page => !page || Boolean(page.error)
+on('GET', '/public/discover', () => db.topicOrder.map(name => { const topic = db.topics[name], done = topic.partial && ['github', 'ask'].some(key => !needs(topic.partial[key])), last = done || !topic.complete ? topic.partial : topic.complete; return { topic: name, checked: (last?.github ?? last?.ask)?.checked ?? null, leads: last?.leads.length ?? 0, analyses: topic.analyses.length, partial: Boolean(topic.partial), failed: [['github', 'GitHub'], ['ask', 'Ask HN']].filter(([key]) => topic.partial?.[key]?.error).map(([, name]) => name), unfinished: Boolean(topic.stopped || topic.interrupted), scheduled: topic.schedule.mode === 'review_first', pending: Boolean(topic.schedule.pending) } }))
 on('PUT', '/public/discover', (_, { topic, retry }) => {
   if (!/^[A-Za-z0-9 -]{1,64}$/.test(topic) || !topic.trim()) fail(422, 'invalid', 'Use up to 64 English letters, digits, spaces and hyphens.', 'topic')
   const name = topic.trim().toLowerCase().replace(/\s+/g, ' '), known = db.topics[name]
   if (known?.schedule.pending) fail(423, 'pending_review', 'Scheduled reports for this topic are waiting. Review them first.')
-  return { nonce: offer('search', { topic: name }), plan: { topic: name, revision: known?.revision ?? 0, retry: Boolean(retry), ask: !retry || Boolean(known?.partial?.ask.error), query: retry && !known?.partial?.github.error ? null : `${name} in:title,body is:issue is:public sort:created-desc` } }
+  return { nonce: offer('search', { topic: name }), plan: { topic: name, revision: known?.revision ?? 0, retry: Boolean(retry), ask: !retry || needs(known?.partial?.ask), query: retry && !needs(known?.partial?.github) ? null : `${name} in:title,body is:issue is:public sort:created-desc` } }
 })
-on('POST', '/public/discover', async (_, body) => { use(body.nonce, 'search'); await collect(body.plan.topic, body.plan.retry); return null })
+on('POST', '/public/discover', async (_, body) => { use(body.nonce, 'search'); await collect(body.plan); return null })
 on('DELETE', '/public/discover', (_, body) => { delete db.offers[body.nonce]; return null })
 on('GET', '/public/discover/{topic}', ({ topic }) => db.topics[topic] ?? fail(404, 'not_found', 'This topic is not in your library.'))
-on('POST', '/public/discover/{topic}/stop', ({ topic }) => { const entry = db.topics[topic]; db.collecting = []; entry.stopped = { github: entry.stage?.github === 'done', ask: false }; entry.stage = null; event('search', topicTarget(topic), 'stopped', 'You stopped it. Finished sources are kept', { left: 'GitHub', what: `The words “${topic}”` }, `/discover/${encodeURIComponent(topic)}`); touch(); return null })
+on('POST', '/public/discover/{topic}/stop', ({ topic }) => { const entry = db.topics[topic]; db.collecting = []; if (!entry.stage) return null; entry.stopped = { github: !needs(entry.partial?.github), ask: !needs(entry.partial?.ask) }; entry.stage = null; event('search', topicTarget(topic), 'stopped', 'You stopped it. Finished sources are kept', { left: 'GitHub', what: `The words “${topic}”` }, `/discover/${encodeURIComponent(topic)}`); touch(); return null })
 on('PUT', '/public/discover/{topic}/{reference}/check', ({ topic, reference }, body) => {
   const entry = db.topics[topic], found = entry?.analyses.find(one => one.reference === reference) ?? fail(404, 'not_found', 'This analysis is not in your library.')
   if (entry.revision !== body.revision || found.assessment) fail(409, 'stale', STALE)
   Object.assign(found, { assessment: body.assessment, assessed: stamp() }); touch()
   event('check', topicTarget(topic), 'done', body.assessment.kind === 'supported' ? 'You confirmed the gap. It became an idea' : body.assessment.kind === 'solved' ? 'You found that it is already solved' : 'You found too little evidence', null, `/discover/${encodeURIComponent(topic)}/${reference}`)
-  if (body.assessment.kind !== 'supported') return { idea_id: null, snapshot: null }
-  if (db.similar) { db.pending.unshift({ snapshot: hex(reference, 24), recorded_at: stamp(), analysis: found }); return { idea_id: null, snapshot: hex(reference, 24) } }
-  found.idea_id = hex(reference, 32); db.ideas.unshift({ id: found.idea_id, revision: 1, recorded_at: stamp(), history: [], checks: [], notes: [], agent: found.agent, analysis: found }); touch(); return { idea_id: found.idea_id, snapshot: null }
+  if (body.assessment.kind !== 'supported') return { id: null, snapshot: null }
+  if (db.similar) { db.pending.unshift({ snapshot: hex(reference, 24), recorded_at: stamp(), analysis: found }); return { id: null, snapshot: hex(reference, 24) } }
+  found.idea_id = hex(reference, 32); db.ideas.unshift({ id: found.idea_id, revision: 1, recorded_at: stamp(), history: [], checks: [], notes: [], agent: found.agent, analysis: found }); touch(); return { id: found.idea_id, snapshot: null }
 })
 
 const targets = () => [...db.topicOrder.map(name => ({ kind: 'discover', target: name, name, source: 'discover', eligible: Boolean(db.topics[name].complete), schedule: { version: 0, pending: false, scope_changed: false, status: null, updated: null, ...db.topics[name].schedule } })), ...db.projects.map(item => ({ kind: 'project', target: item.id, name: item.name, source: item.source, eligible: item.eligible && item.state === 'linked' && !item.schedule.pending, files: item.eligible ? item.files : null, mark: item.mark, root: item.root, state: item.state, schedule: item.schedule }))]
@@ -283,7 +289,7 @@ on('PUT', '/public/schedule/pending', (_, { kind, target }) => {
   const id = offer('pending', { target }), base = { kind, target, nonce: id, version: schedule.version, updated: schedule.updated }
   if (kind === 'project') { const item = project(target); return { ...base, changed: schedule.old ? undefined : 3, view: { files: item.files, facts: schedule.old ? ['README.md: word count 1,204. Mentions: cache, CI.', 'package.json: 4 dependencies, 4 scripts.'] : [], root: item.root ?? null, repository: item.repository ?? null, commit: item.commit ?? null } } }
   const leads = db.topics[target].complete.leads
-  return { ...base, view: { ask: { checked: schedule.updated, count: 12 }, github: { checked: schedule.updated, count: 10 }, leads: leads.slice(2, 5) } }
+  return { ...base, view: { ask: { checked: schedule.updated, error: null, count: 1 }, github: { checked: schedule.updated, error: null, count: 3 }, leads: leads.slice(2, 5) } }
 })
 on('POST', '/public/schedule/pending', (_, { kind, target, nonce: id, keep }) => { use(id, 'pending'); const schedule = scheduleOf(kind, target); Object.assign(schedule, { pending: false, status: keep ? 'Opened for review' : 'Discarded', updated: now(), version: schedule.version + 1 }); if (kind === 'project') project(target).eligible = !keep || project(target).eligible; event(kind === 'project' ? 'read' : 'search', kind === 'project' ? targetOf(project(target)) : topicTarget(target), 'done', keep ? 'You kept the scheduled result' : 'You discarded the scheduled result'); touch(); return keep ? { project_id: target, recorded: null, snapshot: { used: [], skipped: [], facts: [] }, github: null } : null })
 on('DELETE', '/public/schedule/pending', (_, body) => { delete db.offers[body.nonce]; return null })
