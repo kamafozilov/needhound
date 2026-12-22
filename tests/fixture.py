@@ -72,9 +72,10 @@ def fixture(home, port=0):
     try:
         yield launch(home, port)
     finally:
-        server = RUNNING.pop(home)
-        server.terminate()
-        server.wait(timeout=5)
+        # A check can kill the server and start another one in the same folder.
+        if server := RUNNING.pop(home, None):
+            server.terminate()
+            server.wait(timeout=5)
 
 
 @contextmanager

@@ -10,9 +10,9 @@ from contextlib import suppress
 
 from playwright.sync_api import expect
 
-from agent import candidate, ideas
+from agent import candidate, ideas, until
 from fake_agents import change, order
-from stage import CACHE, check, main
+from stage import CACHE, check, main, send
 
 TOPIC = "/discover/webhook%20retries"
 LONG = "Нега бизнинг йиғиш жараёнимиз ҳар сафар кэшни йўқотади ва буни қандай тузатса бўлади? "
@@ -403,7 +403,8 @@ def waits(s):
     review(s)
     share(s)
     s.rest(300)
-    if s.page.evaluate("'navigation' in globalThis"):
+    # Firefox does not say that a page opened a link to a program.
+    if s.engine != "firefox":
         [url] = s.page.evaluate("opened")
         assert url.startswith("claude-cli://open?q=Use%20the%20needhound"), url
     s.see("Press Enter in Claude Code")
@@ -485,10 +486,11 @@ def left(s):
     allow = s.control("Let it read")
     allow.wait_for()
     s.rest(800)
-    s.network(delay=700)
+    # The page still shows the question while NeedHound already knows that the program left.
+    s.network(delay=4000)
     agent.process.kill()
-    agent.process.wait()
-    s.rest(150)
+    until("the program left", lambda: not send(s.url, "GET", "/state", {})["run"].get("asking"))
+    s.network(delay=0)
     allow.click()
     s.see("does not ask any more")
     assert s.get("/state")["run"]["state"] == "waiting"
