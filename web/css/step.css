@@ -35,6 +35,9 @@ pre.sheet { margin: 0; padding: var(--s4); background: var(--sunk); font: 400 13
 @media (max-width: 1119px) { .step { grid-template-columns: minmax(0, 1fr) 330px; } }
 @media (max-width: 899px) { .step { grid-template-columns: minmax(0, 1fr); } .step-side { position: static; } .sheet { max-height: 70vh; } .steps li:not([aria-current]) span { display: none; } }
 
+/* Results of a run that wait for a comparison */
+.is-wait { grid-template-columns: minmax(0, 1fr) auto; }
+
 /* Adding a project, and showing where it went */
 .way { display: grid; gap: var(--s4); padding: var(--s5); } .way-head { display: flex; align-items: center; gap: 13px; } .way-head h2 { font-size: var(--t3); } .way-head p { color: var(--soft); } .way-head .empty-mark { flex: none; margin: 0; }
 /* One field with its button on the same line, and the help below both */

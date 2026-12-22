@@ -12,3 +12,5 @@ const KNOWN = { 'claude-code': 'Claude Code', 'codex-mcp-client': 'Codex' }
 export const reader = run => run.client ? KNOWN[run.client.name] ?? run.client.name : AGENTS[run.agent]
 export const RETURN = () => gate('later', 'Allow one result back', h('p', 'A separate choice. It starts off.'))
 export const AGENTS = { claude: 'Claude Code', codex: 'Codex', other: 'Your agent' }
+// A known name only if that program is the one that reads. The run itself shows any other name.
+export const called = run => run.client?.matches === false ? 'Your agent' : AGENTS[run.agent]

@@ -7,6 +7,7 @@ import { trouble, answers } from './api.js'
 import { store, changes, refresh, need, poll } from './state.js'
 import { left, now, count } from './format.js'
 import { recent } from './draft.js'
+import { called } from './gates.js'
 import * as home from './views/home.js'
 import * as idea from './views/idea.js'
 import * as updates from './views/updates.js'
@@ -44,16 +45,19 @@ let lastRun = null
 const main = document.getElementById('main')
 let view, ctx, shown, turn = 0
 const drawSide = () => side.draw({ section: typeof view?.section === 'function' ? view.section(shown) : view?.section, place: view?.place?.(shown), search: () => search(ctx) })
-changes.addEventListener('state', () => { document.documentElement.dataset.theme = store.state.settings.theme; lastRun = store.state.run?.id ?? lastRun; drawSide(); poll() })
+changes.addEventListener('state', () => { document.documentElement.dataset.theme = store.state.settings.theme; drawSide(); poll(); announceRun() })
 changes.addEventListener('version', async event => {
-  const result = store.state.run === null && lastRun && store.state.last_run
-  if (ctx?.changed) await ctx.changed(event.detail)
-  if (result && result.id === lastRun && result.result && !here().pathname.startsWith('/runs/')) notice(arrived(result), { action: ['Show', () => go(`/runs/${result.id}`)] })
-  lastRun = store.state.run?.id ?? null
+  await ctx?.changed?.(event.detail)
   try { await need('library', 'projects', 'agents') } catch {}
   drawSide()
 })
-const arrived = run => `${{ claude: 'Claude Code', codex: 'Codex' }[run.agent] ?? 'Your agent'} returned ${run.result.kind === 'ideas' ? count(run.result.ideas.length, 'idea') : 'a result'} for ${run.target.name}.`
+// Any request for the state can be the one that sees the end of a run, also while another screen opens.
+const announceRun = () => {
+  const { run, last_run: last } = store.state, ended = !run && lastRun
+  lastRun = run?.id ?? null
+  if (ended && last?.id === ended && last.result && !here().pathname.startsWith('/runs/')) notice(arrived(last), { action: ['Show', () => go(`/runs/${last.id}`)] })
+}
+const arrived = run => `${called(run)} returned ${run.result.kind === 'ideas' ? count(run.result.ideas.length, 'idea') : 'a result'} for ${run.target.name}.`
 
 // Times that count down are changed in place, once a second.
 setInterval(() => { for (const node of document.querySelectorAll('[data-until]')) { const text = left(Number(node.dataset.until) - now()); if (node.textContent !== text) { node.textContent = text; if (text === '0:00') changes.dispatchEvent(new Event('expired')) } }

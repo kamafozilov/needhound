@@ -3,7 +3,7 @@ import { h, put, icon, badge, time, MAC } from './ui.js'
 import { hound } from './icons.js'
 import { store, refresh } from './state.js'
 import { tally } from './model.js'
-import { AGENTS, reader } from './gates.js'
+import { AGENTS, called } from './gates.js'
 import { left, now, count, number, at } from './format.js'
 
 const root = document.getElementById('top'), page = document.documentElement, KEY = 'needhound-sidebar'
@@ -25,7 +25,7 @@ document.addEventListener('click', event => { if (over && !root.contains(event.t
 const many = (total, words) => total > 0 && [h('span.count', { 'aria-hidden': 'true' }, number(total)), h('span.sr', `, ${words}`)]
 const agent = tip => {
   const run = store.state?.run && !store.state.run.ended && store.state.run
-  if (run) return h('a.side-agent.is-live', { href: `/runs/${run.id}`, 'data-keep': 'top-run', title: tip && 'Open the run' }, h('span.side-mark', icon('agent', 18), h('i')), h('span.side-text', h('span.clip', run.state === 'working' ? `${reader(run)} is working` : `Waiting for ${AGENTS[run.agent]}`), h('small', h('span.clip', run.target.name), h('span.nums', { 'data-until': run.expires, 'aria-label': 'Time left' }, left(run.expires - now())))))
+  if (run) return h('a.side-agent.is-live', { href: `/runs/${run.id}`, 'data-keep': 'top-run', title: tip && 'Open the run' }, h('span.side-mark', icon('agent', 18), h('i')), h('span.side-text', h('span.clip', run.state === 'working' ? `${called(run)} is working` : `Waiting for ${called(run).replace('Your', 'your')}`), h('small', h('span.clip', run.target.name), h('span.nums', { 'data-until': run.expires, 'aria-label': 'Time left' }, left(run.expires - now())))))
   const all = store.agents ?? [], known = all.filter(one => one.added).sort((a, b) => (b.seen?.at ?? 0) - (a.seen?.at ?? 0))[0]
   return h('a.side-agent', { href: '/settings/agents', class: known && 'is-on', 'data-keep': 'top-agent', title: tip && (known ? `${AGENTS[known.agent]}, connected` : 'Connect an agent') }, h('span.side-mark', icon('agent', 18), known && h('i')),
     h('span.side-text', h('span.clip', known ? AGENTS[known.agent] : store.agents ? 'No agent connected' : 'Agent'), h('small.clip', known ? known.seen ? ['Seen ', time(known.seen.at, at)] : 'Connected, not seen yet' : store.agents ? 'Connect Claude Code or Codex' : 'Not checked')))

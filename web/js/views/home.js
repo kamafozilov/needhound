@@ -4,7 +4,7 @@ import { need, refresh, store } from '../state.js'
 import { idea, newest, waits, tally } from '../model.js'
 import { ideaRows } from '../rows.js'
 import { count, at, next, number, every, left, now, brisk } from '../format.js'
-import { AGENTS, reader } from '../gates.js'
+import { called } from '../gates.js'
 import { nextStep } from './projects.js'
 import { origin, from } from '../draft.js'
 
@@ -43,7 +43,7 @@ export const render = ({ log }, ctx) => {
   // An open run needs attention only while it is open.
   const band = () => {
     const { run } = store.state
-    return run && h('section.band', { 'aria-label': 'Open run' }, h('span.band-mark', icon('agent', 18)), h('div.band-text', h('p.strong', run.state === 'working' ? `${reader(run)} is working on ${run.target.name}` : `${run.target.name} is waiting for ${run.agent === 'other' ? 'your agent' : AGENTS[run.agent]}`), h('p.small', run.state === 'working' ? 'The result appears here when it is ready.' : 'Start the agent before the time runs out.')),
+    return run && h('section.band', { 'aria-label': 'Open run' }, h('span.band-mark', icon('agent', 18)), h('div.band-text', h('p.strong', run.state === 'working' ? `${called(run)} is working on ${run.target.name}` : `${run.target.name} is waiting for ${called(run).replace('Your', 'your')}`), h('p.small', run.state === 'working' ? 'The result appears here when it is ready.' : 'Start the agent before the time runs out.')),
       h('p.band-time', h('b', { 'data-until': run.expires }, left(run.expires - now())), h('small', 'left')), go('Open the run', `/runs/${run.id}`, { kind: 'main', keep: 'open-run' }))
   }
   // What to do next with each project. Those that wait for something come first.
