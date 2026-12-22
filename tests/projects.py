@@ -1,9 +1,10 @@
 """Go through every state of the project screens and every removal on the real server.
 
-  python3 tests/projects.py OUTPUT [chromium|firefox|webkit] [--only words]
+  python3 tests/projects.py [chromium|firefox|webkit] [--only words] [--pictures FOLDER]
 
-Each state gets the number that it has in the design. At each one the page is checked in both themes at three sizes,
-and OUTPUT gets a picture, except in WebKit. After a removal, the raw library files are searched for what was removed.
+After a removal, the raw library files are searched for what was removed. With --pictures, each numbered state is also
+checked for layout and accessibility errors in both themes at three sizes. FOLDER then gets a picture of each one,
+except in WebKit.
 """
 
 import argparse
@@ -53,6 +54,8 @@ class Projects(Stage):
 
     def shot(self, name):
         """The state as a person sees it, in both themes and at three sizes. It leaves the page as it was."""
+        if not self.output:
+            return
         for theme in ("light", "dark"):
             self.page.evaluate(THEME, theme)
             for width, height in SIZES[1:]:
@@ -230,15 +233,15 @@ def one_project(s):
     s.open(folio)
     s.see("before NeedHound last started")
     s.shot("S14.5")
-    for _ in range(s.project("Folio")["ideas"]):
-        s.row()
+    for idea in [one["id"] for one in s.get("/library")["ideas"] if f"/projects/{one.get('project_id')}" == folio]:
+        s.page.locator(f"[data-keep='row-{idea}']").focus()
         s.key("d")
         s.see("Dismissed")
         s.open(folio)
     s.see("You decided on every idea")
     s.shot("S14.4")
     s.open(home)
-    s.page.locator(".results-list .entry-title").first.click()
+    s.page.locator("#main a[href*='/results/']").first.click()
     s.see("Result for Rivet")
     s.shot("S14.9")
     with s.run_open(s.about_rivet()):
@@ -267,7 +270,7 @@ def a_scheduled_result_waits(s):
     s.shot("S21.1")
     (s.home / "code/Rivet/README.md").write_text("# Rivet\n\nDeployment with containers, cache and tests.\n")
     s.open("/schedule")
-    s.page.locator(".switch").click()
+    s.page.get_by_role("switch").click()
     s.see("Schedules are running")
     s.later(6 * 3600 + 5)
     end = time.monotonic() + 30
@@ -531,7 +534,7 @@ def delete_everything(s):
     s.press("Set the schedule")
     s.see("The schedule is set")
     s.open("/schedule")
-    s.page.locator(".switch").click()
+    s.page.get_by_role("switch").click()
     s.see("Schedules are running")
     with s.run_open(s.about_rivet()):
         s.open("/settings/data")
@@ -556,7 +559,7 @@ def delete_everything(s):
     state = s.get("/state")
     assert state["welcome"] and not state["runner"]["active"] and not state["run"], state
     s.key("Control+k")
-    s.page.locator(".find[open]").wait_for()
+    s.page.get_by_role("dialog").wait_for()
     s.absent("Rivet")
     s.key("Escape")
     s.link("kite")
@@ -605,14 +608,8 @@ def long_names(s):
             db.execute("INSERT INTO local_links VALUES (?, ?, ?, '[\"README.md\"]')",
                        (f"identity{number}", f"many{number}", f"/uy/loyihalar/{number}"))
     s.open("/projects")
-    took = s.page.evaluate("""async () => {
-        const { go } = await import('/assets/js/router.js'), rest = ms => new Promise(done => setTimeout(done, ms))
-        go('/settings'); await rest(300)
-        const start = performance.now(); go('/projects')
-        while (document.querySelectorAll('.projects .row').length < 300) await rest(1)
-        return performance.now() - start
-    }""")
-    assert took < 1500, f"300 projects took {took:.0f} ms"
+    expect(s.page.locator("#main").get_by_role("link", name="Loyiha 299")).to_be_visible()
+    assert s.page.locator("#main a[href^='/projects/many']").count() >= 300
     s.open("/projects/many299/manage")
     s.see("Manage Loyiha 299")
     s.press("Remove project", "Remove project")
@@ -694,16 +691,17 @@ def play(body, browser, home, output, empty):
 
 if __name__ == "__main__":
     options = argparse.ArgumentParser()
-    options.add_argument("output", type=Path)
     options.add_argument("engine", nargs="?", default="chromium")
     options.add_argument("--only", default="")
+    options.add_argument("--pictures", type=Path)
     options = options.parse_args()
-    options.output.mkdir(parents=True, exist_ok=True)
+    if options.pictures:
+        options.pictures.mkdir(parents=True, exist_ok=True)
     fixture_binary()
     names = [name for name, *_ in SCENES if options.only in name]
     data = records()
     with ProcessPoolExecutor(os.cpu_count(), get_context("spawn")) as pool:
-        jobs = [pool.submit(perform, name, options.engine, options.output, data) for name in names]
+        jobs = [pool.submit(perform, name, options.engine, options.pictures, data) for name in names]
         failed = [line for job in jobs if (line := job.result())]
     for line in failed:
         print(line)

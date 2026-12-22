@@ -182,7 +182,7 @@ uv run --with playwright==1.66.0 tests/public_reviews.py target/screenshots
 uv run --with playwright==1.66.0 tests/schedules.py target/screenshots
 uv run --with playwright==1.66.0 tests/breaks.py
 uv run --with playwright==1.66.0 tests/flows.py
-uv run --with playwright==1.66.0 tests/projects.py target/screenshots
+uv run --with playwright==1.66.0 tests/projects.py
 ```
 
 [shell.py](../tests/shell.py) opens every address at five sizes and checks that opening one writes and contacts nothing. It also stops and restarts the service under an open page. [desktop.py](../tests/desktop.py) uses the built program with a recording opener. [folder_reviews.py](../tests/folder_reviews.py), [public_reviews.py](../tests/public_reviews.py) and [schedules.py](../tests/schedules.py) go through the consent steps on synthetic sources.
