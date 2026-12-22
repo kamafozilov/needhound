@@ -216,9 +216,6 @@ fn begin(app: &App, plan: &Plan) -> ApiResult<(Progress, Collection)> {
     let db = lock(&app.store);
     let claim = db.collection_lock(&plan.topic)?.ok_or(BUSY)?;
     let search = db.search(&plan.topic)?;
-    if search.revision != plan.revision {
-        return Err(STALE);
-    }
     let mut pages = if plan.retry {
         search.partial.ok_or(STALE)?
     } else {

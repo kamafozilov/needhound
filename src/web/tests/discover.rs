@@ -365,6 +365,29 @@ fn a_search_that_cannot_be_saved_says_so() -> Result<()> {
 }
 
 #[test]
+fn an_approval_covers_only_the_topic_as_it_was() -> Result<()> {
+    let dir = tempdir()?;
+    let mut db = saved_topic(dir.path())?;
+    let app = Fixture::new(Library::open(dir.path())?)?;
+    let plan = app.review_search();
+    let same = db.search(TOPIC)?.complete.unwrap();
+    db.checkpoint(TOPIC, 1, &same)?;
+    app.refuse("POST", API, plan, "stale");
+
+    let plan = app.review_search();
+    let start = 1_800_000_000;
+    let offer = db.review_schedule(TOPIC, 6, start)?;
+    db.enable_schedule(&offer, start)?;
+    let fetch = fixture("complete".into(), |_| {});
+    topic_tick(&db, start, &fetch, || offer.first, || false)?;
+    assert!(db.schedule(TOPIC)?.pending);
+    app.refuse("POST", API, plan, "pending_review");
+    assert_eq!(app.calls(), 0);
+    assert_eq!(app.get(SAVED)["interrupted"], Value::Null);
+    Ok(())
+}
+
+#[test]
 fn one_topic_has_one_name() -> Result<()> {
     let dir = tempdir()?;
     drop(saved_topic(dir.path())?);
