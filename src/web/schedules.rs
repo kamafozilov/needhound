@@ -88,6 +88,22 @@ impl Schedules {
         reviewed.push(project);
     }
 
+    /// Without a project it forgets every one and stops the runner.
+    pub(super) fn forget(&self, project: Option<&str>) {
+        lock(&self.reviewed).retain(|one| project.is_some_and(|id| one.id != id));
+        if project.is_none()
+            && let Some(run) = lock(&self.runner).take()
+        {
+            run.stop();
+        }
+    }
+
+    pub(super) fn active(&self) -> bool {
+        lock(&self.runner)
+            .as_ref()
+            .is_some_and(|run| run.active.load(Ordering::SeqCst))
+    }
+
     pub(super) fn current(&self, db: &Library, id: &str) -> Option<ReviewedProject> {
         lock(&self.reviewed)
             .iter()

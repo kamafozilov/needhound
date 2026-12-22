@@ -71,6 +71,8 @@ struct App {
     live: Arc<Live>,
     reads: read::Reads,
     schedules: schedules::Schedules,
+    folders: browsing::folder::Desk,
+    repositories: browsing::Desk,
     select: Box<Selector>,
     fetch: Box<Fetch>,
     picker: browsing::folder::Picker,
@@ -131,12 +133,18 @@ pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Rou
         live: Arc::default(),
         reads: read::Reads::default(),
         schedules: schedules::Schedules::new(),
+        folders: browsing::folder::Desk::default(),
+        repositories: browsing::Desk::default(),
         select: outside.select,
         fetch: outside.fetch,
         picker: outside.picker,
         clock: outside.clock,
     });
-    lock(&app.store).recover(app.now())?;
+    {
+        let db = lock(&app.store);
+        db.recover(app.now())?;
+        db.sweep_locks()?;
+    }
     let api = [
         activity::routes,
         agents::routes,

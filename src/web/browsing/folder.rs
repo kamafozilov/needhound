@@ -63,8 +63,8 @@ fn system_picker_script_compiles_without_opening_a_dialog() -> Result<()> {
     Ok(())
 }
 
-struct Folders {
-    app: Arc<App>,
+#[derive(Default)]
+pub(crate) struct Desk {
     busy: Arc<Mutex<()>>,
     reviews: Approvals<(Review, Version)>,
 }
@@ -78,17 +78,13 @@ pub(crate) fn routes(app: &Arc<App>) -> Router {
                 .post(read_files)
                 .delete(cancel),
         )
-        .with_state(Arc::new(Folders {
-            app: app.clone(),
-            busy: Arc::default(),
-            reviews: Approvals::new(),
-        }))
+        .with_state(app.clone())
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Choose {
-    path: Option<String>,
+pub(in crate::web) struct Choose {
+    pub(in crate::web) path: Option<String>,
 }
 
 async fn ask(app: &App) -> ApiResult<Option<String>> {
@@ -118,40 +114,60 @@ async fn ask(app: &App) -> ApiResult<Option<String>> {
     Ok(Some(path.to_owned()))
 }
 
-async fn choose(
-    State(desk): State<Arc<Folders>>,
-    Input(choice): Input<Choose>,
-) -> ApiResult<Json<Value>> {
-    let busy = desk
+/// One folder that the person typed or chose in the system window. Its files are not read.
+pub(in crate::web) async fn chosen(
+    app: &Arc<App>,
+    path: Option<String>,
+) -> ApiResult<Option<local::Review>> {
+    let busy = app
+        .folders
         .busy
         .clone()
         .try_lock_owned()
         .map_err(|_| DIALOG_OPEN)?;
-    let path = match choice.path {
+    let path = match path {
         Some(path) => path,
-        None => match ask(&desk.app).await? {
+        None => match ask(app).await? {
             Some(path) => path,
-            None => return Ok(Json(Value::Null)),
+            None => return Ok(None),
         },
     };
+    let app = app.clone();
     blocking(move || {
         let _busy = busy;
-        let folder = local::Review::prepare_outside(path.as_ref(), Some(&desk.app.directory))?;
-        let db = lock(&desk.app.store);
-        let version = db.folder_version(&folder.identity)?;
-        let mut view = serde_json::to_value(&folder).map_err(|_| LOCAL)?;
-        view["project_id"] = Value::Null;
-        view["files"] = json!([]);
-        if let Some((id, _)) = &version {
-            view["project_id"] = json!(id);
-            view["files"] = json!(db.approved_files(id)?.1);
-        }
-        let key = folder.identity.clone();
-        let offer = (Review::Folder(folder), version);
-        view["nonce"] = json!(desk.reviews.issue(key, offer)?);
-        Ok(Json(view))
+        let folder = local::Review::prepare_outside(path.as_ref(), Some(&app.directory))?;
+        Ok(Some(folder))
     })
     .await
+}
+
+pub(in crate::web) fn offer(
+    app: &App,
+    db: &Library,
+    folder: local::Review,
+) -> ApiResult<Json<Value>> {
+    let version = db.folder_version(&folder.identity)?;
+    let mut view = serde_json::to_value(&folder).map_err(|_| LOCAL)?;
+    view["project_id"] = Value::Null;
+    view["files"] = json!([]);
+    if let Some((id, _)) = &version {
+        view["project_id"] = json!(id);
+        view["files"] = json!(db.approved_files(id)?.1);
+    }
+    let key = folder.identity.clone();
+    let offer = (Review::Folder(folder), version);
+    view["nonce"] = json!(app.folders.reviews.issue(key, offer)?);
+    Ok(Json(view))
+}
+
+async fn choose(
+    State(app): State<Arc<App>>,
+    Input(choice): Input<Choose>,
+) -> ApiResult<Json<Value>> {
+    let Some(folder) = chosen(&app, choice.path).await? else {
+        return Ok(Json(Value::Null));
+    };
+    blocking(move || offer(&app, &lock(&app.store), folder)).await
 }
 
 #[derive(Deserialize)]
@@ -161,10 +177,10 @@ struct Cancel {
 }
 
 async fn cancel(
-    State(desk): State<Arc<Folders>>,
+    State(app): State<Arc<App>>,
     Input(choice): Input<Cancel>,
 ) -> ApiResult<StatusCode> {
-    desk.reviews.take(&choice.nonce)?;
+    app.folders.reviews.take(&choice.nonce)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -176,13 +192,14 @@ struct Files {
 }
 
 async fn read_files(
-    State(desk): State<Arc<Folders>>,
+    State(app): State<Arc<App>>,
     Input(choice): Input<Files>,
 ) -> ApiResult<Json<Value>> {
     blocking(move || {
+        let desk = &app.folders;
         let _busy = desk.busy.try_lock().map_err(|_| BUSY)?;
         let (review, version) = desk.reviews.take(&choice.nonce)?;
-        read::read(&desk.app, &review, &choice.files, &version)
+        read::read(&app, &review, &choice.files, &version)
     })
     .await
 }

@@ -72,7 +72,8 @@ impl Library {
         };
         Ok(self.db.query_row(
             "INSERT INTO events (kind, target_kind, target, started, out)
-             VALUES (?1,?2,?3,?4,?5) RETURNING id",
+             SELECT ?1,?2,?3,?4,?5
+             WHERE ?2<>'project' OR EXISTS (SELECT 1 FROM projects WHERE id=?3) RETURNING id",
             params![kind, target_kind, target.1, now, out.map(Value::to_string)],
             |r| r.get(0),
         )?)

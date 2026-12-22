@@ -26,6 +26,7 @@ pub(super) struct Stages {
 pub(crate) struct Live {
     changes: AtomicU64,
     collecting: Mutex<Vec<(String, Stages)>>,
+    reading: Mutex<Vec<Option<String>>>,
     pub(super) quit: Notify,
 }
 
@@ -34,7 +35,34 @@ pub(super) struct Collecting {
     topic: String,
 }
 
+pub(super) struct Reading {
+    live: Arc<Live>,
+    project: Option<String>,
+}
+
 impl Live {
+    /// Counts one read until the answer is dropped. A folder that is not linked yet has no project.
+    pub(super) fn read(self: &Arc<Self>, project: Option<String>) -> Reading {
+        lock(&self.reading).push(project.clone());
+        self.changed();
+        Reading {
+            live: self.clone(),
+            project,
+        }
+    }
+
+    pub(super) fn reads(&self, project: Option<&str>) -> bool {
+        lock(&self.reading)
+            .iter()
+            .any(|one| project.is_none() || one.as_deref() == project)
+    }
+
+    pub(super) fn collects(&self, topic: Option<&str>) -> bool {
+        lock(&self.collecting)
+            .iter()
+            .any(|(name, _)| topic.is_none_or(|topic| topic == name))
+    }
+
     pub(super) fn changed(&self) {
         self.changes.fetch_add(1, Ordering::SeqCst);
     }
@@ -68,6 +96,17 @@ impl Collecting {
         {
             update(stages);
         }
+        self.live.changed();
+    }
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        let mut reading = lock(&self.live.reading);
+        if let Some(at) = reading.iter().position(|one| *one == self.project) {
+            reading.remove(at);
+        }
+        drop(reading);
         self.live.changed();
     }
 }

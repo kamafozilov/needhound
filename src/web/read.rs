@@ -20,7 +20,7 @@ pub(super) const KEPT: Duration = Duration::from_secs(1800);
 #[derive(Default)]
 pub(super) struct Reads(Mutex<Vec<(String, Duration, Arc<ProjectInput>)>>);
 
-#[allow(dead_code, reason = "Runs and removal take evidence from here")]
+#[allow(dead_code, reason = "Runs take evidence from here")]
 impl Reads {
     pub(super) fn keep(&self, input: ProjectInput) -> ApiResult<String> {
         let handle = random()?;
@@ -40,6 +40,10 @@ impl Reads {
 
     pub(super) fn forget(&self, project: &str) {
         lock(&self.0).retain(|(_, _, input)| input.id != project);
+    }
+
+    pub(super) fn clear(&self) {
+        lock(&self.0).clear();
     }
 }
 
@@ -63,10 +67,12 @@ impl Review {
         }
     }
 
-    fn read(&self, files: &[String]) -> ApiResult<summary::Snapshot> {
+    fn read(&self, files: &[String], allowed: impl Fn() -> bool) -> ApiResult<summary::Snapshot> {
         match self {
-            Self::Folder(folder) => folder.read(files).map_err(|_| STALE),
-            Self::GitHub(remote) => Ok(remote.read(files)?),
+            Self::Folder(folder) => folder
+                .read_checked(files, None, allowed)
+                .map_err(|_| STALE.because("The files changed. Nothing was read.")),
+            Self::GitHub(remote) => Ok(remote.read_checked(files, allowed)?),
         }
     }
 
@@ -97,6 +103,17 @@ pub(super) fn version(db: &Library, source: ReadSource<'_>) -> Result<Version> {
         ReadSource::Folder(identity, _) => db.folder_version(identity),
         ReadSource::GitHub(remote) => db.github_version(remote.repository_id),
     }
+}
+
+/// GitHub did not show a linked repository. The name left this computer, so Activity says it.
+pub(super) fn unreachable(app: &App, db: &Library, project: &str, error: &Error) -> Result<()> {
+    if error.code == "repository_not_public" {
+        db.mark_found(project, false)?;
+    }
+    let out = json!({"left":"GitHub", "what":"The repository name"});
+    let target = (TargetKind::Project, project);
+    let event = db.begin_event("read", target, Some(&out), app.now())?;
+    db.end_event(event, "failed", error.message(), app.now())
 }
 
 fn outcome(snapshot: &summary::Snapshot) -> (&'static str, String) {
@@ -133,17 +150,30 @@ pub(super) fn read(
         github.map_or_else(SystemTime::now, |r| r.started),
     );
     let source = review.source();
-    let (_lock, attempt) = {
+    let (_lock, attempt, erased, _reading) = {
         let db = lock(&app.store);
         let held = db.manual_lock(source)?;
         if version(&db, source)? != *expected {
             return Err(STALE);
         }
-        (held, db.begin_read(source)?)
+        let reading = app.live.read(expected.as_ref().map(|(id, _)| id.clone()));
+        (held, db.begin_read(source)?, db.erased(), reading)
     };
-    app.live.changed();
-    let result = review.read(files);
+    let current = |db: &Library| -> Result<bool> {
+        Ok(db.erased() == erased && version(db, source)? == *expected)
+    };
+    let result = review.read(files, || current(&lock(&app.store)).unwrap_or(false));
     let mut db = lock(&app.store);
+    if !current(&db)? {
+        if let (Some(attempt), Some((id, _))) = (attempt, expected)
+            && db.project_place(id)?.is_some()
+        {
+            db.end_without_link(attempt, None)?;
+        }
+        return Err(NOT_FOUND.because(
+            "This project was removed or changed while NeedHound read it. Nothing was saved.",
+        ));
+    }
     let mut project = expected.as_ref().map(|(id, _)| id.clone());
     let mut reviewed = None;
     match &result {

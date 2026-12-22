@@ -250,6 +250,7 @@ impl Review {
             })
     }
 
+    #[cfg(test)]
     pub fn read(&self, names: &[String]) -> Result<Snapshot> {
         self.read_checked(names, None, || true)
     }
