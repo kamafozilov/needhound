@@ -212,6 +212,7 @@ def reviews(s):
     s.press("Cancel")
     assert s.page.get_by_label("Topic", exact=True).input_value() == "invoice reminders", "Cancel lost the topic"
     s.press("Review the search")
+    s.see("is:issue is:open")
     s.later(3600)
     s.press("Search once")
     s.see("This review expired. Nothing was sent.")
