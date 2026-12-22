@@ -32,7 +32,7 @@ export const ideaRows = ({ items, current, label = 'Ideas', leaves: left = gone,
     const move = on ? 0 : -1
     return put(node, from,
       h('div.row-main', h('a.row-title', { href: `/ideas/${encodeURIComponent(item.id)}`, tabindex: move, 'data-keep': `row-${item.id}`, onfocus: () => pick(shown.findIndex(other => other.id === item.id)) }, item.title),
-        h('p.row-sub', receipt ? [h('span.strong', receipt.text), !receipt.final && undo(item)] : [states && gone(item) && h('span.strong', item.resolved ? 'Resolved' : STATE[item.decision]), also(item) && h('span.strong.also', also(item)), item.audience || 'Audience not recorded'])),
+        h('p.row-sub', receipt ? [h('span.strong', receipt.text), !receipt.final && undo(item)] : [states && gone(item) && h('span.strong', item.resolved ? 'Resolved' : STATE[item.decision]), also(item) && h('span.strong', also(item)), item.audience || 'Audience not recorded'])),
       h('p.row-need', missing(item)),
       h('div.row-kind', !own && h('span.row-from.clip', { title: item.from.topic ?? item.from.name }, item.from.topic ?? item.from.name), kind(item)),
       h('div.row-side', h('p.row-date', item.decision === 'saved' && h('span.saved', { role: 'img', 'aria-label': 'Saved' }, icon('bookmark!', 14)), date(item)),

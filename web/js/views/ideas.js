@@ -42,7 +42,7 @@ export const render = ({ tab }, ctx) => {
   const say = () => { total.textContent = filtered ? `${number(left)} of ${count(mine.length, 'idea')}` : count(left, 'idea') }
   const list = items.length ? ideaRows({ items, current: origin.last, label: `${here.name}, ${count(items.length, 'idea')}`, leaves: item => !here.has(item), date: here.when ? item => when(item) ? time(when(item), day) : 'Not recorded' : undefined, missing: tab === 'resolved' ? item => item.resolved ? `Closed by ${item.checks[0].source}` : item.gapLine : undefined,
     // An idea can stand on two tabs, because closing its gap never changes the decision.
-    also: item => tab === 'resolved' ? { saved: 'also saved', dismissed: 'also dismissed', implemented: 'also implemented' }[item.decision] : item.resolved && here.when && 'also resolved',
+    also: item => tab === 'resolved' ? { saved: 'Also saved', dismissed: 'Also dismissed', implemented: 'Also implemented' }[item.decision] : item.resolved && here.when && 'Also resolved',
     onchange: ({ current, items: now }) => { origin.last = current?.id; left = now.filter(here.has).length; say(); draw() } }) : null
   const choices = [['', 'All projects'], ...store.library.projects.map(one => [String(one.id), one.name])]
   const bar = h('div.toolbar', select('Project', choices, picked.project, project => filter({ project, source: project ? '' : picked.source })), select('Type', TYPES, picked.type, type => filter({ type })), select('Source', SOURCES, picked.source, source => filter({ source, project: source === 'reports' ? '' : picked.project })),

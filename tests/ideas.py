@@ -257,7 +257,7 @@ def home_decided(s):
     s.press("Dismissed ideas")
     assert re.search(r"To decide\s+Saved\s+2\s+Dismissed\s+4\s+Implemented\s+3\s+Resolved\s+2", s.text()), s.text()
     s.press("Resolved")
-    s.see("also saved")
+    s.see("Also saved")
 
 
 @check("S06.6, S06.7 and S06.8 Results that wait, and new data that never moves the rows")
@@ -713,7 +713,7 @@ def gap(s):
     s.open("/")
     s.see("8 to decide")
     s.open("/library/resolved")
-    s.see("also saved")
+    s.see("Also saved")
     s.see("Rivet 5.2 release notes")
     s.open(f"/ideas/{CACHE}")
     show(s, "S07.6")
@@ -785,7 +785,7 @@ def library(s):
         assert len(s.titles()) == total, tab
         show(s, f"S12.1-{tab}")
     s.open("/library/saved")
-    s.see("also resolved")
+    s.see("Also resolved")
     s.press("Remove from Saved")
     s.see("Removed from Saved")
     show(s, "S12.x1")

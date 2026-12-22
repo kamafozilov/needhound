@@ -74,6 +74,15 @@ def stopped(s):
     expect(s.page.locator("dialog[open]")).to_have_count(0)
 
 
+@check("NeedHound stops while its answer is on the way")
+def half_answer(s):
+    s.page.evaluate("""async () => {
+        globalThis.fetch = async () => new Response('{"version":')
+        await import('/assets/js/api.js').then(m => m.get('/state')).catch(() => {})
+    }""")
+    s.see("NeedHound is not running")
+
+
 @check("Search closes and opens again and again")
 def search_again(s):
     for _ in range(3):
