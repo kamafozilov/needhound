@@ -266,8 +266,8 @@ impl Review {
             {
                 return Err(Error::Invalid);
             }
-            if !snapshot.add(name, &bytes) {
-                return Err(Error::Invalid);
+            if let Err(reason) = snapshot.add(name, &bytes) {
+                snapshot.skipped.push(format!("{name}: {reason}"));
             }
         }
         Ok(snapshot)

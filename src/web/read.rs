@@ -181,7 +181,9 @@ pub(super) fn read(
     };
     let key =
         summary::earlier_key(&reviewed.id, &snapshot.facts, github.is_some()).map_err(|_| LOCAL)?;
-    let items: Vec<Item> = snapshot.items;
+    let mut items: Vec<Item> = snapshot.items;
+    db.mark_shared(&reviewed.id, &mut items)?;
+    db.remember_items(&reviewed.id, &items)?;
     answer["project_id"] = json!(reviewed.id);
     answer["recorded"] = json!(db.recorded(&reviewed.id, &key)?);
     answer["items"] = json!(items);

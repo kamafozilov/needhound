@@ -1,5 +1,9 @@
+use std::collections::HashSet;
+
 use super::*;
+use crate::packet::{Item, ItemState};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 pub(super) const SCHEMA: &str = "CREATE TABLE agent_notes (
         idea_id TEXT NOT NULL REFERENCES idea_ids(id),
@@ -152,5 +156,135 @@ impl Library {
         let _grant = authorize()?;
         tx.commit()?;
         Ok(inserted == 1)
+    }
+}
+
+impl Item {
+    /// The same text under the same heading of the same file, wherever it moved. Never made from a text
+    /// that looks like a secret.
+    pub fn fingerprint(&self) -> Option<[u8; 32]> {
+        matches!(self.state, ItemState::New | ItemState::Shared).then(|| {
+            let mut hash = Sha256::new();
+            for part in [
+                "item-v1",
+                &self.file,
+                self.heading.as_deref().unwrap_or_default(),
+                &self.text,
+            ] {
+                hash.update((part.len() as u64).to_be_bytes());
+                hash.update(part);
+            }
+            hash.finalize().into()
+        })
+    }
+}
+
+fn names(items: &[Item]) -> HashSet<String> {
+    let prints = items.iter().filter_map(Item::fingerprint);
+    prints
+        .map(|print| print.iter().map(|b| format!("{b:02x}")).collect())
+        .collect()
+}
+
+impl Library {
+    /// Call this when an agent has read the items. It keeps fingerprints, never the text.
+    pub fn remember_shared(&self, project: &str, items: &[Item], now: i64) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        for print in items.iter().filter_map(Item::fingerprint) {
+            tx.execute(
+                "INSERT INTO shared_items VALUES (?1,?2,?3)
+                 ON CONFLICT DO UPDATE SET shared=excluded.shared",
+                params![project, print, now],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Marks the items that an agent read before and that did not change since.
+    pub fn mark_shared(&self, project: &str, items: &mut [Item]) -> Result<()> {
+        let known = self
+            .db
+            .prepare_cached("SELECT fingerprint FROM shared_items WHERE project_id=?1")?
+            .query_map([project], |r| r.get(0))?
+            .collect::<rusqlite::Result<HashSet<[u8; 32]>>>()?;
+        for item in items {
+            if item
+                .fingerprint()
+                .is_some_and(|print| known.contains(&print))
+            {
+                item.state = ItemState::Shared;
+            }
+        }
+        Ok(())
+    }
+
+    /// Keeps the fingerprints of an approved read, so that a later read can count what is new.
+    pub fn remember_items(&self, project: &str, items: &[Item]) -> Result<()> {
+        self.db.execute(
+            "UPDATE project_state SET items=?2 WHERE project_id=?1",
+            params![project, serde_json::to_string(&names(items))?],
+        )?;
+        Ok(())
+    }
+
+    /// How many items are new or different since the last approved read. Everything is new before the first.
+    pub fn changed_items(&self, project: &str, items: &[Item]) -> Result<usize> {
+        let known: Option<String> = self.db.query_row(
+            "SELECT items FROM project_state WHERE project_id=?1",
+            [project],
+            |r| r.get(0),
+        )?;
+        let known: HashSet<String> = serde_json::from_str(known.as_deref().unwrap_or("[]"))?;
+        Ok(names(items).difference(&known).count())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str, text: &str, state: ItemState) -> Item {
+        Item {
+            id: id.into(),
+            file: "README.md".into(),
+            heading: Some("CI".into()),
+            text: text.into(),
+            state,
+        }
+    }
+
+    #[test]
+    fn shared_items_are_known_again_by_their_text_and_only_as_a_fingerprint() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut db = Library::open(dir.path())?;
+        let project = db.link_folder("a", Path::new("/a/tide"), &["README.md"])?;
+        let other = db.link_folder("b", Path::new("/b/tide"), &["README.md"])?;
+        let first = [
+            item("README.md#1", "Run 8421 missed the cache.", ItemState::New),
+            item("README.md#2", "Run 8422 did not.", ItemState::New),
+            item("README.md#3", "", ItemState::Secret),
+        ];
+        assert_eq!(db.changed_items(&project, &first)?, 2);
+        db.remember_items(&project, &first)?;
+        db.remember_shared(&project, &first[..1], 100)?;
+        db.remember_shared(&project, &first[..1], 200)?;
+        let mut next = [
+            item("README.md#1", "A new first line.", ItemState::New),
+            item("README.md#2", "Run 8421 missed the cache.", ItemState::New),
+            item("README.md#3", "Run 8422 did not!", ItemState::New),
+            item("README.md#4", "", ItemState::Secret),
+        ];
+        assert_eq!(db.changed_items(&project, &next)?, 2);
+        db.mark_shared(&other, &mut next)?;
+        assert!(next.iter().all(|one| one.state != ItemState::Shared));
+        db.mark_shared(&project, &mut next)?;
+        let states = next.map(|one| one.state);
+        use ItemState::*;
+        assert_eq!(states, [New, Shared, New, Secret]);
+        drop(db);
+        let file = fs::read(dir.path().join("needhound.sqlite3"))?;
+        assert!(!file.windows(8).any(|part| part == b"Run 8421"));
+        Ok(())
     }
 }
