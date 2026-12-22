@@ -157,6 +157,12 @@ fn a_refused_result_names_the_field_and_saves_nothing() -> Result<()> {
         ("title", json!("x".repeat(161))),
         ("audience", json!(" ")),
         ("trigger", json!("a\u{202e}b")),
+        // Characters that nobody sees are not text.
+        ("title", json!("\u{115f}\u{1160}")),
+        ("title", json!("\u{3164}")),
+        ("gap", json!("\u{ffa0}")),
+        ("gap", json!("a\u{fe0f}")),
+        ("gap", json!("a\u{e0100}")),
         ("evidence_ids", json!([])),
         ("evidence_ids", json!(["README.md#9"])),
         ("evidence_ids", json!(["README.md#1", "README.md#1"])),

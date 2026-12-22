@@ -1,4 +1,5 @@
 use super::*;
+use crate::{demo, old_records::Outcome};
 use discover::{Page, Report};
 
 const TOPIC: &str = "webhook retries";
@@ -46,7 +47,8 @@ fn v11_preserves_a_pending_topic_and_stopped_history_without_project_consent() -
         .record_result(&project, &[1; 32], outcome, || Ok(()))?
         .unwrap();
     let idea = result.idea_id.as_ref().unwrap();
-    db.set_saved(Scope::Personal, idea, 1, true)?;
+    let save = serde_json::from_str(r#"{"revision":1,"version":0,"action":"save"}"#)?;
+    assert!(db.decide(idea, save)?);
     let before = db.personal()?;
     let due = START + STEP;
     let job = db.claim_topic(TOPIC, START, due)?.unwrap();

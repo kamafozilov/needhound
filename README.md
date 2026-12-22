@@ -1,79 +1,121 @@
 # NeedHound
 
-**Decide what to improve in a project or what to build next.**
+**Decide what to improve in a project, or what to build next.**
 
-NeedHound is a local-first assistant for developers. Each idea should show who has the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
+NeedHound is a web app that runs on your own Mac or Linux computer. It has two jobs:
 
-> **This branch is being rebuilt.** All of NeedHound now lives in one web app behind the bare `needhound` command.
+- **Improve a project.** Link a folder or a public GitHub repository and get features, improvements and technologies that its own text supports.
+- **Find something new.** Search public reports for a need that nobody has met yet.
 
-## Open NeedHound
+Each idea says who has the problem, what shows it, the closest existing solution and the gap that is left. It is a direction to explore, not a build plan. The thinking is done by your own Claude Code or Codex, after you have read and approved the exact text it gets.
 
-NeedHound runs on Linux and macOS. The Linux version has a [local package](docs/linux.md). On macOS, build it from source. You need stable Rust, Cargo and a C compiler for the bundled SQLite:
+<!-- Screenshot: Home with ideas to decide -->
+
+## Install
+
+You need [Rust](https://rustup.rs) 1.91 or newer and a C compiler. On a Mac, `xcode-select --install` gives you the compiler. On Ubuntu or Debian, use `sudo apt install build-essential`.
 
 ```sh
-cargo run --locked
+cargo install --locked --git https://github.com/kamafozilov/needhound
 ```
 
-After the first build, `target/debug/needhound` works offline. It starts NeedHound in the background, prints its address and opens your browser. Run it again to open the same app. If the browser does not open, use the printed `http://127.0.0.1:…/` address on this computer. Never forward that port. The address stays the same after a restart, unless another program has taken it.
+This downloads the source, builds one program and puts it in `~/.cargo/bin`. It takes a few minutes.
 
-- `needhound status` shows the address without starting anything.
-- `needhound start --no-open` skips the browser.
-- `needhound stop` stops NeedHound. Closing a tab does not. **Quit NeedHound** in Settings does the same.
+There is no release to download yet. To build an archive for a computer without Rust, see [packages](docs/install.md).
 
-Nothing starts at login. Opening a screen reads only your local library, in `~/.needhound`. NeedHound has no server, no account and makes no model calls.
+## Start
 
-## Link a project
+```sh
+needhound
+```
 
-A folder and its GitHub repository are separate projects.
+NeedHound starts in the background, prints its address and opens your browser. You can close the terminal. Run `needhound` again to come back to the same app. If the browser does not open, open the printed `http://127.0.0.1:…/` address on the same computer. Do not forward that port to other computers.
 
-1. Open **Projects**, then **Add a project**. Choose a folder in the system window or type its full path. For a public repository, type `owner/name` or its GitHub link. On Linux the window needs `/usr/bin/zenity`.
-2. Check what NeedHound shows. For a folder it has looked only at file names and ignore rules. **Check repository** contacts `api.github.com` once, without signing in. GitHub sees your IP address and the repository name.
-3. Select files. NeedHound can read only `README.md`, `Cargo.toml`, `package.json` and `pyproject.toml` in the main folder, up to 64 KiB each. **Link and read** reads them once. **Cancel** reads nothing and saves nothing.
+| Command | What it does |
+| --- | --- |
+| `needhound` | Opens NeedHound, and starts it if needed |
+| `needhound start --no-open` | The same, without the browser |
+| `needhound status` | Shows the address |
+| `needhound stop` | Stops NeedHound. Closing the browser tab does not |
 
-Each approval works once, for five minutes. If a file changes after you looked, nothing is read. No project code runs. See the [file and folder limits](docs/architecture.md#local-folders).
+NeedHound does not start by itself when you log in.
 
-## Search public reports
+## Connect Claude Code or Codex
 
-1. Open **Discover** and type a public topic, such as `webhook retries`. **Review the search** shows the exact query and both services.
-2. **Search once** asks GitHub for up to 10 recent open public issues and reads the first 12 Ask HN posts. Ask HN never receives your topic. Both services see your IP address.
-3. Open a report for its date, excerpt and original link. [Grouping](docs/architecture.md#discover-collection) catches some copies, not every repeated incident. Reports are leads, not proof of a need.
+1. Open **Settings**, then **Agents**, and choose **Check this computer**. NeedHound looks for both programs and asks each one for its version, sign-in and settings. They may contact their provider for that.
+2. Choose **Add to Claude Code** or **Add to Codex**. The page shows the command before it runs. NeedHound never changes another entry with the name `needhound`.
 
-If one source fails, you can try only that source again. The last complete search stays available. Use only public names and topics.
+Any other MCP client can use the command `needhound mcp`. Your agent starts it, not you.
 
-## Repeat a read on a schedule
+<!-- Screenshot: Settings, Agents -->
 
-Every project and topic is manual until you set a schedule. A read or search never sets one.
+## Get ideas for a project
 
-1. Read the project or finish a search first. Then open **Schedule**, choose 6 hours, 24 hours or 7 days, and check the exact scope.
-2. Turn schedules on. This one switch is off after each start. The computer must be awake and NeedHound must be running. Missed times are not repeated.
-3. New results wait for your review. Keep or discard them. Nothing is shared with an agent.
+1. Choose **Add a project**. Pick a folder, type its path, or type a public repository as `owner/name`.
+2. Select files and choose **Link and read**. NeedHound reads them once.
+3. Choose the text that shows a real problem, and add a question if you like.
+4. Read exactly what your agent will get. Allow one result if you want ideas back, then share.
+5. Start your agent with the prompt that NeedHound gives you. Its ideas appear in NeedHound.
 
-A moved folder, a missing file or a changed ignore rule pauses a schedule. Read the project again to approve a new one.
+<!-- Screenshot: the step that shows the exact text -->
+
+On Linux, the folder window needs `zenity`. You can always type the path instead.
+
+## Find a new idea
+
+1. Open **Discover** and type a public topic, such as `webhook retries`. NeedHound shows the exact search first.
+2. **Search once** gets up to 10 recent public GitHub issues and looks through the first 12 Ask HN posts.
+3. Select up to three reports and share them with your agent, as for a project.
+4. If it returns a candidate, check it yourself. Only your check turns it into an idea.
+
+<!-- Screenshot: the reports of a topic -->
 
 ## Decide
 
-- **Save** adds an idea to **Saved** and keeps it on Home. **Dismiss** and **Mark as implemented** take it off Home and move it to a tab with the same name in **Ideas**. **Undo** returns to the last decision. None of them changes your files.
-- A result that may match an idea you have waits under **To review** on Home. You decide whether it is the same need. Both choices are permanent.
-- If an upstream fix closes the gap, record its source on the idea. It moves to **Resolved** and keeps your decision.
+**Save** and **Dismiss** ideas, or mark them as implemented. You can undo each of these. NeedHound never changes your files.
 
-## Get ideas from your own agent
+A result that may match an idea you already have waits under **To review** on Home. You decide whether it is the same need. That choice is permanent.
 
-1. Open **Settings**, then **Agents**, and choose **Check this computer**. NeedHound looks for Claude Code and Codex. It runs only their version, sign-in and settings commands, which may contact their provider.
-2. **Add to Claude Code** or **Add to Codex** runs the command on the screen. It adds NeedHound to the settings of that program. **Remove** takes it out again. NeedHound never changes another server with the name `needhound`. For any other MCP client, copy the command `needhound mcp` from the same page.
-3. Choose the text, read exactly what your agent will get, and share it once. A result is a separate choice that starts off. Then start your agent yourself.
+You can repeat a read or a search every 6 hours, 24 hours or 7 days in **Schedule**. Schedules run only while NeedHound runs, and only after you turn them on. The switch is off after each start. What they find waits for you, and nothing goes to an agent.
 
-Your agent may send the text to its provider, and a run may use your plan or credits. NeedHound starts no model and never sees your account.
+## What is read, shared and stored
 
-## Where we're headed
+| | |
+| --- | --- |
+| **Read from a project** | Only the files you select, and only `README.md`, `Cargo.toml`, `package.json` and `pyproject.toml` in its main folder, up to 64 KB each. No source code. Ignored files stay closed |
+| **Sent to GitHub** | The name of a repository you check, or the topic you search. NeedHound does not sign in. GitHub sees your IP address |
+| **Sent to Ask HN** | A request for recent posts, without your topic. It sees your IP address |
+| **Shared with your agent** | Only the text on the approval page, once. Your agent may send it to its provider, and a run may use your plan or credits |
+| **Stored** | Ideas, the text they cite, reports, decisions, folder paths, topics and a list of what was read or shared. All of it is in `~/.needhound` |
+| **Never stored** | The full text of your files or of a review, and the accounts or keys of your agent |
 
-The [Home baseline](docs/architecture.md#home-quality) measures useful suggestions and missed opportunities on fixed cases. Live recommendation quality is still unverified. See the [product spec](docs/spec.md) and [architecture](docs/architecture.md).
+Opening a page contacts nothing. NeedHound has no server, no account and no statistics, and it starts no model.
 
-## Contributing
+NeedHound hides text that looks like a password or a key, but it can miss one. Read the text before you share it.
 
-Found a problem NeedHound should catch? [Open an issue](https://github.com/kamafozilov/needhound/issues/new) with a public example, the closest existing solution, and what it misses. Counterexamples are welcome too, especially ideas that sound useful until you find an existing fix.
+## Update or remove
 
-Do not include private conversations, personal data, or credentials. To work on the code, start with [how to run and check it](docs/architecture.md#run-and-check).
+To update, run `needhound stop` and then the install command again. Your library stays.
+
+To remove NeedHound:
+
+1. In **Settings**, **Agents**, choose **Remove from Claude Code** and **Remove from Codex**.
+2. Run `needhound stop`, then `cargo uninstall needhound`.
+3. To delete your library too, delete the folder `~/.needhound`. This cannot be undone.
+
+## Good to know
+
+- NeedHound is new and has no release. The quality of its ideas with real models has not been measured yet.
+- A project must be a folder of its own. NeedHound refuses folders inside another Git repository and paths that go through a link.
+- Private repositories and Windows are not supported.
+- NeedHound keeps other websites out of its pages. It cannot protect you from a harmful program that already runs under your account.
+
+## Contribute
+
+Found a problem NeedHound should catch? [Open an issue](https://github.com/kamafozilov/needhound/issues/new) with a public example, the closest existing solution and what it misses. Ideas that sounded useful until you found an existing fix are welcome too. Leave out private conversations, personal data and passwords.
+
+To work on the code, start with [how to run and check it](docs/architecture.md#run-and-check). The [product spec](docs/spec.md) says where NeedHound is going.
 
 ## License
 
-[MIT](LICENSE). The typefaces Geist and Geist Mono use the [SIL Open Font License](web/fonts/geist-OFL.txt). The Lucide icons use the [ISC License](web/icons/lucide-LICENSE.txt).
+[MIT](LICENSE). NeedHound includes typefaces and icons by other people. Their licences are in [web/fonts](web/fonts) and [web/icons](web/icons), and in the app under **Settings**, **About**.

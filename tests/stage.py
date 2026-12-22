@@ -243,6 +243,14 @@ class Stage:
 
     # What happens around the page
 
+    def copied(self):
+        """The record that Copy as JSON puts on the clipboard."""
+        self.page.evaluate("""Object.defineProperty(navigator, 'clipboard',
+            { configurable: true, value: { writeText: async text => { globalThis.copied = text } } })""")
+        self.press("Copy as JSON")
+        self.see("Copied")
+        return json.loads(self.page.evaluate("copied"))
+
     def network(self, **change):
         self.page.evaluate("change => { Object.assign(network, change) }", change)
 

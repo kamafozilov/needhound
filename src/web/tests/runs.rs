@@ -248,6 +248,11 @@ fn the_agent_reads_exactly_the_text_that_the_person_saw_and_returns_one_result()
     app.clock.store(START + 160, Ordering::SeqCst);
     let again = read(&early);
     assert_eq!(packet(&again)["review_id"], review["review_id"]);
+    // Only the agent knows this ID. The page never gets it.
+    let secret = review["review_id"].as_str().unwrap();
+    for page in [app.run(&run), app.get("/api/state")] {
+        assert!(!page.to_string().contains(secret));
+    }
     assert_eq!(packet(&again)["seconds_left"], 800);
     assert!(again.text.ends_with(body));
     assert_eq!(app.run(&run)["read_at"], START + 60);
@@ -777,6 +782,27 @@ fn one_review_at_a_time_and_only_what_was_read_in_this_launch() -> Result<()> {
 }
 
 #[test]
+fn a_review_has_a_size_limit() -> Result<()> {
+    let scene = scene()?;
+    let app = &scene.app;
+    let paragraphs: Vec<_> = (0..12)
+        .map(|n| format!("{n} {}", "word ".repeat(300)))
+        .collect();
+    std::fs::write(scene.root.join("README.md"), paragraphs.join("\n\n"))?;
+    let preview = app.preview(&scene.root, &["README.md"]);
+    let items = preview["items"].as_array().unwrap();
+    let ids: Vec<_> = items.iter().map(|item| &item["id"]).collect();
+    let ask =
+        |ids: &[&Value]| json!({"target":{"kind":"project", "read":preview["read"], "items":ids}});
+    assert_eq!(ids.len(), 12);
+    let error = app.refuse("PUT", "/api/runs", ask(&ids), "too_large");
+    assert!(error["message"].as_str().unwrap().contains("16 KB"));
+    assert_eq!(app.open_run(), Value::Null);
+    app.call("PUT", "/api/runs", ask(&ids[..10]), StatusCode::OK);
+    Ok(())
+}
+
+#[test]
 fn only_one_run_is_open_and_sharing_can_be_blocked() -> Result<()> {
     let scene = scene()?;
     let app = &scene.app;
@@ -887,6 +913,11 @@ fn a_topic_and_an_idea_go_through_the_same_steps() -> Result<()> {
             .ends_with(offer["text"].as_str().unwrap().strip_prefix('{').unwrap())
     );
     assert_eq!(review["kind"], "discover");
+    // No link, author or internal digest.
+    for report in review["reports"].as_array().unwrap() {
+        let fields: Vec<_> = report.as_object().unwrap().keys().collect();
+        assert_eq!(fields, ["excerpt", "id", "published", "title"]);
+    }
     let mut wrong = candidate(&review);
     wrong["reports"][1]["quote"] = json!("words that nobody wrote");
     no(

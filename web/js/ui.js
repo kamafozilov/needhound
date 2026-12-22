@@ -41,7 +41,6 @@ export const back = (text, href) => go(h('span.clip', text), href, { kind: 'quie
 
 export const time = (value, style = f.when) => value == null ? h('span.faint', 'Never') : h('time', { datetime: f.iso(value), title: f.full(value) }, style(value))
 export const badge = (from, big) => h('span.badge', { class: [from.mark == null ? 'cd' : `c${from.mark % COLOURS}`, big && 'big', from.off && 'is-off'].filter(Boolean).join(' '), 'aria-hidden': 'true' }, shape(from.mark))
-export const tone = from => from?.mark == null ? 'cd' : `c${from.mark % COLOURS}`
 export const said = kind => h('span.said', saidMark(kind), SAID[kind])
 export const mark = (text, quote) => {
   const at = quote ? text.indexOf(quote) : -1

@@ -4,7 +4,7 @@ use axum::{
     body::{Body, to_bytes},
     http::request,
 };
-use needhound::{Outcome, Placement, Recommendation, Scope};
+use needhound::{Placement, Recommendation, old_records::Outcome};
 use serde_json::{Value, json};
 use tempfile::tempdir;
 use tokio::runtime::Builder;
@@ -318,9 +318,14 @@ pub(super) fn recommendation() -> Result<Recommendation> {
 fn personal_decisions_require_a_fresh_version() -> Result<()> {
     let dir = tempdir()?;
     let mut db = Library::open(dir.path())?;
-    db.seed_sample()?;
-    let sample = db.ideas(Scope::Sample)?.remove(0);
+    // An old library can hold the example that `serve --sample` stored.
+    rusqlite::Connection::open(dir.path().join("needhound.sqlite3"))?.execute_batch(&format!(
+        "INSERT INTO projects (id, scope, name) VALUES ('old', 'sample', 'Rivet');
+         INSERT INTO ideas (id, project_id, revision, snapshot) VALUES ('example-idea', 'old', 1, '{}')",
+        serde_json::to_string(&recommendation()?)?.replace('\'', "''")
+    ))?;
     let project = db.link_folder("folder", &dir.path().join("private-name"), &["README.md"])?;
+    let second = db.link_folder("second", &dir.path().join("second"), &["README.md"])?;
     for key in [1, 2] {
         let recommendation = Box::new(recommendation()?);
         let outcome = Outcome::Recommendation { recommendation };
@@ -328,7 +333,7 @@ fn personal_decisions_require_a_fresh_version() -> Result<()> {
     }
     let pending = db.personal()?["pending"][0]["snapshot"].clone();
     db.place(pending.as_str().unwrap(), Placement::Separate)?;
-    let ideas = db.ideas(Scope::Personal)?;
+    let ideas = db.ideas()?;
     let (id, reference) = (&ideas[1].id, db.recorded(&project, &[1; 32])?.unwrap());
     let app = Fixture::new(db)?;
     let path = format!("/api/library/{id}");
@@ -361,8 +366,8 @@ fn personal_decisions_require_a_fresh_version() -> Result<()> {
         StatusCode::PAYLOAD_TOO_LARGE,
     );
     assert!(large.contains("too_large"));
-    let other = format!("/api/library/{}", sample.id);
-    app.refuse("PUT", &other, body(1, "implement"), "stale");
+    let other = "/api/library/example-idea";
+    app.refuse("PUT", other, body(1, "implement"), "stale");
     app.refuse("PUT", "/api/library/removed", body(1, "save"), "not_found");
     app.refuse("PUT", &path, body(2, "implement"), "stale");
     app.refuse("PUT", &path, body(1, "close"), "invalid");
@@ -373,20 +378,21 @@ fn personal_decisions_require_a_fresh_version() -> Result<()> {
     app.refuse("PUT", &path, body(1, "dismiss"), "stale");
     let library = app.get("/api/library");
     assert_eq!(library["projects"][0]["mark"], 0);
-    assert!(!library.to_string().contains(&sample.id));
+    assert!(!library.to_string().contains("example-idea"));
     let results = app.get(&format!("/api/projects/{project}/results"));
     assert_eq!(results.as_array().unwrap().len(), 2);
     let one = app.get(&format!("/api/projects/{project}/results/{reference}"));
     assert_eq!(one, results[1]);
+    let elsewhere = format!("/api/projects/{second}/results/{reference}");
+    app.refuse("GET", &elsewhere, Value::Null, "not_found");
     assert_eq!(one["ideas"], json!([id]));
     assert_eq!(
         (&one["reason"], &one["agent"]),
         (&Value::Null, &Value::Null)
     );
-    let unknown = format!("/api/projects/{}/results", sample.project.id);
-    app.refuse("GET", &unknown, Value::Null, "not_found");
+    app.refuse("GET", "/api/projects/old/results", Value::Null, "not_found");
     assert_eq!(app.get("/api/state")["counts"]["home"], 1);
-    assert_eq!(app.get("/api/projects").as_array().unwrap().len(), 1);
+    assert_eq!(app.get("/api/projects").as_array().unwrap().len(), 2);
     Ok(())
 }
 
