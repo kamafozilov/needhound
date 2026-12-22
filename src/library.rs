@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::Recommendation;
 
 /// Longer than most disks stall, and short enough that a person still gets an answer.
-const BUSY: Duration = Duration::from_secs(10);
+const BUSY: Duration = Duration::from_secs(7);
 
 mod activity;
 mod decisions;
