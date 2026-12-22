@@ -47,7 +47,7 @@ export const draw = (next = {}) => {
       item('Home', '/', 'home', 'home', many(counts.updates, `${count(counts.updates, 'result')} to compare`)),
       item('Ideas', '/ideas', 'ideas', 'ideas', many(found ? found.decide : counts.home, 'to decide')),
       item('Discover', '/discover', 'discover', 'discover'),
-      item('Schedule', '/schedule', 'schedule', 'schedule', [many(counts.pending, `${count(counts.pending, 'read')} to review`), runner.active && !counts.pending && [h('i.live', { title: 'Schedules are running' }), h('span.sr', ', running')]]),
+      item('Schedule', '/schedule', 'schedule', 'schedule', [many(counts.pending, `${count(counts.pending, 'read')} to review`), runner.active && [!counts.pending && h('i.live', { title: 'Schedules are running' }), h('span.sr', ', running')]]),
       item('Activity', '/activity', 'activity', 'activity'))),
     h('nav.side-group', { 'aria-label': 'Projects' },
       h('div.side-head-row', h('a.side-title', { href: '/projects', 'aria-current': section === 'projects' && !place ? 'page' : null, 'data-keep': 'top-projects', title: slim ? 'All projects' : null }, slim ? icon('projects', 18) : 'Projects'), h('a.btn.icon.slim.quiet', { href: '/add', 'aria-label': 'Add a project', title: 'Add a project', 'data-keep': 'top-add' }, icon('plus'))),

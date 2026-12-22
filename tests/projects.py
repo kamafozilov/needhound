@@ -220,7 +220,7 @@ def one_project(s):
     s.open(home)
     s.see("No agent is connected yet")
     s.see("ideas")
-    s.absent("before NeedHound last started")
+    s.absent("Before NeedHound last started")
     s.shot("S14.1")
     s.shot("S14.10")
     kite = s.link("kite")
@@ -232,12 +232,12 @@ def one_project(s):
     s.see("The agent found too little evidence")
     s.see(REASON)
     s.shot("S14.3")
-    s.press("Not enough evidence")
+    s.press("Results", "Not enough evidence")
     s.see("What the agent said")
     s.shot("S14.9b")
     folio = f"/projects/{s.project('Folio')['id']}"
     s.open(folio)
-    s.see("before NeedHound last started")
+    s.see("Before NeedHound last started")
     s.shot("S14.5")
     for idea in [one["id"] for one in s.get("/library")["ideas"] if f"/projects/{one.get('project_id')}" == folio]:
         s.page.locator(f"[data-keep='row-{idea}']").focus()
@@ -246,7 +246,7 @@ def one_project(s):
         s.open(folio)
     s.see("You decided on every idea")
     s.shot("S14.4")
-    s.open(home)
+    s.open(home + "?tab=results")
     s.page.locator("#main a[href*='/results/']").first.click()
     s.see("Result for Rivet")
     s.shot("S14.9")
@@ -327,7 +327,7 @@ def disconnect_and_reconnect(s):
     assert (s.project("Rivet")["state"], s.project("Rivet")["ideas"]) == ("linked", ideas)
     # What the page kept in memory is not used after a disconnect.
     s.go(home + "/manage")
-    s.see("Manage Rivet")
+    s.see("If you moved the folder, show the new place.")
     s.press("Disconnect", "Disconnect")
     s.see("Its ideas stay")
     s.go(home)
@@ -390,7 +390,7 @@ def locate(s):
     s.calm()
     s.shot("S22.2")
     s.press("Cancel")
-    s.see("Manage Rivet")
+    s.see("If you moved the folder, show the new place.")
     assert s.project("Rivet")["root"] == before["root"]
     look(code / "o‘rmon")
     s.see("The same folder, in a new place")
@@ -614,10 +614,10 @@ def long_names(s):
             db.execute("INSERT INTO local_links VALUES (?, ?, ?, '[\"README.md\"]')",
                        (f"identity{number}", f"many{number}", f"/uy/loyihalar/{number}"))
     s.open("/projects")
-    expect(s.page.locator("#main").get_by_role("link", name="Loyiha 299")).to_be_visible()
+    expect(s.page.locator("#main").get_by_role("link", name="Loyiha 299", exact=True)).to_be_visible()
     assert s.page.locator("#main a[href^='/projects/many']").count() >= 300
     s.open("/projects/many299/manage")
-    s.see("Manage Loyiha 299")
+    s.see("If you moved the folder, show the new place.")
     s.press("Remove project", "Remove project")
     s.see("Loyiha 299 was removed")
 
@@ -632,7 +632,7 @@ def a_restart_in_the_middle(s):
     s.press("Remove project")
     s.see("NeedHound restarted")
     s.press("Open again")
-    s.see("Manage Rivet")
+    s.see("If you moved the folder, show the new place.")
     assert s.project("Rivet")
 
 

@@ -329,6 +329,18 @@ def home_many(s):
     show(s, "S12.4")
 
 
+@check("A change that arrives while the page still handles an earlier one")
+def two_changes(s):
+    flaky = ideas(s)[FLAKY]["id"]
+    s.page.route("**/api/activity", lambda route: (s.page.wait_for_timeout(1500), route.continue_()))
+    decide(s, CACHE, "dismissed")
+    s.returned()
+    s.rest(700)
+    decide(s, flaky, "implemented")
+    s.see("Dismissed in another window")
+    s.see("Marked as implemented in another window")
+
+
 @check("A decision in one window shows in every other one")
 def two_windows(s):
     with s.window("/") as other, s.window(f"/ideas/{CACHE}") as detail:

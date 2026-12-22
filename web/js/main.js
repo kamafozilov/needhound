@@ -47,9 +47,12 @@ let view, ctx, shown, turn = 0
 const drawSide = () => side.draw({ section: typeof view?.section === 'function' ? view.section(shown) : view?.section, place: view?.place?.(shown), search: () => search(ctx) })
 changes.addEventListener('state', () => { document.documentElement.dataset.theme = store.state.settings.theme; drawSide(); poll(); announceRun() })
 changes.addEventListener('version', async event => {
+  const { version } = store.state
   await ctx?.changed?.(event.detail)
   try { await need('library', 'projects', 'agents') } catch {}
   drawSide()
+  // One of these requests can be the first to see a newer change. The screen hears about that one as well.
+  if (store.state.version !== version) changes.dispatchEvent(new CustomEvent('version', { detail: version }))
 })
 // Any request for the state can be the one that sees the end of a run, also while another screen opens.
 const announceRun = () => {

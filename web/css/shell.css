@@ -25,6 +25,7 @@ main { grid-column: 2; grid-row: 1; }
 .side .count.is-quiet { background: none; color: var(--faint); font-weight: 500; font-size: var(--t0); }
 .live { width: 7px; height: 7px; margin: 0 6px 0 auto; border-radius: 50%; background: var(--good); }
 
+.side > * { flex: none; }
 .side-group { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 18px; }
 .side-head-row { display: flex; align-items: center; justify-content: space-between; height: 30px; margin-bottom: 2px; padding-left: 9px; }
 .side-title { font-size: var(--t0); font-weight: 500; color: var(--faint); text-decoration: none; border-radius: 5px; } .side-title:hover, .side-title[aria-current] { color: var(--ink); }
@@ -55,6 +56,9 @@ main { grid-column: 2; grid-row: 1; }
 [data-side="icons"] .side-head-row { flex-direction: column; height: auto; padding: 0; gap: 1px; }
 [data-side="icons"] .side-title { display: grid; place-items: center; width: 39px; height: 32px; border-radius: 7px; } [data-side="icons"] .side-title:hover, [data-side="icons"] .side-title[aria-current] { background: light-dark(rgb(22 24 29 / .06), rgb(255 255 255 / .07)); }
 [data-side="icons"] .side-projects { scrollbar-width: none; }
+
+/* In a low window the whole sidebar scrolls, so its parts never cover each other. */
+@media (max-height: 600px) { .side { overflow-y: auto; scrollbar-width: none; } .side-group { flex: 1 0 auto; } .side-projects { overflow: visible; } }
 
 /* NeedHound has stopped */
 .stopped { min-height: 100vh; place-content: center; } .stopped h1 { font-size: var(--t5); } .stopped .command { margin-top: var(--s3); min-width: 280px; text-align: start; }

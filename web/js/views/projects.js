@@ -11,7 +11,7 @@ export const placeOf = project => project.source === 'github' ? `github.com/${pr
 // What is true about a project now, and the one thing to do next: [state, action, address, needs attention].
 export const nextStep = (project, open = 0) => {
   const home = `/projects/${project.id}`, read = `${home}?next=read`, plan = project.schedule
-  if (project.state === 'disconnected') return ['Disconnected. Its ideas stay', 'Reconnect', read]
+  if (project.state === 'disconnected') return ['Disconnected. Its ideas and history stay', 'Reconnect', read]
   if (project.state === 'not_found') return project.source === 'github' ? ['GitHub did not show it at the last read', 'Check again', read, true] : ['The folder was not found at the last read', 'Locate folder', `${home}/manage`, true]
   if (plan.pending) return ['A scheduled read is waiting for you', 'Review', `/schedule/project/${project.id}`]
   if (project.last_error) return [project.last_error.replace(/[.]$/, ''), 'Read again', read, true]

@@ -1,7 +1,7 @@
 import { h, put, button, go, link, icon, badge, time, page, card, empty, waiting as busy, redraw } from '../ui.js'
 import { get } from '../api.js'
 import { need, refresh, store } from '../state.js'
-import { idea, newest, waits, tally } from '../model.js'
+import { idea, newest, open, waits, tally } from '../model.js'
 import { ideaRows } from '../rows.js'
 import { count, at, next, number, every, left, now, brisk } from '../format.js'
 import { called } from '../gates.js'
@@ -24,10 +24,10 @@ const latestOf = (items, word) => { const last = items.map(item => item.decided)
 export const render = ({ log }, ctx) => {
   const root = h('div.fill')
   let { events } = log, fresh = 0
-  const items = ideas().filter(waits).sort(newest(item => item.updated)), shown = items.slice(0, NEWEST), heading = h('span.card-note', { role: 'status' })
+  const items = open(ideas()), shown = items.slice(0, NEWEST), heading = h('span.card-note', { role: 'status' })
   const known = new Set(items.map(item => item.id))
   from('Home', '/', items)
-  const list = shown.length ? ideaRows({ items: shown, current: origin.last, label: 'Newest ideas', leaves: item => !waits(item), onchange: ({ current }) => { origin.last = current?.id; draw() } }) : null
+  const list = shown.length ? ideaRows({ items: shown, current: origin.last, label: 'Newest ideas', onchange: ({ current }) => { origin.last = current?.id; draw() } }) : null
   const strip = h('nav.stats', { 'aria-label': 'Your ideas' }), acts = h('div.slot'), side = h('div.home-side'), live = h('div.slot')
 
   const numbers = all => {
@@ -81,7 +81,7 @@ export const render = ({ log }, ctx) => {
     if (!ctx.active()) return
     if (!list && JSON.stringify([store.library, store.projects]) !== before) return ctx.reload({ hold: true })
     list?.sync()
-    fresh = ideas().filter(item => waits(item) && !known.has(item.id)).length
+    fresh = open(ideas()).filter(item => !known.has(item.id)).length
     draw()
   }
   if (ctx.back && origin.last) ctx.focus = () => list?.focusCurrent()

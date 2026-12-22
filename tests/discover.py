@@ -158,7 +158,7 @@ def ask(s, agent, reply, question=None):
         s.press("Share and copy the prompt")
         s.see("Start your agent")
         reading = pool.submit(agent.read)
-        s.see("Another program wants to read this")
+        s.see("A program wants to read this")
         assert not reading.done(), "It read the text before the person allowed it"
         s.rest(800)
         s.press("Let it read")
@@ -196,7 +196,7 @@ def topics_empty(s):
 @check("Topics with their history")
 def topics(s):
     s.see("Your topics")
-    s.see("5 separate reports")
+    s.see("5 reports")
     s.see("One report is not enough for an idea")
     state(s, "S30.2")
     s.press("webhook retries")
@@ -389,8 +389,7 @@ def lead(s):
     s.press("Next report")
     s.see("The excerpt is cut here")
     state(s, "S34.3")
-    s.press("Close")
-    assert s.focused() == "Show the headers of each attempt"
+    report(s, "Show the headers of each attempt").focus()
     s.key("ArrowUp")
     assert s.focused() == "Preview the retry schedule"
     report(s, "Signature check fails when an event is replayed").focus()
