@@ -176,8 +176,17 @@ fn a_prompt_binds_one_review_to_a_root_and_a_launch() -> Result<()> {
     let result = app.call("POST", API, approval(&second), StatusCode::OK);
     let text = result.to_string();
     assert!(text.contains("Mentions: Usage") && text.contains("package.json: ignored"));
-    assert!(!text.contains("private-marker") && !text.contains("touch ran"));
-    assert_eq!(result["items"].as_array().unwrap().len(), 1);
+    assert!(!result["snapshot"].to_string().contains("private-marker"));
+    assert!(!text.contains("touch ran"));
+    assert_eq!(
+        result["items"],
+        json!([{"id":"README.md#1", "file":"README.md", "heading":"Start of the file",
+            "text":"Usage private-marker", "state":"new"}])
+    );
+    for file in fs::read_dir(&data)? {
+        let bytes = fs::read(file?.path())?;
+        assert!(!bytes.windows(14).any(|part| part == b"private-marker"));
+    }
     assert_eq!(result["expires"], fixture::START + 1800);
     app.refuse("POST", API, approval(&second), "used");
     let stale = dialog(&app);

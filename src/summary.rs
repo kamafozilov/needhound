@@ -5,6 +5,17 @@ use needhound::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+mod manifest;
+mod passages;
+mod secrets;
+#[cfg(test)]
+mod tests;
+
+/// The longest text of one item, in bytes.
+pub(crate) const LONGEST: usize = 2000;
+/// More items than a person can look through. The read says that the rest is left out.
+const MOST: usize = 500;
+
 pub(crate) const LIMIT: u64 = 64 * 1024;
 pub(crate) const SOURCES: [&str; 4] = ["README.md", "Cargo.toml", "package.json", "pyproject.toml"];
 
@@ -20,29 +31,143 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    pub(crate) fn add(&mut self, name: &str, bytes: &[u8]) -> bool {
-        let Some(fact) = extract(name, bytes) else {
-            return false;
-        };
+    /// Keeps what one file offers, or says why it offers nothing.
+    pub(crate) fn add(&mut self, name: &str, bytes: &[u8]) -> Result<(), &'static str> {
+        let fact = extract(name, bytes).ok_or("empty, binary or invalid format")?;
+        let items = items(name, bytes);
+        if items.is_empty() {
+            return Err("no text to choose from");
+        }
         self.used.push(name.into());
         self.facts.push(fact);
-        self.items.extend(items(name, bytes));
-        true
+        if items.len() == MOST {
+            let left = format!("{name}: everything after the first {MOST} items");
+            self.skipped.push(left);
+        }
+        self.items.extend(items);
+        Ok(())
     }
 }
 
+fn plain(bytes: &[u8]) -> Option<String> {
+    let text = str::from_utf8(bytes)
+        .ok()?
+        .trim_start_matches('\u{feff}')
+        .trim();
+    let binary = text.chars().any(|c| c.is_control() && !c.is_whitespace());
+    (!text.is_empty() && !binary).then(|| text.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+/// Every piece of text that a person may choose to share from one file. An item that nobody can choose
+/// keeps its place and its heading, but not its text.
 pub(crate) fn items(file: &str, bytes: &[u8]) -> Vec<Item> {
-    extract(file, bytes)
-        .iter()
-        .filter_map(|fact| fact.split_once(": "))
-        .map(|(id, text)| Item {
-            id: id.into(),
+    let Some(text) = plain(bytes) else {
+        return vec![];
+    };
+    let mut items = Vec::new();
+    let mut offer = |id: String, heading: String, text: String, secret: bool| {
+        let state = if secret {
+            ItemState::Secret
+        } else if secrets::hidden(&text) {
+            ItemState::Unavailable
+        } else {
+            ItemState::New
+        };
+        items.push(Item {
+            id: format!("{file}#{id}"),
             file: file.into(),
-            heading: None,
-            text: text.into(),
-            state: ItemState::New,
-        })
-        .collect()
+            heading: Some(heading),
+            text: if state == ItemState::New {
+                text
+            } else {
+                String::new()
+            },
+            state,
+        });
+    };
+    if file == "README.md" {
+        let mut number = 0;
+        for passage in passages::passages(&text) {
+            let heading = match passage.heading {
+                None => "Start of the file".into(),
+                Some(heading) if secrets::found(&heading) || secrets::hidden(&heading) => {
+                    "Heading left out".into()
+                }
+                Some(heading) => short(heading),
+            };
+            let secret = passage.key || secrets::found(&passage.text);
+            // A secret that is cut in two would no longer look like one.
+            let pieces = if secret {
+                vec![passage.text]
+            } else {
+                pieces(&passage.text)
+            };
+            for piece in pieces {
+                number += 1;
+                offer(number.to_string(), heading.clone(), piece, secret);
+            }
+        }
+        items.truncate(MOST);
+        return items;
+    }
+    let parts = match file {
+        "Cargo.toml" => manifest::cargo(&text),
+        "package.json" => manifest::package(&text),
+        "pyproject.toml" => manifest::python(&text),
+        _ => None,
+    };
+    for part in parts.unwrap_or_default() {
+        let secret = secrets::found(&part.text);
+        let pieces = if secret {
+            vec![part.text]
+        } else {
+            pieces(&part.text)
+        };
+        for (at, piece) in pieces.into_iter().enumerate() {
+            let id = match at {
+                0 => part.id.to_owned(),
+                at => format!("{}-{}", part.id, at + 1),
+            };
+            offer(id, part.heading.into(), piece, secret);
+        }
+    }
+    items
+}
+
+fn short(heading: String) -> String {
+    if heading.chars().count() <= 120 {
+        return heading;
+    }
+    let cut = heading.chars().take(119).collect::<String>();
+    format!("{}…", cut.trim_end())
+}
+
+/// Cuts a long text at the best place: before a line that is not indented, then at a line, a sentence, a word.
+fn pieces(text: &str) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let mut rest = text;
+    while rest.len() > LONGEST {
+        let window = &rest[..rest.floor_char_boundary(LONGEST)];
+        let late = |at: &usize| *at >= LONGEST / 4;
+        let cut = window
+            .rmatch_indices('\n')
+            .map(|(at, _)| at)
+            .filter(late)
+            .find(|at| !rest[at + 1..].starts_with([' ', '\t', '\n', '}', ')', ']']))
+            .or_else(|| window.rfind('\n').filter(late))
+            .or_else(|| window.rfind(". ").map(|at| at + 1).filter(late))
+            .or_else(|| window.rfind(", ").map(|at| at + 1).filter(late))
+            .or_else(|| window.rfind(' ').filter(late))
+            .unwrap_or(window.len());
+        pieces.push(rest[..cut].trim_end().to_owned());
+        rest = rest[cut..].trim_start_matches('\n');
+        if !rest.starts_with("  ") {
+            rest = rest.trim_start();
+        }
+    }
+    pieces.push(rest.to_owned());
+    pieces.retain(|piece| !piece.is_empty());
+    pieces
 }
 
 pub(crate) fn earlier_key(
