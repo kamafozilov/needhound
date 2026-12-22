@@ -325,10 +325,14 @@ fn serve() -> Result<()> {
     };
     let (mode, commit, github) = (text.clone(), text.clone(), text.clone());
     let (offset, skipped) = (text.clone(), text);
+    let skip = move || {
+        let seconds = skipped("offset").trim().parse().unwrap_or(0);
+        crate::web::approvals::SKIPPED.store(seconds, Ordering::SeqCst);
+    };
+    let each = skip.clone();
     std::thread::spawn(move || {
         loop {
-            let seconds = skipped("offset").trim().parse().unwrap_or(0);
-            crate::web::approvals::SKIPPED.store(seconds, Ordering::SeqCst);
+            skip();
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     });
@@ -372,6 +376,13 @@ if test -f folder; then cat folder; else echo; fi"#,
     socket.set_nonblocking(true)?;
     let port = socket.local_addr()?.port();
     let (app, live) = open(port, db, outside)?;
+    // A request never sees an older clock than the check that sent it.
+    let app = app.layer(axum::middleware::map_request(
+        move |request: Request<Body>| {
+            each();
+            std::future::ready(request)
+        },
+    ));
     println!("\nhttp://127.0.0.1:{port}/");
     Builder::new_current_thread()
         .enable_all()
