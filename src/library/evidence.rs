@@ -189,17 +189,27 @@ fn names(items: &[Item]) -> BTreeSet<String> {
         .collect()
 }
 
+pub(super) fn remember_shared(
+    db: &Connection,
+    project: &str,
+    items: &[Item],
+    now: i64,
+) -> Result<()> {
+    for print in items.iter().filter_map(Item::fingerprint) {
+        db.execute(
+            "INSERT INTO shared_items VALUES (?1,?2,?3)
+             ON CONFLICT DO UPDATE SET shared=excluded.shared",
+            params![project, print, now],
+        )?;
+    }
+    Ok(())
+}
+
 impl Library {
     /// Call this when an agent has read the items. It keeps fingerprints, never the text.
     pub fn remember_shared(&self, project: &str, items: &[Item], now: i64) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
-        for print in items.iter().filter_map(Item::fingerprint) {
-            tx.execute(
-                "INSERT INTO shared_items VALUES (?1,?2,?3)
-                 ON CONFLICT DO UPDATE SET shared=excluded.shared",
-                params![project, print, now],
-            )?;
-        }
+        remember_shared(&tx, project, items, now)?;
         tx.commit()?;
         Ok(())
     }

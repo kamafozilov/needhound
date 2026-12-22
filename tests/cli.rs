@@ -16,7 +16,7 @@ fn needhound(args: &[&str]) -> (bool, String) {
 fn help_lists_only_the_commands_that_work() {
     let (success, help) = needhound(&["--help"]);
     assert!(success);
-    for word in ["start", "status", "stop"] {
+    for word in ["start", "status", "stop", "mcp"] {
         assert!(help.contains(&format!("\n  {word} ")), "{word}");
     }
     for word in ["serve", "background", "scan", "run-schedules", "context"] {
@@ -32,7 +32,6 @@ fn removed_commands_change_nothing() {
         &["context", "1"],
         &["result", "1"],
         &["idea", "1"],
-        &["mcp", "1"],
         &["init", "--demo"],
         &["scan"],
         &["ideas"],
@@ -40,4 +39,6 @@ fn removed_commands_change_nothing() {
         let (success, error) = needhound(args);
         assert!(!success && error.contains("unrecognized subcommand"));
     }
+    let (success, error) = needhound(&["mcp", "1"]);
+    assert!(!success && error.contains("unexpected argument"));
 }
