@@ -59,7 +59,15 @@ async fn change(
 }
 
 async fn data(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
-    query(&app, |db| Ok(db.data()?)).await
+    query(&app.clone(), move |db| {
+        let mut data = db.data()?;
+        let home = std::env::home_dir().and_then(|home| home.canonicalize().ok());
+        if home.is_some_and(|home| home.join(".needhound") == app.directory) {
+            data["path"] = "~/.needhound".into();
+        }
+        Ok(data)
+    })
+    .await
 }
 
 async fn quit(State(app): State<Arc<App>>, Input(_): Input<Empty>) -> StatusCode {

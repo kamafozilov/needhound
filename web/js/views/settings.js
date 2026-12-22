@@ -15,9 +15,18 @@ export const load = async ({ params }) => {
   const page = params.page ?? 'general'
   if (!['general', 'sharing', 'data', 'about'].includes(page)) throw Object.assign(new Error(), { status: 404 })
   await need('projects', 'schedule')
-  if (page === 'sharing') { const [run, log] = await Promise.all([store.state.run ? get(`/runs/${store.state.run.id}`) : null, get('/activity')]); return { page, run, runs: log.events.filter(one => one.kind === 'run' && one.ended).slice(0, 6) } }
+  if (page === 'sharing') { const [run, runs] = await Promise.all([store.state.run ? get(`/runs/${store.state.run.id}`) : null, lastRuns()]); return { page, run, runs } }
   if (page === 'data') return { page, data: await get('/data') }
   return { page }
+}
+// Runs are a part of the activity, which comes in pages.
+const lastRuns = async () => {
+  const runs = []
+  for (let before = 0; before != null && runs.length < 6;) {
+    const page = await get(`/activity${before ? `?before=${before}` : ''}`).catch(error => { if (error.code === 'not_built') return { events: [], more: null }; throw error })
+    runs.push(...page.events.filter(one => one.kind === 'run' && one.ended)); before = page.more
+  }
+  return runs.slice(0, 6)
 }
 export const render = (data, ctx) => ({ general, sharing, data: yours, about })[data.page](data, ctx)
 
@@ -37,7 +46,7 @@ export const quit = () => {
   const { run, runner } = store.state, plans = store.schedule?.targets.filter(one => one.schedule.mode === 'review_first').length ?? 0
   dialog('Quit NeedHound?', close => [
     run && h('p', h('span.strong', 'A run is open. '), run.read_at ? `${AGENTS[run.agent]} has read the text for ${run.target.name}. A result cannot arrive after you quit.` : `Nobody has read the text for ${run.target.name} yet. It will not be shared.`),
-    runner.active && h('p', h('span.strong', 'Schedules are running. '), `${count(plans, 'schedule')} will stop. They stay off after the next start until you turn them on.`),
+    runner.active && h('p', h('span.strong', 'Schedules are running. '), plans ? `${count(plans, 'schedule')} will stop. After the next start, schedules stay off until you turn them on.` : 'None is set, so nothing stops.'),
     !run && !runner.active && h('p', 'Nothing is running. Your library stays on this computer.'), h('p.soft', 'To open it again, run ', h('span.mono', 'needhound'), ' in a terminal.'),
     h('div.row-btns', button('Quit', async () => { try { await approve('/quit'); close(); trouble.dispatchEvent(new Event('quit')) } catch (error) { notice(`NeedHound did not stop. ${error.message}`, { kind: 'alert' }) } }, { kind: 'main' }), button('Cancel', () => close(), { kind: 'quiet' }))])
 }
@@ -46,7 +55,11 @@ const sharing = ({ run, runs }, ctx) => {
   const root = h('div.fill'); let wrong = null
   const draw = () => {
     const blocked = store.state.settings.sharing_blocked, live = run && store.state.run
-    const block = event => { const on = event.target.checked; save({ sharing_blocked: on }, error => { wrong = error && (error.code === 'run_open' ? { text: 'A run is open, so sharing is not blocked yet. Stop the run to block it.', actions: button('Stop the run and block sharing', async () => { try { await approve(`/runs/${store.state.run.id}/stop`) } catch {} await save({ sharing_blocked: true }, error => { wrong = error && { text: `Not saved. ${error.message}` } }); ctx.reload() }, { kind: 'main' }) } : { text: `Not saved. ${error.message}` }); draw(); if (error) focus(root.querySelector('.say.is-alert')) }) }
+    const block = event => { const on = event.target.checked; save({ sharing_blocked: on }, async error => {
+      // Another tab may have opened the run, so this page must know it before it offers to stop it.
+      if (error?.code === 'run_open') try { await refresh('state'); run = store.state.run && await get(`/runs/${store.state.run.id}`) } catch {}
+      if (!ctx.active()) return
+      wrong = error && (error.code === 'run_open' ? { text: 'A run is open, so sharing is not blocked yet. Stop the run to block it.', actions: button('Stop the run and block sharing', async () => { try { await refresh('state'); if (store.state.run) await approve(`/runs/${store.state.run.id}/stop`) } catch {} await save({ sharing_blocked: true }, error => { wrong = error && { text: `Not saved. ${error.message}` } }); ctx.reload() }, { kind: 'main' }) } : { text: `Not saved. ${error.message}` }); draw(); if (error) focus(root.querySelector('.say.is-alert')) }) }
     redraw(root, frame('/settings/sharing', h('h1', { tabindex: -1 }, 'Sharing'), wrong && say(wrong.text, { kind: 'alert', actions: wrong.actions }),
       h('ul.settings', row('Block all sharing', blocked ? 'No text can leave NeedHound for an agent. The block stays on after a restart.' : 'While this is off, you still approve every text one by one.', h('input.switch', { type: 'checkbox', role: 'switch', checked: blocked, 'aria-label': 'Block all sharing', 'data-keep': 'block', onchange: block }))),
       h('section.part', h('h2', 'Open now'), live ? h('div.panel.stack', h('p.strong', `${AGENTS[run.agent]} ${run.read_at ? 'read this text' : 'may read this text'}`), facts([['For', run.target.name], ['Read', run.read_at ? time(run.read_at) : 'Not yet'], ['Result', run.allow_result ? 'One is allowed' : 'Not allowed'], ['Size', bytes(run.bytes)]]), run.text && h('details', h('summary.link', 'Show the exact text'), h('pre.exact', { tabindex: 0 }, run.text)), h('div.row-btns', go('Open the run', `/runs/${run.id}`, { kind: 'main' }), button('Stop this run', async () => { try { await approve(`/runs/${run.id}/stop`) } catch {} await refresh('state'); ctx.reload() }))) : h('p.soft', 'No agent can read anything now.')),
@@ -58,7 +71,7 @@ const sharing = ({ run, runs }, ctx) => {
 }
 
 const yours = ({ data }, ctx) => {
-  const topics = store.schedule.targets.filter(one => one.kind === 'discover'), projects = store.projects, none = !projects.length && !topics.length
+  const topics = store.schedule.targets.filter(one => one.kind === 'discover'), projects = store.projects, none = !Object.values(data.counts).some(Boolean)
   const gone = name => () => { ctx.reload(); notice(`${name} was removed.`) }
   const point = (glyph, text) => h('li', icon(glyph, 18), h('span', text))
   return frame('/settings/data', h('h1', { tabindex: -1 }, 'Your data'), h('p.lead', 'Everything NeedHound knows is in one folder on this computer.'),

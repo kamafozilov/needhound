@@ -29,18 +29,27 @@ use crate::web;
 const SOCKET: &str = "desktop.sock";
 const LIMIT: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_millis(25);
+const GRACE: Duration = Duration::from_secs(2);
+const PROBE: Duration = Duration::from_secs(1);
+const PORT: &str = "port";
+const BUSY: &str = "Another needhound command is starting or stopping NeedHound. Wait a few seconds, then try again.";
+const SILENT: &str = "NeedHound does not answer. Run needhound stop, then try again.";
+const UNREACHABLE: &str =
+    "NeedHound does not answer, so it did not stop. End the needhound process, then try again.";
+const NOT_STOPPED: &str =
+    "NeedHound is still stopping. Wait a few seconds, then run needhound status.";
 
 #[derive(clap::Subcommand)]
 pub enum Action {
-    /// Start or reuse the background library and open your browser (default)
+    /// Open NeedHound in your browser. Starts it if needed (default)
     Start {
         /// Print the address without opening a browser
         #[arg(long)]
         no_open: bool,
     },
-    /// Check the background library without starting it
+    /// Show the address without starting anything
     Status,
-    /// Stop only the background library
+    /// Stop NeedHound. Your library stays
     Stop,
     #[command(hide = true)]
     Background,
@@ -59,7 +68,7 @@ fn lock_file(name: &str) -> Result<File> {
             && meta.uid() == process::geteuid().as_raw()
             && meta.nlink() == 1
             && meta.mode() & 0o077 == 0,
-        "Invalid desktop lock"
+        "NeedHound cannot trust ~/.needhound/{name}. Move it away, then try again."
     );
     Ok(file)
 }
@@ -71,7 +80,7 @@ fn socket_exists() -> Result<bool> {
                 meta.file_type().is_socket()
                     && meta.nlink() == 1
                     && meta.uid() == process::geteuid().as_raw(),
-                "Invalid desktop socket"
+                "NeedHound cannot trust ~/.needhound/{SOCKET}. Move it away, then try again."
             );
             Ok(true)
         }
@@ -95,6 +104,19 @@ async fn wait_lock(file: &File) -> Result<()> {
     Ok(())
 }
 
+/// Whether NeedHound has stopped. One that is still stopping holds its lock for a moment but no longer answers.
+async fn settled(service: &File) -> Result<bool> {
+    loop {
+        if acquire(service)? {
+            return Ok(true);
+        }
+        if socket_exists()? && UnixStream::connect(SOCKET).await.is_ok() {
+            return Ok(false);
+        }
+        sleep(RETRY).await;
+    }
+}
+
 fn isolate_caller_descriptors() -> Result<()> {
     let directory = if cfg!(target_os = "macos") {
         "/dev/fd"
@@ -116,14 +138,50 @@ fn isolate_caller_descriptors() -> Result<()> {
     Ok(())
 }
 
+/// A message that is a full sentence is ready to show. Any other error comes from a library or the system.
 pub fn run(action: Action) -> Result<()> {
-    if matches!(action, Action::Start { .. }) {
-        isolate_caller_descriptors().context("Cannot isolate inherited file descriptors")?;
+    let task = match action {
+        Action::Status => "look at ~/.needhound",
+        Action::Stop => "stop",
+        Action::Start { .. } | Action::Background => "start",
+    };
+    if let Err(error) = act(action) {
+        let text = error.to_string();
+        if full(&error) {
+            eprintln!("Your disk is full. Free some space, then try again.");
+        } else if text.ends_with('.') {
+            eprintln!("{text}");
+        } else {
+            let causes = format!("{error:#}");
+            eprintln!(
+                "NeedHound could not {task}: {}.",
+                causes.trim_end_matches('.')
+            );
+        }
+        std::process::exit(1);
     }
-    let home = env::home_dir().context("Cannot find your home directory")?;
+    Ok(())
+}
+
+fn full(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<rusqlite::Error>()
+            .is_some_and(|error| error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull))
+            || cause
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == ErrorKind::StorageFull)
+    })
+}
+
+fn act(action: Action) -> Result<()> {
+    if matches!(action, Action::Start { .. }) {
+        isolate_caller_descriptors().context("cannot isolate inherited file descriptors")?;
+    }
+    let home = env::home_dir().context("NeedHound could not find your home folder.")?;
     let dir = home.join(".needhound");
     if matches!(action, Action::Status | Action::Stop) && !dir.try_exists()? {
-        println!("NeedHound is stopped.");
+        println!("NeedHound is not running.");
         return Ok(());
     }
     web::private_directory(&dir)?;
@@ -132,7 +190,7 @@ pub fn run(action: Action) -> Result<()> {
     if matches!(action, Action::Background) {
         process::setsid()?;
         process::umask(Mode::from_raw_mode(0o077));
-        ensure!(acquire(&service)?, "NeedHound is already running");
+        ensure!(acquire(&service)?, "NeedHound is already running.");
         return background(&dir);
     }
 
@@ -144,18 +202,21 @@ pub fn run(action: Action) -> Result<()> {
 
 async fn launch(action: Action, service: File) -> Result<()> {
     let commands = lock_file("launcher.lock")?;
-    timeout(LIMIT, wait_lock(&commands))
-        .await
-        .context("Another launcher is busy")??;
-    let stopped = acquire(&service)?;
+    timeout(LIMIT, wait_lock(&commands)).await.context(BUSY)??;
+    let silent = if matches!(action, Action::Stop) {
+        UNREACHABLE
+    } else {
+        SILENT
+    };
+    let stopped = timeout(LIMIT, settled(&service)).await.context(silent)??;
     if stopped && socket_exists()? {
         match timeout(LIMIT, UnixStream::connect(SOCKET)).await? {
             Err(err) if err.kind() == ErrorKind::ConnectionRefused => fs::remove_file(SOCKET)?,
-            _ => bail!("Desktop socket is still in use"),
+            _ => bail!(BUSY),
         }
     }
     if stopped && !matches!(action, Action::Start { .. }) {
-        println!("NeedHound is stopped.");
+        println!("NeedHound is not running.");
         return Ok(());
     }
     let mut child = if stopped {
@@ -174,7 +235,7 @@ async fn launch(action: Action, service: File) -> Result<()> {
     let stop = matches!(action, Action::Stop);
     let result = timeout(LIMIT, contact(child.as_mut(), stop))
         .await
-        .context("NeedHound did not respond. Check needhound status.")
+        .context(silent)
         .and_then(|inner| inner);
     if result.is_err()
         && let Some(mut child) = child
@@ -186,13 +247,17 @@ async fn launch(action: Action, service: File) -> Result<()> {
     if stop {
         timeout(LIMIT, wait_lock(&service))
             .await
-            .context("Still stopping. Check needhound status.")??;
-        println!("NeedHound is stopped.");
+            .context(NOT_STOPPED)??;
+        println!("NeedHound has stopped. Your library stays in ~/.needhound.");
     } else {
         let url = format!("http://127.0.0.1:{port}/");
-        println!("NeedHound is running at {url} Run needhound stop to stop it.");
+        if !stopped && matches!(action, Action::Start { .. }) {
+            println!("NeedHound is already running at\n{url}");
+        } else {
+            println!("NeedHound is running at\n{url}\nRun needhound stop to stop it.");
+        }
         if matches!(action, Action::Start { no_open: false }) && open(&url).await.is_err() {
-            eprintln!("Could not open your browser. Open {url} on this computer.");
+            eprintln!("Could not open your browser. Open this address on this computer:\n{url}");
         }
     }
     Ok(())
@@ -240,7 +305,7 @@ async fn contact(mut child: Option<&mut Child>, stop: bool) -> Result<u16> {
         {
             let mut error = String::new();
             child.stderr.take().unwrap().read_to_string(&mut error)?;
-            bail!("Could not start NeedHound. {}", error.trim());
+            bail!("{}", error.trim());
         }
         if !socket_exists()? && child.is_some() {
             sleep(RETRY).await;
@@ -257,7 +322,7 @@ async fn contact(mut child: Option<&mut Child>, stop: bool) -> Result<u16> {
             {
                 sleep(RETRY).await
             }
-            Err(err) => return Err(err).context("Cannot reach the background library"),
+            Err(err) => return Err(err).context("cannot reach NeedHound"),
         }
     };
     let pid = peer(&socket)?;
@@ -295,47 +360,73 @@ fn background(dir: &Path) -> Result<()> {
             .is_ok_and(|current| (bound.dev(), bound.ino()) == (current.dev(), current.ino()))
     };
     control.set_nonblocking(true)?;
-    let result = Builder::new_current_thread()
-        .enable_all()
-        .build()?
-        .block_on(async {
-            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
-            let addr = listener.local_addr()?;
-            let (app, live) = web::open(addr.port(), library, web::Outside::real())?;
-            let control = UnixListener::from_std(control)?;
-            let _http = tokio::spawn(axum::serve(listener, app).into_future());
-            let parent = process::getppid().context("Launcher exited")?;
-            let (socket, _) = timeout(LIMIT, control.accept()).await??;
-            ensure!(
-                peer(&socket)? == parent.as_raw_pid() as u32,
-                "Launcher exited"
-            );
-            ensure!(
-                !timeout(LIMIT, respond(socket, addr.port())).await??,
-                "Startup cancelled"
-            );
-            while owns_socket() {
-                let accepted = tokio::select! {
-                    accepted = control.accept() => accepted,
-                    () = live.quit() => return Ok(()),
-                    () = sleep(Duration::from_secs(5)) => continue,
-                };
-                let (socket, _) = accepted?;
-                if peer(&socket).is_ok()
-                    && matches!(
-                        timeout(LIMIT, respond(socket, addr.port())).await,
-                        Ok(Ok(true))
-                    )
-                {
-                    return Ok(());
-                }
+    let last = library.setting::<u16>(PORT).unwrap_or_default();
+    let runtime = Builder::new_current_thread().enable_all().build()?;
+    let result = runtime.block_on(async {
+        let listener = listen(last).await?;
+        let addr = listener.local_addr()?;
+        if last != Some(addr.port()) {
+            // A full disk must not stop NeedHound. The next start then takes another address.
+            let _ = library.set_setting(PORT, &addr.port());
+        }
+        let (app, live) = web::open(addr.port(), library, web::Outside::real())?;
+        let control = UnixListener::from_std(control)?;
+        let _http = tokio::spawn(axum::serve(listener, app).into_future());
+        let parent = process::getppid().context("Launcher exited")?;
+        let (socket, _) = timeout(LIMIT, control.accept()).await??;
+        ensure!(
+            peer(&socket)? == parent.as_raw_pid() as u32,
+            "Launcher exited"
+        );
+        ensure!(
+            !timeout(LIMIT, respond(socket, addr.port())).await??,
+            "Startup cancelled"
+        );
+        while owns_socket() {
+            let accepted = tokio::select! {
+                accepted = control.accept() => accepted,
+                () = live.quit() => return Ok(()),
+                () = sleep(Duration::from_secs(5)) => continue,
+            };
+            let (socket, _) = accepted?;
+            if peer(&socket).is_ok()
+                && matches!(
+                    timeout(LIMIT, respond(socket, addr.port())).await,
+                    Ok(Ok(true))
+                )
+            {
+                return Ok(());
             }
-            Ok(())
-        });
+        }
+        Ok(())
+    });
+    // Work that cannot be cancelled, such as an answer that GitHub is still sending, must not hold the locks.
+    runtime.shutdown_timeout(GRACE);
     if owns_socket() {
         fs::remove_file(SOCKET)?;
     }
     result
+}
+
+/// The address of the last start, so that open tabs and bookmarks still work. Another program may have taken it.
+async fn listen(last: Option<u16>) -> Result<TcpListener> {
+    if let Some(port) = last.filter(|port| *port > 0)
+        && !taken(port).await
+        && let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await
+    {
+        return Ok(listener);
+    }
+    Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?)
+}
+
+/// On macOS, an address can be bound although a program that listens on every address answers there.
+async fn taken(port: u16) -> bool {
+    match timeout(PROBE, TcpStream::connect((Ipv4Addr::LOCALHOST, port))).await {
+        // A connection to a free port can meet itself, because both ends use the same port.
+        Ok(Ok(found)) => found.local_addr().ok() != found.peer_addr().ok(),
+        Ok(Err(_)) => false,
+        Err(_) => true,
+    }
 }
 
 async fn respond(mut socket: UnixStream, port: u16) -> Result<bool> {

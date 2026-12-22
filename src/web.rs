@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Request, State},
@@ -240,14 +240,24 @@ pub(crate) fn private_directory(directory: &std::path::Path) -> Result<()> {
     anyhow::ensure!(directory.is_absolute(), "Expected an absolute library path");
     match std::fs::DirBuilder::new().mode(0o700).create(directory) {
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
-        result => result?,
+        result => result.context("cannot create ~/.needhound")?,
     }
     let metadata = std::fs::symlink_metadata(directory)?;
     anyhow::ensure!(
-        metadata.is_dir()
-            && metadata.mode() & 0o077 == 0
-            && metadata.uid() == rustix::process::geteuid().as_raw(),
-        "Library directory must be private and belong to this user"
+        !metadata.is_symlink(),
+        "~/.needhound is a link. NeedHound uses only a real folder. Nothing was read."
+    );
+    anyhow::ensure!(
+        metadata.is_dir(),
+        "~/.needhound is not a folder. Move it away, then try again. Nothing was read."
+    );
+    anyhow::ensure!(
+        metadata.uid() == rustix::process::geteuid().as_raw(),
+        "~/.needhound belongs to another user. Nothing was read."
+    );
+    anyhow::ensure!(
+        metadata.mode() & 0o077 == 0,
+        "Other users can open ~/.needhound. Run chmod 700 ~/.needhound, then try again. Nothing was read."
     );
     Ok(())
 }
@@ -259,11 +269,11 @@ pub(crate) fn private_library(directory: &std::path::Path) -> Result<Library> {
         Ok(metadata) => {
             anyhow::ensure!(
                 metadata.uid() == rustix::process::geteuid().as_raw(),
-                "Library must belong to this user"
+                "~/.needhound/needhound.sqlite3 belongs to another user. Nothing was read."
             );
             anyhow::ensure!(
                 metadata.is_file() && metadata.nlink() == 1,
-                "Library cannot be a link"
+                "~/.needhound/needhound.sqlite3 is a link. NeedHound uses only a real file. Nothing was read."
             );
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),

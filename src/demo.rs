@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
-use crate::{Recommendation, Record, Summary};
+use crate::{Recommendation, Record, Summary, packet::IdeaType};
 
 #[derive(Deserialize)]
 struct Page {
@@ -10,6 +10,9 @@ struct Page {
 
 #[derive(Deserialize)]
 struct Reply {
+    #[serde(rename = "type")]
+    kind: IdeaType,
+    audience: String,
     summary: Summary,
     report_ids: Vec<String>,
     alternative_id: String,
@@ -35,7 +38,7 @@ pub fn sample() -> Result<Recommendation> {
         summary: reply.summary,
         reports: cited,
         alternative,
-        kind: None,
-        audience: None,
+        kind: Some(reply.kind),
+        audience: Some(reply.audience),
     })
 }

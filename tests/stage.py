@@ -32,6 +32,7 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 import design
+from fake_agents import change, install
 from fixture import chromium, fixture, fixture_binary, tab
 
 # The app drops a second press in the same place within 500 ms. A person who means the second press waits longer.
@@ -42,9 +43,11 @@ SCREEN = "#top, #main, #notices, dialog[open]"
 IDEAS = "main [data-keep^='row-']"
 CACHE = "3a7bcc4f8c2fa376c6b5291233a1d699"
 
-# Slow, failed and missing answers, the same way for both servers.
+# Slow, failed and missing answers, the same way for both servers. The browser's own question about opening Claude Code
+# stays away, because the page gets no click before a person answers it.
 NETWORK = """
 {
+  globalThis.navigation?.addEventListener('navigate', event => { if (event.destination.url.startsWith('claude-cli:') && event.cancelable) event.preventDefault() })
   const real = fetch.bind(globalThis)
   let server = real
   globalThis.network = { delay: 0, down: false, faults: [] }
@@ -269,24 +272,33 @@ def folders(home, data):
         (folder / "package.json").write_text(json.dumps({"name": name.lower(), "scripts": {"test": "jest"}}))
 
 
-def read(url, folder, files):
-    """Link or read a folder through the routes, as the page does."""
+def programs(home, new=False):
+    """Claude Code and Codex as the mock has them: only Claude Code knows NeedHound. For a new person, neither does."""
+    install(home)
+    if not new:
+        change(home, "claude", entry={"command": fixture_binary(), "args": ["mcp"]})
+
+
+def send(url, method, path, body):
     with urllib.request.urlopen(url) as page:
         session = re.search(r'needhound-session" content="([^"]+)', page.read().decode()).group(1)
+    request = urllib.request.Request(url + "/api" + path, json.dumps(body).encode(), method=method, headers={
+        "Content-Type": "application/json", "Origin": url, "X-NeedHound-Session": session})
+    with urllib.request.urlopen(request) as answer:
+        return json.load(answer)
 
-    def send(method, body):
-        request = urllib.request.Request(url + "/api/folder", json.dumps(body).encode(), method=method, headers={
-            "Content-Type": "application/json", "Origin": url, "X-NeedHound-Session": session})
-        with urllib.request.urlopen(request) as answer:
-            return json.load(answer)
 
-    nonce = send("PUT", {"path": str(folder)})["nonce"]
-    return send("POST", {"nonce": nonce, "files": files})["project_id"]
+def read(url, folder, files):
+    """Link or read a folder through the routes, as the page does."""
+    nonce = send(url, "PUT", "/folder", {"path": str(folder)})["nonce"]
+    return send(url, "POST", "/folder", {"nonce": nonce, "files": files})["project_id"]
 
 
 def fill(home, data):
     folders(home, data)
+    programs(home)
     with fixture(home) as url:
+        send(url, "POST", "/agents/check", {})
         known = {name: read(url, home / "code" / name, ["README.md", "package.json"]) for name in ("Rivet", "Folio")}
     tide = next(one for one in data["projects"] if one["source"] == "github")
     ids = {one["id"]: known.get(one["name"], one["id"]) for one in data["projects"]}
@@ -349,6 +361,7 @@ def app(home, name):
         (home / left).unlink(missing_ok=True)
     if name:
         shutil.copytree(home / name, library, ignore=shutil.ignore_patterns("agent.sock"))
+    programs(home, not name)
     with fixture(home) as url:
         if name == "library":
             read(url, home / "code/Rivet", ["README.md", "package.json"])

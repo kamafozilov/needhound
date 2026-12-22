@@ -76,6 +76,15 @@ jobs:
         run: python tests/shell.py "$RUNNER_TEMP/screens"
       - name: Check the background app
         run: python tests/desktop.py
+      - name: Check the first run, the example, settings and agent setup
+        run: |
+          python tests/settings.py
+          python tests/agents.py
+      - name: Set up the real Claude Code and Codex, signed out
+        run: |
+          npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/clients" @anthropic-ai/claude-code@2.1.355 @openai/codex@0.179.0
+          cd "$RUNNER_TEMP/clients/node_modules" && (cd @anthropic-ai/claude-code && node install.cjs)
+          python "$GITHUB_WORKSPACE/tests/setup_clients.py" "$PWD/.bin/claude" "$PWD/.bin/codex"
       - name: Check consent, network use and staleness
         run: |
           python tests/folder_reviews.py "$RUNNER_TEMP/screens"

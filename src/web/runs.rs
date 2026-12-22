@@ -5,6 +5,7 @@ use needhound::{
     packet::{Agent, ItemState, Run, RunState, Start, Target, TargetKind},
 };
 use serde::Serialize;
+use serde_json::{Value, json};
 
 use super::{
     approvals::{Approvals, random},
@@ -271,8 +272,15 @@ async fn cancel(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn open(State(app): State<Arc<App>>, Path(id): Path<String>) -> ApiResult<Json<Run>> {
-    query(&app.clone(), move |db| app.runs.find(&app, db, &id)).await
+async fn open(State(app): State<Arc<App>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
+    query(&app.clone(), move |db| {
+        let mut run = json!(app.runs.find(&app, db, &id)?);
+        if let Some(text) = app.runs.text(&app, &id) {
+            run["text"] = (*text).into();
+        }
+        Ok(run)
+    })
+    .await
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]

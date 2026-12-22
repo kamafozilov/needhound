@@ -51,7 +51,7 @@ def check(browser, home, size):
             row.get_by_role("button", name="Save", exact=True).click()
             expect(row.get_by_role("button", name="Undo saved")).to_be_visible()
         cli("stop")
-        url = launch()
+        assert launch() == url, "The address changed after a restart"
         with tab(browser, url, size) as page:
             page.goto(url + "/library/saved")
             for title in ("Fix frequent CI cache misses", "Give contributors a standard test command"):
@@ -61,7 +61,7 @@ def check(browser, home, size):
             page.get_by_role("dialog").get_by_role("button", name="Quit", exact=True).click()
             expect(page.get_by_role("heading", name="NeedHound has stopped")).to_be_visible()
             page.wait_for_timeout(1000)
-        assert "stopped" in cli("status")
+        assert cli("status") == "NeedHound is not running.\n"
         print(f"{size[0]}x{size[1]}: first start, decision, restart, Library and Quit passed")
     finally:
         cli("stop")

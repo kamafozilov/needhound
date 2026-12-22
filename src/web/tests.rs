@@ -289,8 +289,6 @@ fn parts_that_later_slices_build_say_so() -> Result<()> {
     let dir = tempdir()?;
     let app = Fixture::new(Library::open(dir.path())?)?;
     for (method, path) in [
-        ("GET", "/api/example"),
-        ("POST", "/api/agents/check"),
         ("PUT", "/api/removal"),
         ("PUT", "/api/projects/x/read"),
         ("POST", "/api/public/discover/x/stop"),
@@ -302,6 +300,24 @@ fn parts_that_later_slices_build_say_so() -> Result<()> {
     let agents = app.get("/api/agents");
     assert_eq!(agents[0]["found"], Value::Null);
     assert_eq!(agents[1]["agent"], "codex");
+    Ok(())
+}
+
+#[test]
+fn the_example_comes_from_the_program_and_is_never_in_the_library() -> Result<()> {
+    let dir = tempdir()?;
+    let app = Fixture::new(Library::open(dir.path())?)?;
+    let before = app.get("/api/state");
+    let example = app.get("/api/example");
+    assert_eq!(example["example"], true);
+    let found = &example["recommendation"];
+    assert_eq!(found["type"], "improvement");
+    assert_eq!(found["summary"]["gap_line"], "Two keys cannot be compared");
+    assert_eq!(found["reports"].as_array().unwrap().len(), 2);
+    assert_eq!(app.get("/api/state"), before);
+    assert_eq!(app.get("/api/library")["ideas"], json!([]));
+    let action = json!({"revision":1, "version":0, "action":"save"});
+    app.refuse("PUT", "/api/library/example", action, "not_found");
     Ok(())
 }
 
