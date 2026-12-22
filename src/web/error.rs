@@ -106,7 +106,6 @@ pub(super) const RUN_OPEN: Error = error(
     "run_open",
     "An agent run is open. Stop it first.",
 );
-#[allow(dead_code, reason = "Runs refuse with this while sharing is blocked")]
 pub(super) const SHARING_BLOCKED: Error = error(
     StatusCode::LOCKED,
     "sharing_blocked",

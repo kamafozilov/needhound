@@ -94,6 +94,10 @@ impl Reviewed {
         &self.selection.topic
     }
 
+    pub fn ids(&self) -> Vec<String> {
+        self.selection.ids.clone()
+    }
+
     pub fn packet(&self) -> serde_json::Value {
         use serde_json::json;
         let reports: Vec<_> = self

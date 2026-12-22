@@ -125,7 +125,7 @@ fn tabs_cannot_exchange_or_repeat_repository_approvals() -> Result<()> {
 #[test]
 fn a_failed_download_links_nothing_and_says_why() -> Result<()> {
     use crate::public::Error;
-    let dir = tempdir()?;
+    let dir = fixture::private()?;
     for (at, error, code) in [
         (0, Error::NotPublic, "repository_not_public"),
         (0, Error::Unavailable, "github_unavailable"),

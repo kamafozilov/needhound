@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::discover::Candidate;
 
@@ -60,6 +61,17 @@ pub struct Item {
     pub state: ItemState,
 }
 
+impl Item {
+    /// Stands for the text of a shared item, so that NeedHound recognises it later without keeping it.
+    pub fn fingerprint(&self) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        for part in ["item-v1", &self.file, "\0", &self.text] {
+            hash.update(part);
+        }
+        hash.finalize().into()
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetKind {
@@ -81,6 +93,24 @@ pub enum Agent {
     Claude,
     Codex,
     Other,
+}
+
+impl Agent {
+    /// The name that the program gives itself. Any other program is `Other`.
+    pub fn client(self) -> Option<&'static str> {
+        match self {
+            Self::Claude => Some("claude-code"),
+            Self::Codex => Some("codex-mcp-client"),
+            Self::Other => None,
+        }
+    }
+
+    pub fn named(client: &str) -> Self {
+        [Self::Claude, Self::Codex]
+            .into_iter()
+            .find(|agent| agent.client() == Some(client))
+            .unwrap_or(Self::Other)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]

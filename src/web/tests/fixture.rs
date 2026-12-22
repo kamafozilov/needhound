@@ -60,6 +60,7 @@ impl Fixture {
         picker: Picker,
         log: impl Fn(&str) + Clone + Send + Sync + 'static,
     ) -> Result<Self> {
+        fs::set_permissions(db.directory(), fs::Permissions::from_mode(0o700))?;
         let calls = Calls::default();
         let clock = Arc::new(AtomicI64::new(START));
         let updated = Arc::new(AtomicBool::new(false));

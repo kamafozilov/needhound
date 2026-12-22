@@ -5,7 +5,7 @@ use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
 use super::*;
-use crate::packet::{Item, Run, RunState, Target, TargetKind};
+use crate::packet::{Agent, Found, Item, Run, RunResult, RunState, Target, TargetKind};
 
 #[cfg(test)]
 mod tests;
@@ -26,6 +26,22 @@ pub enum Source {
 pub struct Review {
     pub source: Source,
     pub question: Option<String>,
+}
+
+/// An earlier result for the same input, so that the person does not share the same text twice.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Earlier {
+    pub reference: String,
+    pub link: String,
+    pub recorded: String,
+}
+
+/// The program that connected last under one agent name.
+#[derive(Debug, Deserialize, PartialEq, Serialize)]
+pub struct Seen {
+    pub at: i64,
+    pub name: String,
+    pub version: Option<String>,
 }
 
 impl ProjectInput {
@@ -51,6 +67,9 @@ const COLUMNS: &str = "id, kind, target, agent, allow_result, state, started, ex
 
 impl Library {
     pub fn save_run(&self, run: &Run) -> Result<()> {
+        if self.update_run(run)? {
+            return Ok(());
+        }
         let project: Option<String> = match run.target.kind {
             TargetKind::Project => Some(run.target.id.clone()),
             TargetKind::Topic => None,
@@ -67,11 +86,7 @@ impl Library {
         self.db.execute(
             &format!(
                 "INSERT INTO agent_runs ({COLUMNS}, project_id)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)
-                 ON CONFLICT(id) DO UPDATE SET allow_result=excluded.allow_result,
-                 state=excluded.state, expires=excluded.expires, read_at=excluded.read_at,
-                 ended=excluded.ended, client=excluded.client, refused=excluded.refused,
-                 late=excluded.late, result=excluded.result"
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18)"
             ),
             params![
                 run.id,
@@ -97,6 +112,144 @@ impl Library {
         Ok(())
     }
 
+    /// False if the run is gone, because its project or topic was removed. It is never written again.
+    pub fn update_run(&self, run: &Run) -> Result<bool> {
+        let changed = self.db.execute(
+            "UPDATE agent_runs SET allow_result=?2, state=?3, expires=?4, read_at=?5, ended=?6,
+             client=?7, refused=?8, late=?9, result=?10 WHERE id=?1",
+            params![
+                run.id,
+                run.allow_result,
+                word(&run.state)?,
+                run.expires,
+                run.read_at,
+                run.ended,
+                run.client.as_ref().map(serde_json::to_string).transpose()?,
+                run.refused,
+                run.late,
+                run.result.as_ref().map(serde_json::to_string).transpose()?,
+            ],
+        )?;
+        Ok(changed == 1)
+    }
+
+    /// Records that a program is about to read the text. False if the run is gone.
+    pub fn read_run(&self, run: &Run, source: &Source) -> Result<bool> {
+        let tx = self.db.unchecked_transaction()?;
+        if !self.update_run(run)? {
+            return Ok(false);
+        }
+        if let Source::Project(input) = source {
+            for item in &input.items {
+                tx.execute(
+                    "INSERT INTO shared_items VALUES (?1,?2,?3)
+                     ON CONFLICT DO UPDATE SET shared=excluded.shared",
+                    params![input.id, item.fingerprint(), run.read_at],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Whether the records behind a review are still the ones that the person saw.
+    pub fn holds(&self, source: &Source) -> Result<bool> {
+        Ok(match source {
+            Source::Project(input) => self
+                .db
+                .query_row(
+                    "SELECT state!='disconnected' FROM project_state WHERE project_id=?1",
+                    [&input.id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or(false),
+            Source::Discover(reviewed) => reviewed.active(self),
+            Source::Idea(idea) => idea.active(self),
+        })
+    }
+
+    pub fn earlier(&self, review: &Review) -> Result<Option<Earlier>> {
+        let (reference, page, recorded) = match &review.source {
+            Source::Project(input) => (
+                self.recorded(&input.id, &input.fingerprint(review.question.as_deref())?)?,
+                format!("/projects/{}/results", input.id),
+                "SELECT recorded_at FROM local_results WHERE reference=?1",
+            ),
+            Source::Discover(reviewed) => (
+                self.previous_analysis(reviewed)?,
+                format!("/discover/{}", reviewed.topic().replace(' ', "%20")),
+                "SELECT received FROM discover_analyses WHERE reference=?1",
+            ),
+            Source::Idea(_) => return Ok(None),
+        };
+        reference
+            .map(|reference| {
+                Ok(Earlier {
+                    recorded: self.db.query_row(recorded, [&reference], |r| r.get(0))?,
+                    link: format!("{page}/{reference}"),
+                    reference,
+                })
+            })
+            .transpose()
+    }
+
+    /// What an earlier run already returned for the same input.
+    pub fn found(&self, review: &Review) -> Result<Option<Found>> {
+        let Some(earlier) = self.earlier(review)? else {
+            return Ok(None);
+        };
+        Ok(Some(match &review.source {
+            Source::Discover(reviewed) => {
+                self.found_analysis(reviewed.topic(), &earlier.reference)?
+            }
+            _ => self.found_result(&earlier.reference)?,
+        }))
+    }
+
+    fn found_result(&self, reference: &str) -> Result<Found> {
+        let reason: Option<String> = self.db.query_row(
+            "SELECT reason FROM local_results WHERE reference=?1",
+            [reference],
+            |r| r.get(0),
+        )?;
+        Ok(match reason {
+            Some(reason) => Found::InsufficientEvidence {
+                reason,
+                reference: Some(reference.into()),
+            },
+            None => Found::Ideas {
+                ideas: results::placed(&self.db, reference)?,
+            },
+        })
+    }
+
+    fn found_analysis(&self, topic: &str, reference: &str) -> Result<Found> {
+        let reason: Option<String> = self.db.query_row(
+            "SELECT json_extract(reply,'$.reason') FROM discover_analyses WHERE reference=?1",
+            [reference],
+            |r| r.get(0),
+        )?;
+        Ok(match reason {
+            Some(reason) => Found::InsufficientEvidence {
+                reason,
+                reference: Some(reference.into()),
+            },
+            None => Found::Candidate {
+                topic: topic.into(),
+                reference: reference.into(),
+            },
+        })
+    }
+
+    pub fn see(&self, agent: Agent, seen: &Seen) -> Result<()> {
+        self.set_setting(&format!("seen_{}", word(&agent)?), seen)
+    }
+
+    pub fn seen(&self, agent: Agent) -> Result<Option<Seen>> {
+        self.setting(&format!("seen_{}", word(&agent)?))
+    }
+
     pub fn run(&self, id: &str) -> Result<Option<Run>> {
         self.find_run("id=?1", Some(id))
     }
@@ -117,10 +270,10 @@ impl Library {
             "SELECT {COLUMNS} FROM agent_runs WHERE {filter} LIMIT 1"
         ))?;
         let mut rows = query.query([id])?;
-        rows.next()?.map(|row| self.read_run(row)).transpose()
+        rows.next()?.map(|row| self.run_from(row)).transpose()
     }
 
-    fn read_run(&self, row: &Row<'_>) -> Result<Run> {
+    fn run_from(&self, row: &Row<'_>) -> Result<Run> {
         let named = |i: usize| -> Result<serde_json::Value> { Ok(row.get::<_, String>(i)?.into()) };
         let kind: TargetKind = serde_json::from_value(named(1)?)?;
         let target: String = row.get(2)?;
@@ -171,10 +324,17 @@ impl Library {
 
     pub fn recover(&self, now: i64) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
-        tx.execute(
-            "UPDATE agent_runs SET state='interrupted', ended=?1 WHERE ended IS NULL",
-            [now],
-        )?;
+        if let Some(mut run) = self.open_run()? {
+            let found = self.returned(&run)?;
+            run.ended = Some(now);
+            run.state = match &found {
+                None => RunState::Interrupted,
+                Some(Found::InsufficientEvidence { .. }) => RunState::Nothing,
+                Some(_) => RunState::Done,
+            };
+            run.result = found.map(|found| RunResult { found, same: false });
+            self.update_run(&run)?;
+        }
         tx.execute(
             "UPDATE events SET outcome='interrupted', ended=?1,
              text='NeedHound stopped before this finished' WHERE ended IS NULL",
@@ -182,5 +342,38 @@ impl Library {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// A result is saved just before its run. If NeedHound stops between the two, the result still names the run:
+    /// only one run is open at a time, and nothing else returns results.
+    fn returned(&self, run: &Run) -> Result<Option<Found>> {
+        let Some(read) = run.read_at.filter(|_| run.allow_result) else {
+            return Ok(None);
+        };
+        let latest = |sql: &str| -> Result<Option<String>> {
+            Ok(self
+                .db
+                .query_row(sql, params![run.target.id, read], |r| r.get(0))
+                .optional()?)
+        };
+        Ok(match run.target.kind {
+            TargetKind::Project => latest(
+                "SELECT reference FROM local_results WHERE project_id=?1
+                 AND unixepoch(recorded_at)>=?2 ORDER BY rowid DESC LIMIT 1",
+            )?
+            .map(|reference| self.found_result(&reference))
+            .transpose()?,
+            TargetKind::Topic => latest(
+                "SELECT reference FROM discover_analyses WHERE topic=?1
+                 AND unixepoch(received)>=?2 ORDER BY rowid DESC LIMIT 1",
+            )?
+            .map(|reference| self.found_analysis(&run.target.id, &reference))
+            .transpose()?,
+            TargetKind::Idea => latest(
+                "SELECT idea_id FROM agent_notes WHERE idea_id=?1
+                 AND unixepoch(received)>=?2 LIMIT 1",
+            )?
+            .map(|idea_id| Found::Note { idea_id }),
+        })
     }
 }
