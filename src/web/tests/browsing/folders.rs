@@ -184,7 +184,11 @@ fn a_prompt_binds_one_review_to_a_root_and_a_launch() -> Result<()> {
             "text":"Usage private-marker", "state":"new"}])
     );
     for file in fs::read_dir(&data)? {
-        let bytes = fs::read(file?.path())?;
+        let file = file?;
+        if file.file_name() == "agent.sock" {
+            continue;
+        }
+        let bytes = fs::read(file.path())?;
         assert!(!bytes.windows(14).any(|part| part == b"private-marker"));
     }
     assert_eq!(result["expires"], fixture::START + 1800);
