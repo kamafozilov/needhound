@@ -92,7 +92,6 @@ def looks(page, output, name):
         page.wait_for_timeout(200)
         audit(page)
         if output:
-            # To hide the text cursor, Playwright adds a style in WebKit, which the page policy refuses.
-            page.screenshot(path=output / f"{name}-{width}-{theme}.png", caret="initial")
+            page.screenshot(path=output / f"{name}-{width}-{theme}.png")
     page.set_viewport_size({"width": 1440, "height": 900})
     page.emulate_media(color_scheme="light", reduced_motion="reduce")

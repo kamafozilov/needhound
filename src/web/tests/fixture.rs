@@ -336,11 +336,14 @@ fn serve() -> Result<()> {
         fetch,
         picker: Box::new(move || {
             let mut picker = tokio::process::Command::new("/bin/sh");
-            picker.current_dir(&home).args([
-                "-c",
-                r#"echo opened >> dialogs
+            picker
+                .current_dir(&home)
+                .env("PATH", "/usr/bin:/bin")
+                .args([
+                    "-c",
+                    r#"echo opened >> dialogs
 if test -f folder; then cat folder; else echo; fi"#,
-            ]);
+                ]);
             picker
         }),
         clock: Box::new(move || {

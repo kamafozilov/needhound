@@ -107,7 +107,7 @@ def check_and_sign_in(desk):
     desk.page.get_by_role("button", name="Check this computer").click()
     expect(desk.page.get_by_text("Checking this computer")).to_be_visible()
     assert desk.api("POST", "/agents/check", {})[:2] == [423, "busy"], "Two checks ran at once"
-    desk.page.screenshot(path=desk.output / "S55.2.png", caret="initial")
+    desk.page.screenshot(path=desk.output / "S55.2.png")
     expect(desk.card("claude")).to_contain_text("Signed out")
     ran = calls(desk.home)
     assert sorted(args for _, args, _ in ran) == sorted(CHECKED), ran

@@ -49,6 +49,13 @@ def first_run(page, url, home, output):
     heading(page, "What is worth building next?")
     expect(page.locator("main")).to_contain_text("Nothing has been read or sent.")
     looks(page, output, "S04.1")
+    # Home does not send the person back to the first page, also when NeedHound could not save that they left it.
+    fail_once(page, "PUT", "/settings")
+    page.get_by_role("link", name="See an example").click()
+    heading(page, "Explain build cache misses between CI runs")
+    page.get_by_role("link", name="Home", exact=True).last.click()
+    heading(page, "Where should NeedHound look?")
+    page.goto(url)
     page.get_by_role("link", name="See an example").click()
     heading(page, "Explain build cache misses between CI runs")
     main = page.locator("main")

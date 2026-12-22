@@ -108,7 +108,7 @@ export const move = async (detail = {}) => {
   let screen = found?.view ?? lost(), data
   try {
     if (!store.state) await refresh('state', 'projects')
-    if (address.pathname === '/' && store.state.welcome && !address.search) { clearTimeout(wait); return go('/welcome', { replace: true }) }
+    if (address.pathname === '/' && store.state.welcome && !welcome.left && !address.search) { clearTimeout(wait); return go('/welcome', { replace: true }) }
     data = await screen.load?.(next)
   } catch (error) {
     if (error.code === 'lost' || error.code === 'session') { clearTimeout(wait); return }
