@@ -95,7 +95,7 @@ export const agentReturns = () => {
   if (run.target.kind === 'idea') { const idea = db.ideas.find(one => one.id === run.target.id); idea.notes.unshift({ revision: idea.revision, received: stamp(), source: 'Rivet cache logs, version 4', observation: 'The log prints the full key for each run. It still does not say which part changed, so the gap looks open.' }); return endRun('done', { result: { kind: 'note', idea_id: idea.id } }) }
   if (run.target.kind === 'topic') {
     const topic = db.topics[run.target.id], leads = (topic.complete ?? topic.partial).leads.flat(), picked = run.items.map(id => leads.find(one => one.id === id)), reference = hex(run.id, 24)
-    topic.analyses.unshift({ reference, reviewed: { selection: { topic: run.target.id, revision: topic.revision, ids: run.items }, ask_checked: (topic.complete ?? topic.partial).ask.checked, github_checked: (topic.complete ?? topic.partial).github.checked, reports: picked }, agent: run.agent, received: stamp(), assessment: null, assessed: null, idea_id: null, current: true,
+    topic.analyses.unshift({ reference, reviewed: { selection: { topic: run.target.id, revision: topic.revision, ids: run.items }, ask_checked: (topic.complete ?? topic.partial).ask.checked, github_checked: (topic.complete ?? topic.partial).github.checked, reports: picked, ...(run.question && { question: run.question }) }, agent: run.agent, received: stamp(), assessment: null, assessed: null, idea_id: null, current: true,
       reply: { kind: 'candidate', ...candidate(run.target.id, picked) } })
     return endRun('done', { result: { kind: 'candidate', topic: run.target.id, reference } })
   }

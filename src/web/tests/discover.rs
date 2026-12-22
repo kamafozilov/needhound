@@ -1,5 +1,5 @@
 use needhound::{
-    discover::{Collection, Reply, Selection},
+    discover::{Collection, Reply, Reviewed, Selection},
     schedule::Mode,
 };
 use serde_json::json;
@@ -435,10 +435,8 @@ fn saved_topic(path: &std::path::Path) -> Result<Library> {
     Ok(db)
 }
 
-#[test]
-fn a_person_turns_a_candidate_into_an_idea() -> Result<()> {
-    let dir = tempdir()?;
-    let mut db = saved_topic(dir.path())?;
+/// Two chosen reports, and a correct candidate about them.
+fn chosen(db: &Library) -> Result<(Reviewed, Value)> {
     let search = db.search(TOPIC)?;
     let leads = search.complete.as_ref().unwrap().leads();
     let reports = leads
@@ -447,10 +445,9 @@ fn a_person_turns_a_candidate_into_an_idea() -> Result<()> {
         .map(|lead| &lead[0])
         .collect::<Vec<_>>();
     let ids = reports.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
-    let revision = search.revision;
     let reviewed = db.review_reports(Selection {
         topic: TOPIC.into(),
-        revision,
+        revision: search.revision,
         ids: ids.clone(),
     })?;
     let quote = |i: usize| {
@@ -458,12 +455,86 @@ fn a_person_turns_a_candidate_into_an_idea() -> Result<()> {
         json!({"id":ids[i], "quote":words[1..5].join(" ")})
     };
     let last = reports[1].excerpt.split_whitespace().collect::<Vec<_>>();
-    let reply: Reply =
-        serde_json::from_value(json!({"kind":"candidate", "title":"Preview a retry",
+    let candidate = json!({"kind":"candidate", "title":"Preview a retry",
         "need":"Teams cannot see the next attempt", "proposal":"Show it first",
         "reports":[quote(0), quote(1)], "alternative":"Relay",
         "comparison":{"id":ids[1], "quote":last[last.len() - 4..].join(" ")},
-        "existing_capability":"It sends events again", "gap":"No preview"}))?;
+        "existing_capability":"It sends events again", "gap":"No preview"});
+    Ok((reviewed, candidate))
+}
+
+#[test]
+fn a_candidate_quotes_two_reports_and_another_passage() -> Result<()> {
+    let dir = tempdir()?;
+    let mut db = saved_topic(dir.path())?;
+    let (_, good) = chosen(&db)?;
+    let [first, second] = [0, 1].map(|i| good["reports"][i].clone());
+    let other = db.search(TOPIC)?.complete.unwrap().leads()[2][0].clone();
+    let unchosen = json!({"id":other.id, "quote":other.excerpt});
+    let same_words = json!({"id":second["id"], "quote":first["quote"]});
+    let mut returns = |field: &str, value: Value| -> Result<String> {
+        let mut candidate = good.clone();
+        candidate[field] = value;
+        let (reviewed, _) = chosen(&db)?;
+        db.receive_analysis(&reviewed, serde_json::from_value(candidate)?, || Ok(()))
+    };
+    for (field, value) in [
+        ("reports", json!([first])),
+        ("reports", json!([first, first])),
+        ("reports", json!([first, same_words])),
+        ("reports", json!([first, unchosen])),
+        ("comparison", first.clone()),
+        ("comparison", unchosen.clone()),
+        ("comparison", json!({"id":second["id"], "quote":"made up"})),
+        ("comparison", Value::Null),
+        ("gap", json!("\u{2800}")),
+        ("alternative", json!("")),
+        ("project_id", json!("not allowed")),
+    ] {
+        assert!(returns(field, value.clone()).is_err(), "{field}: {value}");
+    }
+    returns("gap", json!("No preview"))?;
+    Ok(())
+}
+
+#[test]
+fn another_question_about_the_same_reports_gets_its_own_result() -> Result<()> {
+    let dir = tempdir()?;
+    let mut db = saved_topic(dir.path())?;
+    let mut references = Vec::new();
+    for question in [None, Some("Is this one team?"), Some("Who pays for it?")] {
+        let reviewed = chosen(&db)?.0.asking(question.map(Into::into));
+        let weak = |reason: &str| Reply::InsufficientEvidence {
+            reason: reason.into(),
+        };
+        let reference = db.receive_analysis(&reviewed, weak("One team"), || Ok(()))?;
+        assert!(
+            db.receive_analysis(&reviewed, weak("Two teams"), || Ok(()))
+                .is_err()
+        );
+        assert_eq!(db.previous_analysis(&reviewed)?.as_ref(), Some(&reference));
+        references.push(reference);
+    }
+    references.sort();
+    references.dedup();
+    assert_eq!(references.len(), 3);
+    let app = Fixture::new(db)?;
+    let results = app.get(SAVED)["analyses"].clone();
+    assert_eq!(
+        results[0]["reviewed"]["question"], "Who pays for it?",
+        "The screen cannot say what was asked"
+    );
+    assert_eq!(results[2]["reviewed"]["question"], Value::Null);
+    Ok(())
+}
+
+#[test]
+fn a_person_turns_a_candidate_into_an_idea() -> Result<()> {
+    let dir = tempdir()?;
+    let mut db = saved_topic(dir.path())?;
+    let (reviewed, candidate) = chosen(&db)?;
+    let revision = db.search(TOPIC)?.revision;
+    let reply = serde_json::from_value(candidate)?;
     let reference = db.receive_analysis(&reviewed, reply, || Ok(()))?;
     let app = Fixture::new(db)?;
     let path = format!("{SAVED}/{reference}/check");

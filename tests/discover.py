@@ -3,6 +3,8 @@
   uv run --with playwright==1.66.0 tests/discover.py app
   SCREENS=folder ... tests/discover.py app      also keep a picture of each state in both themes and three sizes
 
+Build the program first (cargo +stable build --locked). A scripted agent uses its `needhound mcp`.
+
 Each state is audited where a person meets it. stage.py explains the other options.
 """
 
@@ -10,12 +12,14 @@ import json
 import os
 import signal
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from playwright.sync_api import expect
 
+from agent import Agent
 from audit import audit
 from fixture import fixture
 from stage import check as stage_check, main
@@ -94,21 +98,51 @@ def elsewhere(s, topic="webhook retries"):
     s.page.evaluate("import('/assets/js/state.js').then(m => m.check())")
 
 
-def returned(s, reply=CANDIDATE, assessment=None):
-    """Save what an agent returned for two reports of the seeded search, as a run does."""
+def share(s, question):
+    """Share two reports of the seeded search with Claude Code and allow one result, through the routes."""
     topic = s.get("/public/discover/webhook%20retries")
-    ids = sorted(one["id"] for one in CANDIDATE["reports"])
-    reports = sorted((one for lead in topic["complete"]["leads"] for one in lead if one["id"] in ids), key=lambda one: one["id"])
-    reviewed = {"selection": {"topic": topic["topic"], "revision": topic["revision"], "ids": ids},
-                "ask_checked": topic["complete"]["ask"]["checked"], "github_checked": topic["complete"]["github"]["checked"],
-                "reports": reports}
-    with database(s) as db, db:
-        [reference] = db.execute(
-            "INSERT INTO discover_analyses (topic, fingerprint, reviewed, reply, assessment, assessed)"
-            " VALUES (?, ?, ?, ?, ?, CASE WHEN ?5 IS NULL THEN NULL ELSE CURRENT_TIMESTAMP END) RETURNING reference",
-            (topic["topic"], os.urandom(32), json.dumps(reviewed), json.dumps(reply), assessment and json.dumps(assessment))).fetchone()
-        db.execute("INSERT INTO result_agents VALUES (?, 'claude')", (reference,))
-    return f"{HOOKS}/{reference}"
+    target = {"kind": "discover", "topic": topic["topic"], "revision": topic["revision"],
+              "ids": [one["id"] for one in CANDIDATE["reports"]]}
+    return s.page.evaluate("""async wanted => {
+        const { prepare, approve } = await import('/assets/js/api.js'), { nonce } = await prepare('/runs', wanted)
+        const run = await approve('/runs', { nonce, agent: 'claude', allow_result: true })
+        await (await import('/assets/js/state.js')).refresh('state')
+        return run.id
+    }""", {"target": target, "question": question})
+
+
+def returned(s, reply=CANDIDATE, question=None):
+    """An agent reads the two reports and returns this. The answer is the address of its result."""
+    with Agent(s.home) as agent:
+        run = share(s, question)
+        _, review = agent.read()
+        answer, accepted = agent.submit(review, reply)
+        assert accepted, answer
+        topic = s.get("/public/discover/webhook%20retries")
+    assert s.get(f"/runs/{run}")["ended"]
+    return f"{HOOKS}/{topic['analyses'][0]['reference']}"
+
+
+def ask(s, agent, reply, question=None):
+    """From the chosen reports to a result, as a person does it with a program that NeedHound does not know."""
+    s.see("Ask an agent about these reports")
+    if question:
+        s.page.locator("textarea").fill("")
+        s.type("Your question", question)
+    s.press("Review the exact text", "Other", "Allow one result")
+    shown = s.page.locator("pre.sheet").text_content()
+    with ThreadPoolExecutor(1) as pool:
+        s.press("Share and copy the prompt")
+        s.see("Start your agent")
+        reading = pool.submit(agent.read)
+        s.see("Another program wants to read this")
+        assert not reading.done(), "It read the text before the person allowed it"
+        s.rest(800)
+        s.press("Let it read")
+        text, review = reading.result(timeout=10)
+    assert text.endswith(shown.removeprefix("{")), "The agent read another text"
+    answer, accepted = agent.submit(review, reply)
+    assert accepted, answer
 
 
 def confirm(s):
@@ -414,11 +448,37 @@ def candidate(s):
     s.see("You confirmed this gap")
 
 
-@check("A checked candidate becomes the first idea", HOOKS)
+@check("From reports to an idea with an agent, and another question about the same reports", HOOKS)
 def first_idea(s):
     with database(s) as db, db:
         db.execute("DELETE FROM discover_analyses")
-    s.open(returned(s))
+    s.open(HOOKS)
+    ideas = len(s.get("/library")["ideas"])
+    for title in ("Ask HN: How do you", "Show the headers"):
+        s.page.locator(".lead-tick").filter(has=s.page.get_by_label(f"Choose: {title}")).click()
+        s.rest()
+    s.press("Continue")
+    with Agent(s.home, "my-agent", "1.4.0") as agent:
+        ask(s, agent, CANDIDATE, "Which attempt do they look at?")
+        s.see("One candidate to check")
+        assert len(s.get("/library")["ideas"]) == ideas, "A candidate became an idea by itself"
+        s.press("webhook retries")
+        s.see("You already have a result for exactly these reports")
+        s.press("Continue", "Review the exact text")
+        s.see("You already have a result for exactly this text")
+        s.press("Change the text")
+        ask(s, agent, WEAK, "Is this one team?")
+        s.see("Not enough evidence")
+    s.press("Open webhook retries")
+    s.see("You already have 2 results for exactly these reports")
+    s.see("You asked: Is this one team?")
+    s.see("You asked: Which attempt do they look at?")
+    state(s, "S35.5-two")
+    s.press("Open the newest")
+    s.see("The agent found too little evidence")
+    s.see("You asked: Is this one team?")
+    s.press("webhook retries", "Show every header")
+    s.see("You asked: Which attempt do they look at?")
     confirm(s)
     describe(s)
     s.press("Save my check")
@@ -427,10 +487,27 @@ def first_idea(s):
     state(s, "S37.4")
     s.open(HOOKS)
     s.see("Your idea")
-    idea = next(one for one in s.get("/public/discover/webhook%20retries")["analyses"])
+    idea = next(one for one in s.get("/public/discover/webhook%20retries")["analyses"] if one["idea_id"])
     s.open(f"{HOOKS}/{idea['reference']}")
     s.see("Open the idea")
     state(s, "S36.5")
+
+
+@check("A new search ends the run that reads its reports", HOOKS)
+def search_ends_run(s):
+    with Agent(s.home) as agent:
+        run = share(s, None)
+        _, review = agent.read()
+        s.press("Search again")
+        s.see("A new search ends that run")
+        s.calm()
+        state(s, "S31.2-run")
+        assert s.get(f"/runs/{run}")["state"] == "working", "Only looking at the search ended the run"
+        s.press("Search once")
+        s.see("Which describe the same need?", 15)
+        assert not agent.submit(review, CANDIDATE)[1], "A result about the old reports came in"
+    assert s.get(f"/runs/{run}")["refused"] == "The topic was searched again."
+    assert len(s.get("/public/discover/webhook%20retries")["analyses"]) == 1
 
 
 @check("Checks that give no idea", HOOKS)
@@ -438,7 +515,7 @@ def no_idea(s):
     s.open(returned(s, WEAK))
     s.see("The agent found too little evidence")
     state(s, "S36.2")
-    address = returned(s)
+    address = returned(s, question="Is it solved in a newer version?")
     s.open(address)
     s.press("It is already solved")
     s.type("What solves it", "Parcelkit 9.0 release notes")
@@ -467,7 +544,7 @@ def overtaken(s):
     s.see("You found too little evidence")
     s.see(text)
 
-    s.open(returned(s))
+    s.open(returned(s, question=text))
     s.press("Not enough evidence")
     s.type("Why is it", text)
     elsewhere(s)
@@ -493,7 +570,7 @@ def long_text(s):
     reply = CANDIDATE | {"title": (words * 2)[:150].strip(), "need": (words * 12)[:900].strip(), "gap": (whole * 14)[:500].strip(),
                          "proposal": (whole * 14)[:500].strip(), "alternative": "Kuzatuvchi" * 12, "audience": words.strip()}
     del reply["need_line"], reply["gap_line"]
-    address = returned(s, reply)
+    address = returned(s, reply, (words * 12)[:900])
     s.open(address)
     s.see("Check it yourself")
     state(s, "S36.1-long")

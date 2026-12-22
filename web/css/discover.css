@@ -61,7 +61,7 @@
 .slots .is-full { border: 1.5px solid var(--green); color: var(--ink); font-weight: 600; background: var(--paper); }
 .led { padding-top: var(--s5); margin-top: var(--s2); border-top: 1.5px solid var(--line); }
 .plain > .led { margin-top: var(--s6); }
-.led ul { display: grid; gap: var(--s4); margin-top: var(--s3); justify-items: start; }
+.led ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); margin-top: var(--s3); justify-items: start; } .led li { max-width: 100%; }
 .led h2 { font-size: var(--t3); }
 .led .sign { font-weight: 700; text-decoration: none; line-height: 1.25; } .led .sign:hover { text-decoration: underline; }
 .led p { padding-left: 16px; margin-top: 2px; }

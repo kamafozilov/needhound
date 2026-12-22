@@ -10,11 +10,23 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 import home_records
+from agent import Agent
 from fixture import BINARY, SIZES, chromium, fits, tab
 
 
-def check_candidate(page, url):
-    """Only the person's own check turns a candidate into an idea."""
+def check_candidate(page, url, home, reply):
+    """An agent returns a candidate, and only the person's own check turns it into an idea."""
+    page.goto(url)
+    with Agent(home) as agent:
+        page.evaluate("""async ids => {
+            const { prepare, approve } = await import('/assets/js/api.js')
+            const target = { kind: 'discover', topic: 'Replay test', revision: 1, ids }
+            const { nonce } = await prepare('/runs', { target, question: null })
+            await approve('/runs', { nonce, agent: 'claude', allow_result: true })
+        }""", [one["id"] for one in reply["reports"]])
+        _, review = agent.read()
+        answer, accepted = agent.submit(review, reply)
+        assert accepted, answer
     page.goto(url)
     expect(page.locator(".row[data-id]")).to_have_count(2)
     page.goto(url + "/discover")
@@ -77,8 +89,8 @@ def check(browser, home, size):
             for title in ("Fix frequent CI cache misses", "Give contributors a standard test command"):
                 expect(page.get_by_role("link", name=title)).to_be_visible()
             with closing(sqlite3.connect(home / ".needhound" / "needhound.sqlite3")) as db, db:
-                home_records.candidate(db)
-            check_candidate(page, url)
+                reply = home_records.searched(db)
+            check_candidate(page, url, home, reply)
             page.goto(url + "/settings")
             page.get_by_role("button", name="Quit", exact=True).click()
             page.get_by_role("dialog").get_by_role("button", name="Quit", exact=True).click()

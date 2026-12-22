@@ -23,8 +23,9 @@ export const render = ({ topic, found }, ctx) => {
   const old = () => !found.current && !found.assessment
   let kind = null, trouble = null, mine = false, form = { independent: false, same_need: false, gap_confirmed: false, source: '', observation: '', reason: '' }
   const bar = h('div.idea-bar', back(topic.topic, home), h('span.push', act('Copy as JSON', event => copy(JSON.stringify(found, null, 2), event.currentTarget))))
+  const asked = found.reviewed.question && h('p.small.faint', `You asked: ${found.reviewed.question}`)
   if (found.reply.kind !== 'candidate') {
-    return h('div.plain', back(topic.topic, home), h('div.empty', h('p.sign.is-off', 'No idea from these reports'), h('h1', { tabindex: -1 }, 'The agent found too little evidence'), h('p.lead', found.reply.reason), said('claim'), h('div.row-btns', go('Choose other reports', home, { kind: 'main' }))),
+    return h('div.plain', back(topic.topic, home), h('div.empty', h('p.sign.is-off', 'No idea from these reports'), h('h1', { tabindex: -1 }, 'The agent found too little evidence'), h('p.lead', found.reply.reason), said('claim'), asked, h('div.row-btns', go('Choose other reports', home, { kind: 'main' }))),
       h('section.run-record', h('h2', 'Reports it read'), h('ul.stack', found.reviewed.reports.map(one => h('li', h('p.strong', one.title), h('p.soft', one.excerpt))))))
   }
   const item = idea({ id: found.reference, revision: 1, recorded_at: found.received, analysis: found, history: [] })
@@ -68,7 +69,7 @@ export const render = ({ topic, found }, ctx) => {
   const outcome = () => { const { assessment } = found, made = store.library.ideas.find(raw => raw.id === found.idea_id); return h('section.check', h('h2', DONE[assessment.kind]), said('you'), h('p', assessment.observation ?? assessment.reason), h('p.small.faint', assessment.source && [assessment.source, ', '], time(found.assessed, at)), mine ? null : typed(), made ? h('div.row-btns', go('Open the idea', `/ideas/${made.id}`, { kind: 'main' }), h('span.soft', { active: 'Not decided yet', saved: 'Saved', dismissed: 'Dismissed', implemented: 'Implemented' }[made.history[0]?.state ?? 'active'])) : assessment.kind === 'supported' ? h('p.soft', 'The idea was removed or joined with another one.') : null) }
   const draw = () => redraw(root, river(), bar, trail(item, { signClass: found.assessment ? (found.assessment.kind === 'supported' ? 'is-on' : 'is-off') : 'is-open',
     below: [item.alternative.comparison && h('p.text', h('mark', item.alternative.comparison.quote)), said('claim')],
-    body: [!found.assessment && h('p.said-line', said('claim')), h('p.proposal', item.proposal), h('p.small.faint', `Returned by ${AGENTS[found.agent] ?? 'your agent'}, `, time(found.received, at)),
+    body: [!found.assessment && h('p.said-line', said('claim')), h('p.proposal', item.proposal), h('p.small.faint', `Returned by ${{ claude: AGENTS.claude, codex: AGENTS.codex }[found.agent] ?? 'your agent'}, `, time(found.received, at)), asked,
       old() ? [topic.partial ? say('A newer search of this topic is not complete. Finish it, then check this result.', { title: 'Finish the search first', actions: go('Open the search', home) }) : say('This topic has newer reports, so this result can no longer be checked. Choose reports from the new search and ask again.', { title: 'Newer reports exist', actions: go('Open the new search', home) }), typed()] : found.assessment ? outcome() : checking()] }))
   draw()
   return root

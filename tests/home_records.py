@@ -84,12 +84,13 @@ def short(db):
         db.execute("INSERT INTO decisions VALUES (?, 1, ?, ?)", (key, state, date(12)))
 
 
-def candidate(db):
-    """The only Discover result, as an agent returned it. Nobody has checked it yet."""
+def searched(db):
+    """A finished search without a result, and what an agent could return for it."""
     db.execute("DELETE FROM discover_analyses")
     discover(db, "replay", 6, "Replay test", ("Team A sends live events by mistake.", "Team B cannot see a replay first."),
              "Preview a replay", "Relay", "Shows headers.", "No preview.")
-    db.execute("UPDATE discover_analyses SET assessment=NULL, assessed=NULL, idea_id=NULL WHERE reference='replay'")
+    [reply] = db.execute("DELETE FROM discover_analyses RETURNING reply").fetchone()
+    return json.loads(reply)
 
 
 def busy(db):
