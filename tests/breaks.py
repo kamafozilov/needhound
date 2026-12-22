@@ -256,7 +256,8 @@ def search_reports(s):
     s.key("Control+k")
     s.page.locator(".find[open]").wait_for()
     s.page.keyboard.type("compare")
-    s.see("Explain CI cache misses")
+    expect(s.page.locator("#found")).to_contain_text("Explain CI cache misses")
+    expect(s.page.locator("#found")).not_to_contain_text("Check for broken links")
 
 
 @check("Search says when there is more", mock_only=True)

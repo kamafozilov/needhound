@@ -214,7 +214,7 @@ def keyboard(s):
     s.key("Control+k")
     s.page.locator(".find[open]").wait_for()
     s.page.keyboard.type("sqlite")
-    s.see("Use SQLite")
+    expect(s.page.locator("#found [aria-selected=true]")).to_contain_text("Use SQLite FTS5")
     s.key("Enter")
     s.page.wait_for_url(re.compile("/ideas/"))
     s.see("Use SQLite FTS5")

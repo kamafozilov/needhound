@@ -65,6 +65,8 @@ class Files(BaseHTTPRequestHandler):
 @contextmanager
 def serve(port=0):
     server = ThreadingHTTPServer(("127.0.0.1", port), Files)
+    # A page that closes early is not an error.
+    server.handle_error = lambda *_: None
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         yield f"http://127.0.0.1:{server.server_port}"

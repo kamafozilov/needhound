@@ -83,6 +83,9 @@ class Stage:
     def open(self, address):
         self.page.goto(self.url + address)
         self.page.locator("html:not([data-busy=yes]) #main[data-ready]").wait_for()
+        if not self.real:
+            # The last file that the mock loads. Firefox reports an error if the page leaves before that.
+            self.page.locator(".design-bar").wait_for()
 
     def go(self, address):
         """Open an address in the same page, so that what the page keeps in memory stays."""
