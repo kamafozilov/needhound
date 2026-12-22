@@ -17,6 +17,7 @@ mod background;
 mod browsing;
 mod discover;
 mod fixture;
+mod runs;
 mod schedules;
 mod sources;
 

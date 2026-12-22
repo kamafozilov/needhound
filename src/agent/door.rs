@@ -1,6 +1,7 @@
 use std::{
     env, fs,
     io::{self, ErrorKind, Write},
+    net::Shutdown,
     os::{
         fd::OwnedFd,
         unix::{
@@ -168,6 +169,7 @@ fn visit<D: Desk>(mut socket: &UnixStream, desk: &Weak<D>) -> io::Result<()> {
         return write_frame(socket, [b"-", full.as_bytes()]);
     };
     let result = converse(socket, |ask| desk_now().ok()?.answer(visitor, ask));
+    let _ = socket.shutdown(Shutdown::Both);
     if let Ok(desk) = desk_now() {
         desk.leave(visitor);
     }

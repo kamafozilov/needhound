@@ -16,6 +16,8 @@ pub struct Reviewed {
     ask_checked: String,
     github_checked: String,
     reports: Vec<Report>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    question: Option<String>,
 }
 
 impl Selection {
@@ -61,6 +63,7 @@ impl Selection {
                 .checked
                 .clone(),
             reports,
+            question: None,
         })
     }
 }
@@ -94,6 +97,11 @@ impl Reviewed {
         &self.selection.topic
     }
 
+    /// Another question about the same reports is another review, with its own result.
+    pub fn asking(self, question: Option<String>) -> Self {
+        Self { question, ..self }
+    }
+
     pub fn ids(&self) -> Vec<String> {
         self.selection.ids.clone()
     }
@@ -113,12 +121,12 @@ impl Reviewed {
     }
 
     fn fingerprint(&self) -> Result<[u8; 32]> {
-        Ok(Sha256::digest(serde_json::to_vec(&(
-            "discover-v1",
-            &self.selection.topic,
-            &self.reports,
-        ))?)
-        .into())
+        let (topic, reports) = (&self.selection.topic, &self.reports);
+        let key = match &self.question {
+            None => serde_json::to_vec(&("discover-v1", topic, reports))?,
+            Some(question) => serde_json::to_vec(&("discover-v2", topic, reports, question))?,
+        };
+        Ok(Sha256::digest(key).into())
     }
 
     fn current(&self, db: &Connection) -> Result<bool> {

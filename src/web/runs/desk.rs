@@ -53,6 +53,7 @@ pub(super) struct Gate {
     entered: u64,
     visitors: Vec<Visitor>,
     pub(super) open: Option<Open>,
+    last: Option<Run>,
     closed: Option<Closed>,
 }
 
@@ -79,7 +80,6 @@ pub(super) struct Open {
 
 /// The accepted result, so that an agent that missed the answer can send the same one again.
 struct Closed {
-    run: Run,
     review_id: String,
     reader: u64,
     until: Duration,
@@ -96,8 +96,25 @@ fn after(seconds: i64) -> Duration {
     uptime() + Duration::from_secs(seconds as u64)
 }
 
+/// The first of two clocks ends a run. One counts sleep and nobody can set it back. The other is on the screen.
 fn over(app: &App, run: &Run, until: Duration) -> bool {
-    uptime() >= until || app.now() >= run.expires
+    past((uptime(), app.now()), (until, run.expires))
+}
+
+fn past(now: (Duration, i64), end: (Duration, i64)) -> bool {
+    now.0 >= end.0 || now.1 >= end.1
+}
+
+#[test]
+fn either_clock_ends_the_time() {
+    let end = (Duration::from_secs(600), 1_800_000_600);
+    let past = |up, wall| past((Duration::from_secs(up), wall), end);
+    assert!(!past(599, 1_800_000_599));
+    assert!(
+        past(600, 1_700_000_000),
+        "Setting the clock back gave more time"
+    );
+    assert!(past(0, 1_800_000_600));
 }
 
 impl Open {
@@ -268,7 +285,7 @@ impl Runs {
             && open.run.ended.is_some()
             && db.update_run(&open.run).is_ok()
         {
-            gate.open = None;
+            gate.last = gate.open.take().map(|open| open.run);
         }
         self.tell(app);
     }
@@ -301,8 +318,24 @@ impl Runs {
         self.timed(app).view()
     }
 
-    pub(super) fn known(&self, app: &App, id: &str) -> Option<Run> {
-        self.known_open(app).filter(|run| run.id == id)
+    pub(super) fn find(&self, app: &App, db: &Library, id: &str) -> ApiResult<Run> {
+        let gate = self.timed(app);
+        if let Some(run) = gate.view().filter(|run| run.id == id) {
+            return Ok(run);
+        }
+        let last = gate.last.clone();
+        drop(gate);
+        if let Some(run) = db.run(id)? {
+            return Ok(run);
+        }
+        match last.filter(|run| run.id == id && run.state == RunState::Stopped) {
+            Some(run) => Ok(Run {
+                state: RunState::Removed,
+                refused: None,
+                ..run
+            }),
+            None => Err(NOT_FOUND),
+        }
     }
 
     pub(super) fn begin(&self, app: &App, gate: &mut Gate, open: Open) -> Run {
@@ -432,8 +465,7 @@ impl Runs {
             match db.read_run(&run, &open.review.source) {
                 Ok(true) => (),
                 Ok(false) => {
-                    gate.open = None;
-                    self.tell(app);
+                    self.lose(app, db, gate);
                     return refuse(NOT_OPEN);
                 }
                 Err(error) => {
@@ -502,17 +534,17 @@ impl Runs {
         let (found, same, late) = match recorded {
             Ok(Recorded::New(found)) => (found, false, false),
             Ok(Recorded::Same(found)) => (found, true, false),
+            Err(_) if matches!(db.holds(&review.source), Ok(false)) => {
+                let mut gate = self.settled(app, &db);
+                self.lose(app, &db, &mut gate);
+                return Answer::no(ENDED);
+            }
             Err(error) => match error.downcast_ref::<Refusal>() {
                 Some(Refusal::Conflict) => match db.found(&review) {
                     Ok(Some(found)) => (found, true, true),
                     _ => return Answer::no(KEPT),
                 },
                 Some(Refusal::Expired) => return Answer::no(ENDED),
-                Some(Refusal::Stale | Refusal::NotFound | Refusal::Disconnected) => {
-                    let mut gate = self.settled(app, &db);
-                    self.lose(app, &db, &mut gate);
-                    return Answer::no(ENDED);
-                }
                 Some(Refusal::Invalid { field, message }) => {
                     return self.refuse(app, &db, format!("The field {field} is wrong. {message}"));
                 }
@@ -536,7 +568,6 @@ impl Runs {
             };
             open.end(state, app.now());
             let closed = Closed {
-                run: open.run.clone(),
                 review_id: review_id.into(),
                 reader: visitor,
                 until: open.until,
@@ -564,20 +595,21 @@ impl Runs {
     ) -> Option<Answer> {
         let closed = gate
             .closed
-            .as_mut()
+            .as_ref()
             .filter(|closed| closed.reader == visitor && closed.review_id == review_id)?;
-        if over(app, &closed.run, closed.until) {
+        let run = match &mut gate.open {
+            Some(open) => &mut open.run,
+            None => gate.last.as_mut()?,
+        };
+        if over(app, run, closed.until) {
             return Some(Answer::no(ENDED));
         }
         if closed.result == *result {
             return Some(Answer::yes(ACCEPTED));
         }
-        if !closed.run.late {
-            closed.run.late = true;
-            if let Some(open) = &mut gate.open {
-                open.run.late = true;
-            }
-            let _ = db.update_run(&closed.run);
+        if !run.late {
+            run.late = true;
+            let _ = db.update_run(run);
             self.tell(app);
         }
         Some(Answer::no(KEPT))

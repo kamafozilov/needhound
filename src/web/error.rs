@@ -147,6 +147,13 @@ impl Error {
         &self.message
     }
 
+    pub(super) fn on(self, field: &'static str) -> Self {
+        Self {
+            field: Some(field),
+            ..self
+        }
+    }
+
     pub(super) fn because(self, message: &'static str) -> Self {
         Self {
             message: Cow::Borrowed(message),

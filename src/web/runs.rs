@@ -78,7 +78,9 @@ fn asked(question: Option<String>) -> ApiResult<Option<String>> {
         return Ok(None);
     };
     if question.len() > text::QUESTION {
-        return Err(TOO_LARGE.because("Shorten the question to 1,000 bytes."));
+        return Err(TOO_LARGE
+            .because("Shorten the question to 1,000 bytes.")
+            .on("question"));
     }
     let line = question.replace(['\n', '\t'], " ");
     check_field("question", &line, text::QUESTION)
@@ -136,7 +138,7 @@ async fn prepare(
                 )
             }
             Wanted::Discover(selection) => {
-                let reviewed = db.review_reports(selection)?;
+                let reviewed = db.review_reports(selection)?.asking(question.clone());
                 let topic = reviewed.topic().to_owned();
                 (
                     TargetKind::Topic,
@@ -270,11 +272,7 @@ async fn cancel(
 }
 
 async fn open(State(app): State<Arc<App>>, Path(id): Path<String>) -> ApiResult<Json<Run>> {
-    query(&app.clone(), move |db| match app.runs.known(&app, &id) {
-        Some(run) => Ok(run),
-        None => db.run(&id)?.ok_or(NOT_FOUND),
-    })
-    .await
+    query(&app.clone(), move |db| app.runs.find(&app, db, &id)).await
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq)]
@@ -325,4 +323,40 @@ async fn stop(
         stop_where(&app, db, |run| run.id == id).ok_or(STALE.because("This run already ended."))
     })
     .await
+}
+
+#[test]
+fn a_possible_secret_and_an_unusable_item_cannot_be_chosen() {
+    let item = |id: &str, state| needhound::packet::Item {
+        id: id.into(),
+        file: "README.md".into(),
+        heading: None,
+        text: id.into(),
+        state,
+    };
+    let input = ProjectInput {
+        id: "tide".into(),
+        started: std::time::SystemTime::now(),
+        github: None,
+        items: vec![
+            item("new", ItemState::New),
+            item("shared", ItemState::Shared),
+            item("secret", ItemState::Secret),
+            item("hidden", ItemState::Unavailable),
+        ],
+    };
+    let choose = |ids: &[&str]| {
+        let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();
+        chosen(&input, &ids).map(|input| input.items.len())
+    };
+    assert_eq!(choose(&["shared", "new"]).unwrap(), 2);
+    for wrong in [
+        &["secret"][..],
+        &["new", "secret"],
+        &["hidden"],
+        &["other"],
+        &[],
+    ] {
+        assert_eq!(choose(wrong).unwrap_err().code, "invalid");
+    }
 }

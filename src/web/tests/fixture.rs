@@ -41,6 +41,7 @@ pub(super) struct Fixture {
     pub(super) clock: Arc<AtomicI64>,
     pub(super) updated: Arc<AtomicBool>,
     pub(super) remote: Arc<AtomicBool>,
+    pub(super) directory: PathBuf,
     calls: Calls,
 }
 
@@ -93,8 +94,10 @@ impl Fixture {
             picker,
             clock: Box::new(move || time.load(Ordering::SeqCst)),
         };
+        let directory = db.directory().canonicalize()?;
         let app = open(PORT, db, outside)?.0;
         Ok(Self {
+            directory,
             session: token(&app),
             app,
             clock,
@@ -230,14 +233,16 @@ impl Fixture {
         self.call("PUT", "/api/folder", json!({"path":root}), StatusCode::OK)
     }
 
+    pub(super) fn preview(&self, root: &Path, files: &[&str]) -> Value {
+        let body = json!({"nonce":self.choose(root)["nonce"], "files":files});
+        self.call("POST", "/api/folder", body, StatusCode::OK)
+    }
+
     pub(super) fn folder(&self, root: &Path, files: &[&str]) -> String {
-        let preview = self.call(
-            "POST",
-            "/api/folder",
-            json!({"nonce":self.choose(root)["nonce"], "files":files}),
-            StatusCode::OK,
-        );
-        preview["project_id"].as_str().unwrap().to_owned()
+        self.preview(root, files)["project_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
     }
 
     pub(super) fn offer(&self, kind: &str, target: &str, version: i64) -> Value {

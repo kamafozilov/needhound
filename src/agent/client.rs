@@ -39,6 +39,12 @@ impl Link {
         })
     }
 
+    /// The same connection, so that a test can close it while an answer is on its way.
+    #[cfg(test)]
+    pub fn twin(&self) -> UnixStream {
+        self.socket.try_clone().unwrap()
+    }
+
     fn greet(&self) -> io::Result<[u8; 4]> {
         self.socket.set_read_timeout(Some(PATIENCE))?;
         self.socket.set_write_timeout(Some(PATIENCE))?;

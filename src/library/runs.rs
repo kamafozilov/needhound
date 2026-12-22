@@ -1,5 +1,6 @@
 use std::time::SystemTime;
 
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use rusqlite::Row;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -178,7 +179,10 @@ impl Library {
             ),
             Source::Discover(reviewed) => (
                 self.previous_analysis(reviewed)?,
-                format!("/discover/{}", reviewed.topic().replace(' ', "%20")),
+                format!(
+                    "/discover/{}",
+                    utf8_percent_encode(reviewed.topic(), NON_ALPHANUMERIC)
+                ),
                 "SELECT received FROM discover_analyses WHERE reference=?1",
             ),
             Source::Idea(_) => return Ok(None),
@@ -345,7 +349,8 @@ impl Library {
     }
 
     /// A result is saved just before its run. If NeedHound stops between the two, the result still names the run:
-    /// only one run is open at a time, and nothing else returns results.
+    /// only one run is open at a time, and nothing else returns results. Times are whole seconds, so a result from
+    /// the second of the reading may be from the run before.
     fn returned(&self, run: &Run) -> Result<Option<Found>> {
         let Some(read) = run.read_at.filter(|_| run.allow_result) else {
             return Ok(None);
@@ -359,19 +364,19 @@ impl Library {
         Ok(match run.target.kind {
             TargetKind::Project => latest(
                 "SELECT reference FROM local_results WHERE project_id=?1
-                 AND unixepoch(recorded_at)>=?2 ORDER BY rowid DESC LIMIT 1",
+                 AND unixepoch(recorded_at)>?2 ORDER BY rowid DESC LIMIT 1",
             )?
             .map(|reference| self.found_result(&reference))
             .transpose()?,
             TargetKind::Topic => latest(
                 "SELECT reference FROM discover_analyses WHERE topic=?1
-                 AND unixepoch(received)>=?2 ORDER BY rowid DESC LIMIT 1",
+                 AND unixepoch(received)>?2 ORDER BY rowid DESC LIMIT 1",
             )?
             .map(|reference| self.found_analysis(&run.target.id, &reference))
             .transpose()?,
             TargetKind::Idea => latest(
                 "SELECT idea_id FROM agent_notes WHERE idea_id=?1
-                 AND unixepoch(received)>=?2 LIMIT 1",
+                 AND unixepoch(received)>?2 LIMIT 1",
             )?
             .map(|idea_id| Found::Note { idea_id }),
         })

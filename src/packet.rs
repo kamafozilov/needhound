@@ -124,6 +124,8 @@ pub enum RunState {
     Stopped,
     Disconnected,
     Interrupted,
+    /// Its project or topic was removed meanwhile, so no record of it is kept.
+    Removed,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
