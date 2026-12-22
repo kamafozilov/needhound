@@ -13,19 +13,19 @@ use rusqlite::Connection;
 use super::{fixture::*, *};
 use crate::agent::{Answer, Ask, Caller, Link};
 
-const CLAUDE: &str = "claude-code";
+pub(super) const CLAUDE: &str = "claude-code";
 const CODEX: &str = "codex-mcp-client";
-const NOT_OPEN: &str = "No review is open. Ask the person to start one in NeedHound.";
+pub(super) const NOT_OPEN: &str = "No review is open. Ask the person to start one in NeedHound.";
 
-struct Scene {
-    app: Fixture,
+pub(super) struct Scene {
+    pub(super) app: Fixture,
     root: PathBuf,
-    preview: Value,
+    pub(super) preview: Value,
     _dir: tempfile::TempDir,
 }
 
 /// One folder that was read in this launch. Nothing was shared.
-fn scene() -> Result<Scene> {
+pub(super) fn scene() -> Result<Scene> {
     let dir = private()?;
     let root = tide(dir.path())?;
     let data = dir.path().join("library");
@@ -39,7 +39,7 @@ fn scene() -> Result<Scene> {
     })
 }
 
-fn joined(app: &Fixture, name: &str) -> Link {
+pub(super) fn joined(app: &Fixture, name: &str) -> Link {
     let caller = Caller {
         name: name.into(),
         version: Some("1.0".into()),
@@ -55,25 +55,25 @@ fn soon(what: &str, check: impl Fn() -> bool) {
     }
 }
 
-fn read(link: &Link) -> Answer {
+pub(super) fn read(link: &Link) -> Answer {
     link.ask(&Ask::Read).unwrap()
 }
 
-fn packet(answer: &Answer) -> Value {
+pub(super) fn packet(answer: &Answer) -> Value {
     assert!(answer.ok, "{}", answer.text);
     serde_json::from_str(&answer.text).unwrap()
 }
 
-fn send_result(link: &Link, review: &Value, result: Value) -> Answer {
+pub(super) fn send_result(link: &Link, review: &Value, result: Value) -> Answer {
     let review_id = review["review_id"].as_str().unwrap().to_owned();
     link.ask(&Ask::Submit { review_id, result }).unwrap()
 }
 
-fn no(answer: &Answer, words: &str) {
+pub(super) fn no(answer: &Answer, words: &str) {
     assert!(!answer.ok && answer.text.contains(words), "{answer:?}");
 }
 
-fn nothing() -> Value {
+pub(super) fn nothing() -> Value {
     json!({"kind":"insufficient_evidence", "reason":"One short README"})
 }
 
@@ -93,7 +93,7 @@ impl Scene {
         )
     }
 
-    fn share(&self, agent: &str, allow: bool) -> Value {
+    pub(super) fn share(&self, agent: &str, allow: bool) -> Value {
         let offer = self.prepare(None);
         self.app.share(&offer, agent, allow)
     }
@@ -105,7 +105,7 @@ impl Scene {
         (link, review, run)
     }
 
-    fn ideas(&self, titles: &[&str]) -> Value {
+    pub(super) fn ideas(&self, titles: &[&str]) -> Value {
         let id = &self.preview["items"][0]["id"];
         let ideas: Vec<_> = titles
             .iter()
@@ -135,7 +135,7 @@ impl Scene {
 }
 
 impl Fixture {
-    fn share(&self, offer: &Value, agent: &str, allow: bool) -> Value {
+    pub(super) fn share(&self, offer: &Value, agent: &str, allow: bool) -> Value {
         self.call(
             "POST",
             "/api/runs",
@@ -144,7 +144,7 @@ impl Fixture {
         )
     }
 
-    fn run(&self, run: &Value) -> Value {
+    pub(super) fn run(&self, run: &Value) -> Value {
         self.get(&path(run))
     }
 
@@ -161,7 +161,7 @@ impl Fixture {
         self.call("POST", &path, json!({}), StatusCode::OK)
     }
 
-    fn open_run(&self) -> Value {
+    pub(super) fn open_run(&self) -> Value {
         self.get("/api/state")["run"].clone()
     }
 
@@ -814,7 +814,7 @@ fn a_restart_ends_the_run_and_keeps_when_it_was_read() -> Result<()> {
     Ok(())
 }
 
-fn searched(path: &Path) -> Result<(Fixture, Value)> {
+pub(super) fn searched(path: &Path) -> Result<(Fixture, Value)> {
     let app = Fixture::new(Library::open(path)?)?;
     app.search();
     let topic = app.get("/api/public/discover/webhook%20retries");

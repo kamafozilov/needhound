@@ -65,9 +65,9 @@ impl Line {
 
 /// The place after which the next part of the list starts.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Place(i64, i64, i64);
+pub struct LogPlace(i64, i64, i64);
 
-impl std::str::FromStr for Place {
+impl std::str::FromStr for LogPlace {
     type Err = anyhow::Error;
 
     fn from_str(text: &str) -> Result<Self> {
@@ -180,7 +180,8 @@ impl Library {
         };
         Ok(self.db.query_row(
             "INSERT INTO events (kind, target_kind, target, started, out)
-             VALUES (?1,?2,?3,?4,?5) RETURNING id",
+             SELECT ?1,?2,?3,?4,?5
+             WHERE ?2<>'project' OR EXISTS (SELECT 1 FROM projects WHERE id=?3) RETURNING id",
             params![kind, target_kind, target.1, now, out.map(Value::to_string)],
             |r| r.get(0),
         )?)
@@ -217,9 +218,9 @@ impl Library {
     }
 
     /// The newest lines first, with the last attempt and the last complete result of each target.
-    pub fn log(&self, owner: Option<&str>, before: Option<Place>) -> Result<Value> {
+    pub fn log(&self, owner: Option<&str>, before: Option<LogPlace>) -> Result<Value> {
         let tx = self.db.unchecked_transaction()?;
-        let from = before.unwrap_or(Place(i64::MAX, 0, 0));
+        let from = before.unwrap_or(LogPlace(i64::MAX, 0, 0));
         let mut lines = tx
             .prepare(&format!(
                 "SELECT * FROM ({LOG}) WHERE (?1 IS NULL OR owner=?1)

@@ -312,6 +312,8 @@ def fill(home, data):
             db.execute("INSERT INTO discover VALUES (?, ?, NULL, ?, 0)",
                        (topic["topic"], topic["revision"], json.dumps(pages)))
         add_ideas(db, data["ideas"], ids)
+        # The drawings have a fixed day. A result from later today would look like one for the text that is read now.
+        db.execute("UPDATE local_results SET recorded_at=min(recorded_at, datetime('now', '-1 hour'))")
 
 
 def fill_many(home, data):

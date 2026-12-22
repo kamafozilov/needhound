@@ -36,6 +36,7 @@ pub(super) fn tide(dir: &Path) -> Result<PathBuf> {
 }
 
 pub(super) struct Fixture {
+    pub(super) service: Arc<App>,
     pub(super) app: Router,
     pub(super) live: Arc<crate::web::state::Live>,
     pub(super) session: String,
@@ -95,13 +96,14 @@ impl Fixture {
             picker,
             clock: Box::new(move || time.load(Ordering::SeqCst)),
         };
-        let directory = db.directory().canonicalize()?;
-        let (app, live) = open(PORT, db, outside)?;
+        let service = start(PORT, db, outside)?;
+        let app = router(&service);
         Ok(Self {
-            directory,
+            directory: service.directory.clone(),
             session: token(&app),
             app,
-            live,
+            live: service.live.clone(),
+            service,
             clock,
             updated,
             remote,
@@ -138,7 +140,6 @@ impl Fixture {
             "too_large" => 413,
             "busy" | "dialog_open" | "pending_review" | "sharing_blocked" | "disconnected" => 423,
             "github_limit" => 429,
-            "not_built" => 501,
             "github_unavailable" | "github_invalid" => 502,
             "no_dialog" => 503,
             "local" | "disk_full" => 500,

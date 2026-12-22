@@ -13,7 +13,7 @@ import { at, count, every } from '../format.js'
 export const section = 'projects'
 export const title = data => data.project.name
 export const load = async ({ params, query }) => {
-  await need('library', 'projects', 'schedule')
+  await need('library', 'projects')
   const project = store.projects.find(one => one.id === params.id); if (!project) throw Object.assign(new Error(), { status: 404, what: 'project' })
   const [results, agents] = await Promise.all([get(`/projects/${params.id}/results`), get('/agents')]); store.agents = agents
   const result = params.reference && results.find(one => one.reference === params.reference)
@@ -29,18 +29,19 @@ const page = ({ project, results, agents, next }, ctx) => {
   const root = h('div.fill'), home = `/projects/${project.id}`
   Object.assign(origin, { name: project.name, href: home })
   const draw = () => {
-    const item = store.projects.find(one => one.id === project.id), target = store.schedule.targets.find(one => one.target === project.id), plan = target.schedule, run = store.state.run?.target.id === project.id && store.state.run
+    const item = store.projects.find(one => one.id === project.id), plan = item.schedule, folder = item.source === 'folder', run = store.state.run?.target.id === project.id && store.state.run
     const all = store.library.ideas.map(raw => idea(raw, store.library.projects)).filter(one => one.from.id === project.id), items = open(all), off = item.state === 'disconnected', lost = item.state === 'not_found', blocked = off || lost || plan.pending || run
     const reasons = results.filter(one => one.reason), only = results.length > 0 && reasons.length === results.length
     const notes = [
       off && say('NeedHound does not read it, schedule it or share it. A new read that you approve connects it again.', { title: 'This project is disconnected', actions: button('Reconnect', start) }),
-      lost && say(`It is not at ${item.root} any more. If you moved it, show NeedHound the new place and keep the ideas.`, { kind: 'alert', title: 'The folder was not found', actions: [go('Locate folder', `${home}/manage?next=locate`), button('Try to read again', start, { kind: 'quiet' })] }),
+      lost && folder && say(`It is not at ${item.root} any more. If you moved it, show NeedHound the new place and keep the ideas.`, { kind: 'alert', title: 'The folder was not found', actions: [go('Locate folder', `${home}/manage?next=locate`), button('Try to read again', start, { kind: 'quiet' })] }),
+      lost && !folder && say('It may be private, renamed or deleted. Your ideas are safe.', { kind: 'alert', title: 'GitHub did not show this repository', actions: button('Check again', start) }),
       !off && plan.pending && say('Review it before you start a new read.', { title: 'A scheduled read is waiting', actions: go('Review', `/schedule/project/${project.id}`, { kind: 'main' }) }),
       run && say(run.state === 'working' ? 'Your agent is working on this project now.' : 'It waits for your agent to start.', { title: 'A run is open', actions: go('Open the run', `/runs/${run.id}`, { kind: 'main' }) }),
       !agents.some(one => one.added) && !off && say('Reading works without one. To get ideas, connect Claude Code or Codex.', { title: 'No agent is connected yet', actions: go('Connect an agent', '/settings/agents') })].filter(Boolean)
     const head = h('div.results-head', h('div.topic-head', back('Projects', '/projects'), badge({ mark: item.mark, off }, true), h('h1', { tabindex: -1 }, item.name),
         h('div.row-btns', !blocked && items.length > 0 && button('Get ideas', start, { kind: 'main' }), !off && !lost && go(plan.mode === 'review_first' ? 'Change the schedule' : 'Set a schedule', `/schedule/project/${project.id}?set=1`, { glyph: 'clock', kind: 'quiet' }), go('Manage', `${home}/manage`, { glyph: 'settings', kind: 'quiet' }))),
-      h('ul.coverage', h('li', icon(item.source === 'github' ? 'repo' : 'folder', 18), h('span.mono', placeOf(item))), h('li', icon('file', 18), h('span', item.last_read ? ['Read ', time(item.last_read, at)] : 'Not read yet', item.last_read && !target.eligible && !blocked && ', before NeedHound last started')), h('li', icon('clock', 18), plan.mode === 'review_first' ? every(plan.hours) : 'Read only when you ask')), notes)
+      h('ul.coverage', h('li', icon(item.source === 'github' ? 'repo' : 'folder', 18), h('span.mono', placeOf(item))), h('li', icon('file', 18), h('span', item.last_read ? ['Read ', time(item.last_read, at)] : 'Not read yet', item.last_read && !item.eligible && !blocked && ', before NeedHound last started')), h('li', icon('clock', 18), plan.mode === 'review_first' ? every(plan.hours) : 'Read only when you ask')), notes)
     const history = h('section.results-list', h('h2', 'Results'), h('ul.ledger', results.map(one => { const made = ideasOf(one); return h('li.entry', h('div', h('a.entry-title', { href: `${home}/results/${one.reference}`, 'data-keep': one.reference }, one.reason ? 'Not enough evidence' : made.length ? made.map(two => two.title).join(', ') : 'Ideas removed'), h('p.small.faint', one.reason ?? made.map(two => DECISION[two.decision]).join(', '))), h('p.small', AGENTS[one.agent] ?? 'Agent not recorded', one.commit && [', commit ', h('span.mono', one.commit.slice(0, 7))]), h('p.small.faint', time(one.recorded))) })))
     const empty = (sign, title, text, actions) => h('div.blank', h('div.blank-near.near', h('h2', title), h('p.lead', text), h('div.row-btns', actions)), h('div'), h('div.blank-far.far', h('p.sign.is-off', sign)))
     const body = items.length ? [h('div.cols.map-head', h('p', 'What was reported'), h('p', 'The gap'), h('h2', count(items.length, 'idea'))), ideaRows({ items, label: `Ideas for ${item.name}` })]
@@ -50,15 +51,17 @@ const page = ({ project, results, agents, next }, ctx) => {
     put(root, h('div.map.project', { class: !items.length && 'home-wide' }, river(), head, body, results.length > 0 && h('div.run-foot', history)))
   }
   const start = async () => {
-    if (live(project.id)) return ctx.go(`/runs/new?project=${project.id}`)
-    try { await readAgain(root, ctx, store.projects.find(one => one.id === project.id), { leave: () => { draw(); root.querySelector('h1').focus({ preventScroll: true }) } }) }
+    const item = store.projects.find(one => one.id === project.id)
+    if (item.state === 'linked' && live(project.id)) return ctx.go(`/runs/new?project=${project.id}`)
+    try { await readAgain(root, ctx, item, { leave: () => { draw(); root.querySelector('h1').focus({ preventScroll: true }) } }) }
     catch (error) {
       if (error.code === 'pending_review') return ctx.go(`/schedule/project/${project.id}`)
-      if (error.code === 'folder_not_found') { store.projects.find(one => one.id === project.id).state = 'not_found'; return draw() }
+      if (error.code === 'folder_not_found') { item.state = 'not_found'; return draw() }
+      if (error.code === 'not_found') return ctx.reload()
       notice(error.message, { kind: 'alert' })
     }
   }
-  ctx.changed = async () => { if (!root.querySelector('.project')) return; await refresh('library', 'projects', 'schedule'); results = await get(`/projects/${project.id}/results`); if (root.querySelector('.project')) draw() }
+  ctx.changed = async () => { if (!root.querySelector('.project')) return; await refresh('library', 'projects'); if (!store.projects.some(one => one.id === project.id)) return ctx.reload(); results = await get(`/projects/${project.id}/results`); if (root.querySelector('.project')) draw() }
   draw()
   if (next === 'read') start()
   return root

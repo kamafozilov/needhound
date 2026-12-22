@@ -94,8 +94,18 @@ def verify(home, helper, shots):
             shot("chosen")
             desktop("press", pid, "OKButton")
 
-        for cancel in [lambda pid: desktop("press", pid, "CancelButton"), lambda _: desktop("escape")]:
-            assert dialog(cancel) == (200, "null")
+        def cancel(press):
+            def answer(pid):
+                # A panel that just opened can miss a press or a key. A person would press again.
+                for _ in range(4):
+                    press(pid)
+                    time.sleep(2)
+                    if not windows("Choose a Folder"):
+                        break
+            return answer
+
+        for press in [lambda pid: desktop("press", pid, "CancelButton"), lambda _: desktop("escape")]:
+            assert dialog(cancel(press)) == (200, "null")
         status, body = dialog(choose)
         review = json.loads(body)
         assert (status, review["root"]) == (200, str(project)), body

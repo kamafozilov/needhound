@@ -122,16 +122,6 @@ pub(super) const DISK_FULL: Error = error(
     "disk_full",
     "Your disk is full. Nothing was saved.",
 );
-const NOT_BUILT: Error = error(
-    StatusCode::NOT_IMPLEMENTED,
-    "not_built",
-    "This part of NeedHound is not built yet.",
-);
-
-pub(super) async fn not_built() -> Error {
-    NOT_BUILT
-}
-
 pub(super) async fn no_method() -> Error {
     NO_METHOD
 }

@@ -20,11 +20,13 @@ mod runs;
 pub mod schedule;
 mod settings;
 mod text;
-pub use activity::{Place, ReadSource};
+pub use activity::{LogPlace, ReadSource};
 pub use decisions::Change;
 pub use evidence::{EvidenceNote, IdeaReview, IdeaTarget};
 pub use identity::{GapCheck, Placement};
+pub use projects::Place;
 pub use refusal::{Refusal, check_field, check_line};
+pub use removal::Removal;
 pub use results::{LocalResult, Outcome, Recorded};
 pub use runs::{Earlier, ProjectInput, Review, Seen, Source};
 pub use settings::{Counts, Settings, Theme};
@@ -74,6 +76,7 @@ pub struct Idea {
 pub struct Library {
     db: Connection,
     directory: std::path::PathBuf,
+    erased: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -97,10 +100,13 @@ impl Library {
             data_dir.join("needhound.sqlite3"),
             OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )?;
+        db.pragma_update(None, "secure_delete", true)?;
+        db.pragma_update(None, "temp_store", "MEMORY")?;
         migrate::initialize(&mut db)?;
         Ok(Self {
             db,
             directory: data_dir.to_path_buf(),
+            erased: 0,
         })
     }
 
@@ -210,8 +216,8 @@ impl Library {
         if let Some((attempt, skipped)) = read {
             activity::complete(&tx, &id, attempt, files.len(), skipped)?;
         }
-        let revision = schedule::record(&tx, &id, source, review)?;
         projects::linked(&tx, &id, review.map(|(scope, _)| scope))?;
+        let revision = schedule::record(&tx, &id, source, review)?;
         tx.commit()?;
         Ok((id, revision))
     }

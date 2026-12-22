@@ -4,7 +4,7 @@
 
 NeedHound is a local-first assistant for developers. Each idea should show who has the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-> **This branch is being rebuilt.** All of NeedHound now lives in one web app behind the bare `needhound` command. Removing a project is drawn but not connected yet. That screen says so.
+> **This branch is being rebuilt.** All of NeedHound now lives in one web app behind the bare `needhound` command.
 
 ## Open NeedHound
 

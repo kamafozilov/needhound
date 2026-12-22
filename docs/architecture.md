@@ -24,7 +24,7 @@ Before asking `xdg-open` or `open` to open the loopback URL, the launcher checks
 
 [web.rs](../src/web.rs) serves one shell for every address in `PAGES` and a 404 status with the same shell for any other. The shell carries the session value and the saved theme. [assets.rs](../src/web/assets.rs) lists every embedded file. Tests compare that list with `web/` and refuse HTML built from text. Views live in `web/js/views`, one file each. Only `web/js/api.js` sends requests.
 
-- Every API error is `{"error":{"code","message","field"}}` from [error.rs](../src/web/error.rs). The interface branches on `code` and shows `message`. A route that has no code yet answers 501 `not_built`.
+- Every API error is `{"error":{"code","message","field"}}` from [error.rs](../src/web/error.rs). The interface branches on `code` and shows `message`.
 - `GET` never writes, reads a project, starts a program or contacts a service. `PUT` prepares, `POST` approves and `DELETE` cancels.
 - `PUT` returns a random value for exactly what it shows. [approvals.rs](../src/web/approvals.rs) keeps up to 64 per workflow in memory. Each works once, for five minutes of a clock that includes sleep, and a newer one for the same target replaces it. Never put one in an address or in browser storage.
 - `GET /api/state` gives one version number for the library and for work in progress. The page asks every two seconds while something runs, and otherwise when it gets focus.
@@ -55,6 +55,16 @@ A link keeps the stable ID. Advancing also requires a later result, no older rea
 Version 13 adds [settings](../src/library/settings.rs), a permanent `mark` and a state for each project, up to three ideas for one result, the agent and evidence of each result, [agent runs](../src/library/runs.rs), fingerprints of shared items, an [event log](../src/library/activity.rs) and what a stopped or interrupted search had finished. Existing rows keep their values. An old result has no recorded agent, type or audience. The shapes that the API, the agent bridge and the library share are in [packet.rs](../src/packet.rs), and the reasons to refuse a write are in [refusal.rs](../src/library/refusal.rs).
 
 `record_run` saves one agent result. It checks every field, resolves cited item IDs against the approved items and stores only those items. The same result again is accepted without a new idea. A different one is refused.
+
+### Disconnecting, moving and removing
+
+A project is `linked`, `not_found` (its folder or repository was missing at the last look) or `disconnected`. [projects.rs](../src/web/projects.rs) and [removal.rs](../src/web/removal.rs) change that.
+
+- **Disconnect** keeps every record. It stops an open run, ends the schedule and drops a scheduled result that waits for review. Reviews that were opened before it no longer work. Only a new approved read connects the project again.
+- **Locate** compares the old and new folder first, without reading a file. The ideas stay, also when it is a different folder. The schedule stays off. One folder can belong to one project only.
+- **Remove** takes one project, one topic or everything. The approval belongs to the numbers on the screen. If they changed, nothing is deleted. A topic keeps the ideas that came from it, with the reports they cite.
+
+[Deletion](../src/library/removal.rs) is one transaction. SQLite overwrites deleted text with zeros (`secure_delete`), and `VACUUM` before and after clears what earlier versions left in the file. This covers the library and its journal, not backups, snapshots or freed disk blocks. A read, search or scheduled job that was on its way checks before each request and before it saves. If its project or topic is gone, it saves nothing.
 
 ## Local folders
 
@@ -188,11 +198,12 @@ uv run --with playwright==1.66.0 tests/schedule_states.py
 uv run --with playwright==1.66.0 tests/breaks.py
 uv run --with playwright==1.66.0 tests/flows.py
 uv run --with playwright==1.66.0 tests/ideas.py
+uv run --with playwright==1.66.0 tests/projects.py
 ```
 
 [shell.py](../tests/shell.py) opens every address at five sizes and checks that opening one writes and contacts nothing. It also stops and restarts the service under an open page. [desktop.py](../tests/desktop.py) uses the built program with a recording opener. [settings.py](../tests/settings.py) goes from the first start through the example and Settings, quits and starts again. [agents.py](../tests/agents.py) reaches every state of the agent setup with [stand-in programs](../tests/fake_agents.py). [setup_clients.py](../tests/setup_clients.py) does the setup with the real Claude Code and Codex, signed out, in an empty home folder. [folder_reviews.py](../tests/folder_reviews.py), [public_reviews.py](../tests/public_reviews.py) and [schedules.py](../tests/schedules.py) go through the consent steps on synthetic sources.
 
-[breaks.py](../tests/breaks.py) tries to break the pages with double clicks, held keys, late clicks and slow or failed answers. **The protections it checks are part of consent.** [flows.py](../tests/flows.py) goes through the main paths. Both run the same steps against the JavaScript server and the real routes. [ideas.py](../tests/ideas.py) reaches every state of Home, an idea, a comparison, the library and search on the real routes, also with a second window. [stage.py](../tests/stage.py) explains the options, and how a check says that it waits for an unfinished part.
+[breaks.py](../tests/breaks.py) tries to break the pages with double clicks, held keys, late clicks and slow or failed answers. **The protections it checks are part of consent.** [flows.py](../tests/flows.py) goes through the main paths. Both run the same steps against the JavaScript server and the real routes. [ideas.py](../tests/ideas.py) reaches every state of Home, an idea, a comparison, the library and search on the real routes, also with a second window. [projects.py](../tests/projects.py) goes through every state of the project screens on the real routes, and searches the raw library files after each removal. [stage.py](../tests/stage.py) explains the options, and how a check says that it waits for an unfinished part.
 
 [audit.py](../tests/audit.py) looks for accessibility errors, overlaps, cut text and sideways scrolling in every state and at every address. It downloads one pinned test library, axe-core, into `target/`.
 

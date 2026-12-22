@@ -51,7 +51,7 @@ pub fn anonymous() -> impl Fn(Endpoint, &str) -> Result<Vec<u8>> {
                 .limit(limit)
                 .read_to_vec()
                 .map_err(|_| Error::Unavailable),
-            401 | 404 => Err(Error::NotPublic),
+            301 | 307 | 308 | 401 | 404 => Err(Error::NotPublic),
             403 | 429 => Err(Error::Limited),
             _ => Err(Error::Unavailable),
         }

@@ -64,7 +64,7 @@ def answer(s, name="Claude Code"):
         assert agent.submit(review, result) == ('{"accepted":true}', True), review
 
 
-@check("Delete everything", "/settings/data", waits="Slice 3")
+@check("Delete everything", "/settings/data")
 def delete_everything(s):
     wipe(s)
     s.absent("Rivet")
@@ -203,7 +203,7 @@ def too_old(s):
     s.see("What may NeedHound read")
 
 
-@check("Remove one project", "/projects", waits="Slice 3")
+@check("Remove one project", "/projects")
 def remove_project(s):
     s.press("Folio")
     s.see("Results")
@@ -308,7 +308,7 @@ def quick(s):
         assert first < limits[0] and whole < limits[1], f"{place} took {first:.0f} ms, all rows {whole:.0f} ms"
 
 
-@check("Connect Codex on the way to sharing, and come back to the same text", "/projects/{rivet}", waits="Slice 3")
+@check("Connect Codex on the way to sharing, and come back to the same text", "/projects/{rivet}")
 def connect_agent(s):
     s.press("Get ideas")
     s.see("Read Rivet again")
@@ -321,6 +321,8 @@ def connect_agent(s):
     s.see("Connect Codex first")
     s.press("Connect Codex")
     s.see("waits while you connect Codex")
+    if s.real:
+        s.press("Check this computer")
     s.press("Add to Codex")
     s.see("Codex knows NeedHound now. Your text")
     s.calm()

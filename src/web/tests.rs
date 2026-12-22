@@ -18,6 +18,8 @@ mod background;
 mod browsing;
 mod discover;
 mod fixture;
+mod projects;
+mod removal;
 mod runs;
 mod schedules;
 mod sources;
@@ -285,12 +287,9 @@ fn settings_change_one_at_a_time_and_survive_a_restart() -> Result<()> {
 }
 
 #[test]
-fn parts_that_later_slices_build_say_so() -> Result<()> {
+fn unknown_things_are_not_found_and_unchecked_agents_say_so() -> Result<()> {
     let dir = tempdir()?;
     let app = Fixture::new(Library::open(dir.path())?)?;
-    for (method, path) in [("PUT", "/api/removal"), ("PUT", "/api/projects/x/read")] {
-        app.refuse(method, path, json!({}), "not_built");
-    }
     app.refuse("GET", "/api/runs/x", Value::Null, "not_found");
     app.refuse("GET", "/api/projects/x/results", Value::Null, "not_found");
     let agents = app.get("/api/agents");

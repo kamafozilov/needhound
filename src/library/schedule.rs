@@ -335,8 +335,7 @@ impl Library {
     }
 
     fn target_lock(&self, kind: &str, target: &str) -> Result<Option<File>> {
-        let hash = digest(target.as_bytes());
-        let name = format!("{kind}-{hash}.lock");
+        let name = lock_name(kind, target);
         let mut options = File::options();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
@@ -579,6 +578,10 @@ impl Library {
         tx.commit()?;
         Ok(())
     }
+}
+
+pub(super) fn lock_name(kind: &str, target: &str) -> String {
+    format!("{kind}-{}.lock", digest(target.as_bytes()))
 }
 
 fn digest(bytes: &[u8]) -> String {

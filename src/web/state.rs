@@ -31,6 +31,7 @@ pub(crate) struct Live {
     changes: AtomicU64,
     collecting: Mutex<Vec<Arc<Collecting>>>,
     unsaved: Mutex<BTreeMap<String, String>>,
+    reading: Mutex<Vec<Option<String>>>,
     pub(super) quit: Notify,
 }
 
@@ -48,7 +49,34 @@ pub(super) struct Progress {
     search: Arc<Collecting>,
 }
 
+pub(super) struct Reading {
+    live: Arc<Live>,
+    project: Option<String>,
+}
+
 impl Live {
+    /// Counts one read until the answer is dropped. A folder that is not linked yet has no project.
+    pub(super) fn read(self: &Arc<Self>, project: Option<String>) -> Reading {
+        lock(&self.reading).push(project.clone());
+        self.changed();
+        Reading {
+            live: self.clone(),
+            project,
+        }
+    }
+
+    pub(super) fn reads(&self, project: Option<&str>) -> bool {
+        lock(&self.reading)
+            .iter()
+            .any(|one| project.is_none() || one.as_deref() == project)
+    }
+
+    /// The topics that a search reads now.
+    pub(super) fn collecting(&self) -> Vec<String> {
+        let collecting = lock(&self.collecting);
+        collecting.iter().map(|one| one.topic.clone()).collect()
+    }
+
     pub(super) fn changed(&self) {
         self.changes.fetch_add(1, Ordering::SeqCst);
     }
@@ -105,6 +133,11 @@ impl Live {
         self.changed();
     }
 
+    /// Forgets why a search was not saved, for one topic or for all.
+    pub(super) fn forget(&self, topic: Option<&str>) {
+        lock(&self.unsaved).retain(|one, _| topic.is_some_and(|topic| one != topic));
+    }
+
     /// Hold this while NeedHound serves. When it goes, no search sends another request.
     pub(crate) fn serving(self: &Arc<Self>) -> Serving {
         Serving(self.clone())
@@ -122,6 +155,17 @@ impl Drop for Serving {
         for search in lock(&self.0.collecting).iter() {
             search.stopped.store(true, Ordering::SeqCst);
         }
+    }
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        let mut reading = lock(&self.live.reading);
+        if let Some(at) = reading.iter().position(|one| *one == self.project) {
+            reading.remove(at);
+        }
+        drop(reading);
+        self.live.changed();
     }
 }
 
@@ -156,10 +200,6 @@ pub(super) fn routes(app: &Arc<App>) -> Router {
 async fn state(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
     query(&app.clone(), move |db| {
         let run: Option<Run> = runs::current(&app, db)?;
-        let collecting: Vec<String> = lock(&app.live.collecting)
-            .iter()
-            .map(|search| search.topic.clone())
-            .collect();
         Ok(json!({
             "version": db.version()? + app.live.changes.load(Ordering::SeqCst),
             "now": app.now(),
@@ -170,7 +210,7 @@ async fn state(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
             "runner": app.schedules.status(),
             "run": run,
             "last_run": db.last_run()?,
-            "collecting": collecting,
+            "collecting": app.live.collecting(),
             "settings": db.settings()?,
             "welcome": db.welcome()?,
         }))

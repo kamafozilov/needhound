@@ -229,7 +229,7 @@ def removed(s):
     assert not s.page.locator("#notices").get_by_text("Try again").count(), "It offers a second try that cannot work"
 
 
-@check("The page says copied only if the text was copied", waits="Slice 3")
+@check("The page says copied only if the text was copied")
 def copied(s):
     s.open("/settings/agents")
     s.press("Add to Codex")

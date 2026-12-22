@@ -1,5 +1,5 @@
 use axum::extract::{Query, rejection::QueryRejection};
-use needhound::Place;
+use needhound::LogPlace;
 use serde_json::Value;
 
 use super::{error::INVALID, *};
@@ -23,7 +23,7 @@ async fn log(
     part: Result<Query<Part>, QueryRejection>,
 ) -> ApiResult<Json<Value>> {
     let Query(Part { target, before }) = part.map_err(|_| INVALID)?;
-    let before: Option<Place> = match before.as_str() {
+    let before: Option<LogPlace> = match before.as_str() {
         "" => None,
         place => Some(place.parse().map_err(|_| INVALID)?),
     };

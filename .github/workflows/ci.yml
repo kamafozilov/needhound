@@ -101,6 +101,8 @@ jobs:
           python tests/ideas.py
       - name: Go through every state of Discover
         run: python tests/discover.py app
+      - name: Go through every project state and every removal
+        run: python tests/projects.py
       - name: Measure Home
         if: runner.os == 'Linux'
         run: python tests/home_quality.py
