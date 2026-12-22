@@ -4,7 +4,7 @@ import re
 
 from playwright.sync_api import expect
 
-from stage import CACHE, Unfinished, check, main
+from stage import CACHE, IDEAS, Unfinished, check, main
 
 RIVET_FIRST = "Explain CI cache misses"
 
@@ -213,7 +213,7 @@ def keyboard(s):
     s.rest()
     assert s.path() == "/" and s.focused() == RIVET_FIRST, s.focused()
     s.key("Control+k")
-    s.page.locator(".find[open]").wait_for()
+    s.page.locator("dialog[open]").wait_for()
     s.page.keyboard.type("sqlite")
     expect(s.page.locator("#found [aria-selected=true]")).to_contain_text("Use SQLite FTS5")
     s.key("Enter")
@@ -223,7 +223,7 @@ def keyboard(s):
 
 @check("Letters do nothing outside a list")
 def letters(s):
-    s.page.locator(".tab").first.focus()
+    s.page.get_by_role("link", name="Discover").first.focus()
     s.key("d")
     s.rest(200)
     s.see("9 ideas")
@@ -255,20 +255,25 @@ def addresses(s):
     s.see("There is nothing at this address")
 
 
-@check("300 ideas stay quick", mock_only=True, alone=True)
+@check("300 ideas stay quick", many=True, alone=True)
 def quick(s):
-    for name in ("S06.9", "S12.4"):
-        s.state(name)
-        took = s.page.evaluate("""async () => {
+    """The first rows can be used at once. The rest of a long list may follow, but not much later."""
+    limits = (200, 400) if s.engine == "chromium" else (300, 600)
+    places = ["/"] if s.real else ["S06.9", "S12.4"]
+    for place in places:
+        s.open(place) if s.real else s.state(place)
+        first, whole = s.page.evaluate("""async titles => {
             const { go } = await import('/assets/js/router.js'), here = location.pathname + location.search
-            const rest = ms => new Promise(done => setTimeout(done, ms))
+            const rest = ms => new Promise(done => setTimeout(done, ms)), shown = () => document.querySelectorAll(titles).length
             go('/settings'); await rest(300)
             const start = performance.now(); go(here)
-            while (document.querySelectorAll('.row, .entry').length < 50) await rest(1)
+            while (shown() < 15) await rest(1)
             await new Promise(done => requestAnimationFrame(() => setTimeout(done)))
-            return performance.now() - start
-        }""")
-        assert took < 200, f"{name} took {took:.0f} ms"
+            const first = performance.now() - start
+            while (shown() < 300) await rest(1)
+            return [first, performance.now() - start]
+        }""", IDEAS)
+        assert first < limits[0] and whole < limits[1], f"{place} took {first:.0f} ms, all rows {whole:.0f} ms"
 
 
 @check("Connect Codex on the way to sharing, and come back to the same text", "/projects/{rivet}", waits="Slice 9")
@@ -299,8 +304,10 @@ def connect_agent(s):
 
 @check("Decide on five ideas with the mouse, undo one and find one later")
 def by_mouse(s):
+    names = s.titles()
+
     def act(row, name):
-        line = s.page.locator(".row").nth(row)
+        line = s.line(names[row])
         line.hover(position={"x": 5, "y": 12})
         line.get_by_role("button", name=re.compile("^" + name)).click()
 

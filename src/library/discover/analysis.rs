@@ -77,20 +77,13 @@ impl Reviewed {
             .is_ok_and(|fresh| fresh.reports == self.reports)
     }
 
-    pub(in crate::library) fn cited(self, reply: Reply) -> Result<Vec<Report>> {
-        let Reply::Candidate(candidate) = reply else {
-            anyhow::bail!("Missing candidate");
-        };
-        let Candidate {
-            reports,
-            comparison,
-            ..
-        } = *candidate;
-        Ok(self
-            .reports
+    pub(in crate::library) fn cited(self, candidate: &Candidate) -> Vec<Report> {
+        self.reports
             .into_iter()
-            .filter(|r| comparison.id == r.id || reports.iter().any(|c| c.id == r.id))
-            .collect())
+            .filter(|r| {
+                candidate.comparison.id == r.id || candidate.reports.iter().any(|c| c.id == r.id)
+            })
+            .collect()
     }
 
     pub fn topic(&self) -> &str {
@@ -198,6 +191,15 @@ pub struct Candidate {
 pub enum Reply {
     Candidate(Box<Candidate>),
     InsufficientEvidence { reason: String },
+}
+
+impl Candidate {
+    pub(in crate::library) fn read(reply: &str) -> Result<Self> {
+        match serde_json::from_str(reply)? {
+            Reply::Candidate(candidate) => Ok(*candidate),
+            Reply::InsufficientEvidence { .. } => anyhow::bail!("Missing candidate"),
+        }
+    }
 }
 
 impl Reply {

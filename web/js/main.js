@@ -167,7 +167,7 @@ document.addEventListener('keydown', event => {
 })
 
 // NeedHound stopped or restarted. The page under the message keeps what the user typed.
-const typed = () => [...main.querySelectorAll('textarea, input[type="text"]')].map(node => node.value.trim()).filter(Boolean).join('\n\n')
+const typed = () => [...document.querySelectorAll('main textarea, main input[type="text"], dialog[open] .field .input')].map(node => node.value.trim()).filter(Boolean).join('\n\n')
 let cover
 const uncover = () => { const node = cover; cover = null; node?.close(); node?.remove() }
 const over = (title, ...parts) => {

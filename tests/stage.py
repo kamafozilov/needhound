@@ -38,6 +38,8 @@ from fixture import chromium, fixture, fixture_binary, tab
 MEANT = 520
 WAIT = 10
 SCREEN = "#top, #main, #notices, dialog[open]"
+# The title of an idea in any list, which opens the idea.
+IDEAS = "main [data-keep^='row-']"
 CACHE = "3a7bcc4f8c2fa376c6b5291233a1d699"
 
 # Slow, failed and missing answers, the same way for both servers.
@@ -72,6 +74,7 @@ class Stage:
     def __init__(self, page, url, home=None):
         self.page, self.url, self.home, self.real = page, url, home, home is not None
         self.unfinished = False
+        self.others = []
         page.set_default_timeout(WAIT * 1000)
         page.on("response", self.answered)
 
@@ -79,6 +82,10 @@ class Stage:
         self.unfinished |= response.status == 501
 
     # Moving
+
+    @property
+    def engine(self):
+        return self.page.context.browser.browser_type.name
 
     def open(self, address):
         self.page.goto(self.url + address)
@@ -95,6 +102,20 @@ class Stage:
         """Open a drawn state. When its part is built, replace this with the steps that lead there."""
         self.mock(None)
         self.open(f"/?state={name}")
+
+    @contextmanager
+    def window(self, address):
+        """A second window of the same person."""
+        browser = self.page.context.browser
+        with tab(browser, self.url, timezone_id="Asia/Samarkand") as page:
+            page.add_init_script(NETWORK)
+            other = Stage(page, self.url, self.home)
+            other.open(address)
+            yield other
+
+    def returned(self):
+        """The person looks at this window again. The app then asks what changed."""
+        self.page.evaluate("dispatchEvent(new Event('focus'))")
 
     def rest(self, ms=MEANT):
         self.page.wait_for_timeout(ms)
@@ -158,7 +179,14 @@ class Stage:
 
     def row(self, index=0):
         """Put the focus on one idea in the list."""
-        self.page.locator(".row-title").nth(index).focus()
+        self.page.locator(IDEAS).nth(index).focus()
+
+    def line(self, title):
+        """The entry of one idea in a list, by the title that it shows."""
+        return self.page.locator("main").locator("li, tr").filter(has_text=title).first
+
+    def titles(self):
+        return self.page.locator(IDEAS).all_inner_texts()
 
     # What NeedHound knows, from the routes that both servers have
 
@@ -195,12 +223,18 @@ class Stage:
         """Remove an idea behind the back of the page, as another tab would."""
         if not self.real:
             return self.mock("(d, id) => { d.ideas = d.ideas.filter(one => one.id !== id) }", idea)
-        with closing(sqlite3.connect(self.home / ".needhound/needhound.sqlite3")) as db, db:
+        with self.library() as db:
             db.execute("DELETE FROM project_observations WHERE snapshot_id=?", (idea,))
             for table in ("result_ideas", "local_results"):
                 db.execute(f"DELETE FROM {table} WHERE idea_id=?", (idea,))
             for table in ("ideas", "idea_ids"):
                 db.execute(f"DELETE FROM {table} WHERE id=?", (idea,))
+
+    @contextmanager
+    def library(self):
+        """The library file of the real server, for records that need an agent or an older version."""
+        with closing(sqlite3.connect(self.home / ".needhound/needhound.sqlite3", timeout=10)) as db, db:
+            yield db
 
     def mock(self, change, value=None):
         """Read or change the data of the mock directly. The real server has no such door."""
@@ -219,7 +253,8 @@ def records():
         page = browser.new_page()
         page.goto(url + "/gallery")
         text = page.evaluate("""import('/mock/data.js').then(m => JSON.stringify(
-            { projects: m.projects(), ideas: m.ideas(), topics: Object.values(m.topics()), items: m.items }))""")
+            { projects: m.projects(), ideas: m.ideas(), topics: Object.values(m.topics()), items: m.items,
+              many: m.many(300, 12) }))""")
         browser.close()
     return json.loads(text.replace('"ask:', '"hn:'))
 
@@ -266,34 +301,56 @@ def fill(home, data):
                 for name, prefix in (("ask", "hn:"), ("github", "github:"))}
             db.execute("INSERT INTO discover VALUES (?, ?, NULL, ?, 0)",
                        (topic["topic"], topic["revision"], json.dumps(pages)))
-        for idea in reversed(data["ideas"]):
-            if one := idea.get("analysis"):
-                reference = one["reference"]
-                db.execute("INSERT INTO discover_analyses VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL)", (
-                    reference, one["reviewed"]["selection"]["topic"], reference.encode(), json.dumps(one["reviewed"]),
-                    json.dumps(one["reply"]), one["received"]))
-                db.execute("UPDATE discover_analyses SET assessment=?, assessed=?, idea_id=? WHERE reference=?",
-                           (json.dumps(one["assessment"]), one["assessed"], idea["id"], reference))
-            else:
-                reference, project = idea["id"][:24], ids[idea["project_id"]]
-                db.execute("INSERT INTO ideas VALUES (?, ?, 1, ?)", (idea["id"], project, json.dumps(idea["recommendation"])))
-                db.execute("INSERT INTO local_results VALUES (?, ?, ?, ?, ?, NULL, ?)", (
-                    project, reference.encode(), reference, idea["recorded_at"], idea["id"],
-                    idea["github"] and json.dumps(idea["github"])))
-            db.execute("INSERT INTO result_agents VALUES (?, ?)", (reference, idea["agent"]))
+        add_ideas(db, data["ideas"], ids)
+
+
+def fill_many(home, data):
+    """300 ideas from 12 projects."""
+    with fixture(home):
+        pass
+    with closing(sqlite3.connect(home / ".needhound/needhound.sqlite3")) as db, db:
+        db.execute("PRAGMA foreign_keys=ON")
+        for one in data["many"]["projects"]:
+            db.execute("INSERT INTO projects VALUES (?, 'personal', ?)", (one["id"], one["name"]))
+            db.execute("INSERT INTO local_links VALUES (?, ?, ?, ?)",
+                       (one["id"], one["id"], one["root"], json.dumps(one["files"])))
+        add_ideas(db, data["many"]["ideas"], {one["id"]: one["id"] for one in data["many"]["projects"]})
+
+
+def add_ideas(db, ideas, ids):
+    for idea in reversed(ideas):
+        if one := idea.get("analysis"):
+            reference = one["reference"]
+            db.execute("INSERT INTO discover_analyses VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL)", (
+                reference, one["reviewed"]["selection"]["topic"], reference.encode(), json.dumps(one["reviewed"]),
+                json.dumps(one["reply"]), one["received"]))
+            db.execute("UPDATE discover_analyses SET assessment=?, assessed=?, idea_id=? WHERE reference=?",
+                       (json.dumps(one["assessment"]), one["assessed"], idea["id"], reference))
+        else:
+            reference, project = idea["id"][:24], ids[idea["project_id"]]
+            db.execute("INSERT INTO ideas VALUES (?, ?, 1, ?)", (idea["id"], project, json.dumps(idea["recommendation"])))
+            db.execute("INSERT INTO local_results VALUES (?, ?, ?, ?, ?, NULL, ?)", (
+                project, reference.encode(), reference, idea["recorded_at"], idea["id"],
+                idea["github"] and json.dumps(idea["github"])))
+        db.execute("INSERT INTO result_agents VALUES (?, ?)", (reference, idea["agent"]))
+        for one in reversed(idea["history"]):
+            db.execute("INSERT INTO decisions VALUES (?, ?, ?, ?)",
+                       (idea["id"], one["version"], one["state"], one["decided_at"]))
 
 
 @contextmanager
-def app(home, empty):
-    """The real server with a fresh copy of the library. Rivet is read once, so its schedule can be set."""
+def app(home, name):
+    """The real server with a fresh copy of one library: "library", "many" or None for an empty one.
+
+    Rivet is read once, so its schedule can be set."""
     library = home / ".needhound"
     shutil.rmtree(library, ignore_errors=True)
-    for name in ("offset", "requests"):
-        (home / name).unlink(missing_ok=True)
-    if not empty:
-        shutil.copytree(home / "library", library, ignore=shutil.ignore_patterns("agent.sock"))
+    for left in ("offset", "requests"):
+        (home / left).unlink(missing_ok=True)
+    if name:
+        shutil.copytree(home / name, library, ignore=shutil.ignore_patterns("agent.sock"))
     with fixture(home) as url:
-        if not empty:
+        if name == "library":
             read(url, home / "code/Rivet", ["README.md", "package.json"])
         yield url
 
@@ -303,17 +360,17 @@ def app(home, empty):
 CHECKS = []
 
 
-def check(title, at="/", *, waits=None, mock_only=False, empty=False, alone=False, init=None):
-    """Add a check. {rivet} in the address becomes the ID of that project."""
+def check(title, at="/", *, waits=None, mock_only=False, empty=False, many=False, alone=False, init=None):
+    """Add a check. {rivet} in the address becomes the ID of that project. many opens the library with 300 ideas."""
     def add(body):
-        CHECKS.append(dict(title=title, at=at, waits=waits, mock_only=mock_only, empty=empty, alone=alone,
+        CHECKS.append(dict(title=title, at=at, waits=waits, mock_only=mock_only, empty=empty, many=many, alone=alone,
                            init=init, body=body))
         return body
     return add
 
 
 def perform(one, browser, home):
-    server = app(home, one["empty"]) if home else design.serve()
+    server = app(home, None if one["empty"] else "many" if one["many"] else "library") if home else design.serve()
     with server as url, tab(browser, url, timezone_id="Asia/Samarkand") as page:
         page.add_init_script(NETWORK)
         if one["init"]:
@@ -342,6 +399,9 @@ def work(server, engine, checks, data):
             home = Path(directory).resolve()
             fill(home, data)
             shutil.move(home / ".needhound", home / "library")
+            if any(one["many"] for one in checks):
+                fill_many(home, data)
+                shutil.move(home / ".needhound", home / "many")
         browser = chromium(playwright) if engine == "chromium" else getattr(playwright, engine).launch()
         for one in checks:
             try:
@@ -359,12 +419,12 @@ def share(server, engine, start, step, alone, only, data):
     return work(server, engine, checks[start::step], data)
 
 
-def main(module):
+def main(module, servers=("design", "app")):
     options = argparse.ArgumentParser()
     options.add_argument("where", nargs="*", help="design, app, chromium, firefox, webkit")
     options.add_argument("--only", default="", help="a part of the title")
     options = options.parse_args()
-    servers = [one for one in ("design", "app") if one in options.where] or ["design", "app"]
+    servers = [one for one in servers if one in options.where] or list(servers)
     engines = [one for one in ("chromium", "firefox", "webkit") if one in options.where] or ["chromium"]
     data = None
     if "app" in servers:
@@ -379,10 +439,11 @@ def main(module):
                 for server in servers for engine in engines for start in range(workers)]
         for job in jobs:
             lines += job.result()
-        # The time limit is set for Chromium on Linux. It is measured when nothing else runs.
-        if "chromium" in engines and sys.platform == "linux":
+        # Time limits are set for Linux. They are measured when nothing else runs.
+        if sys.platform == "linux":
             for server in servers:
-                lines += submit(server, "chromium", 0, 1, True).result()
+                for engine in engines:
+                    lines += submit(server, engine, 0, 1, True).result()
     for passed, waits, text in lines:
         if waits or not passed:
             print(f"waits for {waits}, {text}" if waits else f"FAILED {text}")
