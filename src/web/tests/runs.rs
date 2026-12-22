@@ -987,3 +987,45 @@ fn a_new_search_ends_a_run_about_the_old_one() -> Result<()> {
     app.refuse("PUT", "/api/runs", json!({"target":target}), "stale");
     Ok(())
 }
+
+#[test]
+fn a_refused_result_leaves_no_shared_text_in_the_library() -> Result<()> {
+    let scene = scene()?;
+    let (link, review, run) = scene.working();
+    let shared = "Private words 7731 from the README";
+    let mut cited = scene.ideas(&["One"]);
+    cited["ideas"][0]["evidence_ids"] = json!([shared]);
+    let mut shape = scene.ideas(&["One"]);
+    shape["ideas"][0]["evidence_ids"] = json!(shared);
+    let mut field = scene.ideas(&["One"]);
+    field["ideas"][0][shared] = json!("x");
+    let saved = || -> Result<String> {
+        Ok(scene.beside().query_row(
+            "SELECT refused FROM agent_runs ORDER BY rowid DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )?)
+    };
+    for (wrong, kept) in [
+        (cited, "The field evidence_ids is wrong."),
+        (shape, "The result has the wrong shape."),
+        (field, "The result has the wrong shape."),
+    ] {
+        no(&send_result(&link, &review, wrong), shared);
+        assert!(
+            scene.app.run(&run)["refused"]
+                .as_str()
+                .unwrap()
+                .contains(shared)
+        );
+        assert_eq!(saved()?, kept);
+    }
+    scene.app.call(
+        "POST",
+        &format!("{}/stop", path(&run)),
+        json!({}),
+        StatusCode::OK,
+    );
+    assert!(!scene.app.run(&run).to_string().contains(shared));
+    Ok(())
+}
