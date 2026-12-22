@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 mod manifest;
 mod passages;
-mod secrets;
+pub(crate) mod secrets;
 #[cfg(test)]
 mod tests;
 

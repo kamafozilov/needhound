@@ -45,12 +45,13 @@ const TOKENS: [(&str, usize, bool); 35] = [
     ("cio", 32, true),
 ];
 
-const NAMES: [&str; 14] = [
+const NAMES: [&str; 15] = [
     "password",
     "passwd",
     "passphrase",
     "secret",
     "secretkey",
+    "secretkeybase",
     "apikey",
     "token",
     "accesskey",
@@ -62,7 +63,7 @@ const NAMES: [&str; 14] = [
     "credentials",
 ];
 
-pub(super) fn found(text: &str) -> bool {
+pub(crate) fn found(text: &str) -> bool {
     !keys(text).is_empty()
         || text
             .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
@@ -137,9 +138,13 @@ fn assigned(line: &str) -> bool {
             .rsplit(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
             .next()
             .unwrap_or_default()
-            .replace(['_', '-', '.'], "")
             .to_ascii_lowercase();
-        if !NAMES.iter().any(|known| name.ends_with(known)) {
+        // Alone, "pass" is an ordinary word and PWD is a folder.
+        let short = ["_pass", "-pass", "_pwd", "-pwd"]
+            .iter()
+            .any(|end| name.ends_with(end));
+        let name = name.replace(['_', '-', '.'], "");
+        if !short && !NAMES.iter().any(|known| name.ends_with(known)) {
             return false;
         }
         let spaced = before.ends_with(' ') || after.starts_with([' ', '\t']);
@@ -302,6 +307,9 @@ fn text_that_looks_like_a_secret_is_found() {
         r#"{ "apiKey": "k2j3h4", "on": true }"#.into(),
         "client-secret: 8f7a6b".into(),
         "password = hunter2".into(),
+        "DB_PASS=hunter2".into(),
+        "MYSQL_PWD: hunter2".into(),
+        "SECRET_KEY_BASE=9f8e7d6c5b4a".into(),
         "https://api.example/?token=8f7a6b&page=2".into(),
         "postgres://app:hunter2@localhost/app".into(),
         "curl -H 'Authorization: Bearer 8f7a6b5c4d3e2f1a0b9c'".into(),
@@ -326,6 +334,9 @@ fn ordinary_text_is_not_called_a_secret() {
         "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
         "Max tokens: 4096",
         "if password == other",
+        "PWD=/srv/tide",
+        "Second pass: slower",
+        "SMTP_PASS=$PASS",
         "sk-learn is a wrapper for scikit-learn",
         "npm_config_registry changes the registry of npm",
         "https://example.org:8080/a@b",
