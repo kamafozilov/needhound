@@ -4,6 +4,7 @@ import re
 
 from playwright.sync_api import expect
 
+from agent import Agent, idea
 from stage import CACHE, check, main
 
 RIVET_FIRST = "Explain CI cache misses"
@@ -31,7 +32,36 @@ def share(s, *steps):
     """From the text on the screen to an open run. Nothing is allowed until the person allows it."""
     s.see("Read the exact text")
     s.calm()
+    if "Connect Claude Code first" in s.text():
+        s.press("Connect Claude Code")
+        s.see("waits while you connect Claude Code")
+        s.press("Check this computer", "Add to Claude Code")
+        s.see("Claude Code knows NeedHound now. Your text")
+        s.press("Back to the text")
+        s.see("Share this text once with Claude Code")
+        s.calm()
     s.press("Allow one result", *steps)
+
+
+def answer(s, name="Claude Code"):
+    """The agent reads the text and returns a result. The mock does it by itself. For the real server, this plays it."""
+    if not s.real:
+        return s.see(f"{name} is working", 15)
+    with Agent(s.home, {"Claude Code": "claude-code", "Codex": "codex-mcp-client"}[name]) as agent:
+        text, review = agent.read()
+        s.see(f"{name} is working", 15)
+        if review["kind"] == "project":
+            ids = [one["id"] for one in review["evidence"]]
+            result = {"kind": "ideas", "ideas": [idea("Explain a failed release", ids[0]), idea("Add a first command", ids[-1])]}
+        else:
+            quote = lambda report, words: {"id": report["id"], "quote": " ".join(report["excerpt"].split()[words])}
+            first, second = review["reports"][:2]
+            result = {"kind": "candidate", "title": "Preview a retry schedule before the first failure",
+                      "need": "Teams cannot see the next attempt.", "proposal": "Show the next attempts first.",
+                      "reports": [quote(first, slice(5)), quote(second, slice(5))], "alternative": "Relaybin",
+                      "comparison": quote(second, slice(5, 9)), "existing_capability": "It sends recorded events again.",
+                      "gap": "Nobody can preview an attempt."}
+        assert agent.submit(review, result) == ('{"accepted":true}', True), review
 
 
 @check("Delete everything", "/settings/data", waits="Slice 3")
@@ -40,7 +70,7 @@ def delete_everything(s):
     s.absent("Rivet")
 
 
-@check("First launch to a project idea", empty=True, waits="Slice 8")
+@check("First launch to a project idea", empty=True)
 def first_project(s):
     empty(s)
     s.press("Improve a project")
@@ -59,21 +89,20 @@ def first_project(s):
     s.see("Choose what your agent may read")
     s.see("Nothing is selected yet")
     s.press("Select all", "Review the exact text")
-    s.see("Share without a result")
     share(s, "Share and open Claude Code")
     s.see("Press Enter in Claude Code")
-    s.see("Claude Code is working", 15)
-    s.see("for Kite", 15)
+    answer(s)
+    s.see("for kite" if s.real else "for Kite", 15)
     s.press("Go to Home")
     s.see("2 ideas")
     s.row()
     s.key("s")
     s.see("Saved")
     s.open("/library/saved")
-    s.see("Kite")
+    s.see("kite" if s.real else "Kite")
 
 
-@check("First launch to a saved Discover idea", empty=True, waits="Slice 8")
+@check("First launch to a saved Discover idea", empty=True)
 def first_topic(s):
     empty(s)
     s.press("Find something new")
@@ -91,6 +120,7 @@ def first_topic(s):
     s.see("Ask an agent about these reports")
     s.press("Review the exact text")
     share(s, "Share and open Claude Code")
+    answer(s)
     s.see("One candidate to check", 20)
     s.press("Check the candidate")
     s.see("Then choose what you found")
@@ -103,7 +133,7 @@ def first_topic(s):
     s.see("Preview a retry schedule")
 
 
-@check("Add a public repository", "/add/github", waits="Slice 8")
+@check("Add a public repository", "/add/github")
 def repository(s):
     assert s.page.evaluate("document.activeElement.matches('input')"), "Typing cannot start at once"
     s.page.keyboard.type("example/tide")
@@ -118,13 +148,16 @@ def repository(s):
     s.see("Choose what your agent may read")
     s.press("Select all", "Review the exact text")
     share(s, "Share and open Claude Code")
-    s.see("for example/tide", 20)
+    answer(s)
+    name = "Example/tide" if s.real else "example/tide"
+    s.see(f"for {name}", 20)
     s.press("Go to Home")
-    s.row()
+    s.see(name)
+    s.page.locator(".row[data-id]", has_text=name).first.locator(".row-title").focus()
     s.key("s")
     s.see("Saved")
     s.open("/library/saved")
-    s.see("example/tide")
+    s.see(name)
 
 
 @check("Set a schedule, start it and turn it off", "/schedule")
@@ -270,7 +303,7 @@ def quick(s):
         assert took < 200, f"{name} took {took:.0f} ms"
 
 
-@check("Connect Codex on the way to sharing, and come back to the same text", "/projects/{rivet}", waits="Slice 8")
+@check("Connect Codex on the way to sharing, and come back to the same text", "/projects/{rivet}", waits="Slice 3")
 def connect_agent(s):
     s.press("Get ideas")
     s.see("Read Rivet again")
@@ -292,7 +325,7 @@ def connect_agent(s):
     assert not s.page.locator("[data-keep='allow']").is_checked(), "The result was allowed by itself"
     share(s, "Share and copy the command")
     s.see("Start Codex")
-    s.see("Codex is working", 15)
+    answer(s, "Codex")
     s.see("for Rivet", 15)
 
 

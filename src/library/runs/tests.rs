@@ -51,6 +51,33 @@ fn refusal(result: Result<Recorded>) -> Refusal {
         .clone()
 }
 
+fn open_run(project: &str) -> Run {
+    Run {
+        id: "r1".into(),
+        target: Target {
+            kind: TargetKind::Project,
+            id: project.into(),
+            name: "example/tide".into(),
+        },
+        agent: Agent::Claude,
+        allow_result: false,
+        state: RunState::Waiting,
+        started: 100,
+        expires: 700,
+        read_at: None,
+        ended: None,
+        client: None,
+        asking: None,
+        bytes: 12,
+        items: vec!["README.md#1".into()],
+        question: None,
+        refused: None,
+        late: false,
+        result: None,
+        start: None,
+    }
+}
+
 #[test]
 fn one_run_gives_separate_ideas_and_accepts_only_the_same_result_again() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -168,30 +195,7 @@ fn only_one_run_is_open_and_a_restart_interrupts_it() -> Result<()> {
     let Source::Project(input) = project(&mut db, None)?.source else {
         unreachable!()
     };
-    let mut run = Run {
-        id: "r1".into(),
-        target: Target {
-            kind: TargetKind::Project,
-            id: input.id,
-            name: "example/tide".into(),
-        },
-        agent: Agent::Claude,
-        allow_result: false,
-        state: RunState::Waiting,
-        started: 100,
-        expires: 700,
-        read_at: None,
-        ended: None,
-        client: None,
-        asking: None,
-        bytes: 12,
-        items: vec!["README.md#1".into()],
-        question: None,
-        refused: None,
-        late: false,
-        result: None,
-        start: None,
-    };
+    let mut run = open_run(&input.id);
     db.save_run(&run)?;
     assert_eq!(db.open_run()?.as_ref(), Some(&run));
     let second = Run {
@@ -233,6 +237,65 @@ fn only_one_run_is_open_and_a_restart_interrupts_it() -> Result<()> {
         json!({"kind":"ideas", "ideas":[], "same":true})
     );
     assert!(last.get("start").is_none());
+    Ok(())
+}
+
+#[test]
+fn a_result_that_was_saved_just_before_a_crash_still_belongs_to_its_run() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Library::open(dir.path())?;
+    let review = project(&mut db, None)?;
+    let Source::Project(input) = &review.source else {
+        unreachable!()
+    };
+    let now = i64::try_from(
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)?
+            .as_secs(),
+    )?;
+    let mut run = open_run(&input.id);
+    run.allow_result = true;
+    run.state = RunState::Working;
+    run.read_at = Some(now - 1);
+    db.save_run(&run)?;
+    db.record_run(&review, Agent::Claude, 14, ideas(&[idea("One")]), || Ok(()))?;
+    db.recover(now + 5)?;
+    let done = db.run("r1")?.unwrap();
+    assert_eq!((done.state, done.ended), (RunState::Done, Some(now + 5)));
+    let Found::Ideas { ideas } = done.result.unwrap().found else {
+        panic!("Expected ideas");
+    };
+    assert!(ideas[0].id.is_some());
+
+    // A result from before this reading, or from the same second, is not its result. Without permission there is none.
+    let recorded: i64 = db.db.query_row(
+        "SELECT unixepoch(recorded_at) FROM local_results",
+        [],
+        |r| r.get(0),
+    )?;
+    for (id, read_at, allow_result) in [
+        ("r2", now + 9, true),
+        ("r3", recorded, true),
+        ("r4", now - 1, false),
+    ] {
+        run.id = id.into();
+        (run.read_at, run.allow_result) = (Some(read_at), allow_result);
+        db.save_run(&run)?;
+        db.recover(now + 20)?;
+        let ended = db.run(id)?.unwrap();
+        assert_eq!((ended.state, ended.result), (RunState::Interrupted, None));
+    }
+
+    // The record of a removed run is never written again.
+    db.db.execute("DELETE FROM agent_runs", [])?;
+    assert!(!db.update_run(&run)?);
+    assert!(!db.read_run(&run, &review.source)?);
+    let rows: i64 = db.db.query_row(
+        "SELECT (SELECT count(*) FROM agent_runs) + (SELECT count(*) FROM shared_items)",
+        [],
+        |r| r.get(0),
+    )?;
+    assert_eq!(rows, 0);
     Ok(())
 }
 

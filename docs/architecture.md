@@ -81,6 +81,20 @@ Use a standalone project on a trusted local filesystem. Both resolvers refuse li
 
 Version 4 adds `github_links` and migrates results in a transaction. Repository ID, not name or commit, determines project identity. A rename keeps the ID when reviewed under its new name. A replacement gets its own project. Store the latest link separately from each result's original repository ID, name and commit.
 
+## Agent runs
+
+An agent starts [`needhound mcp`](../src/agent/bridge.rs) itself. This MCP server has two tools, `read_context` and `submit_result`, holds no text and writes nothing. It asks the background app over `~/.needhound/agent.sock`. The folder and the [socket](../src/agent/door.rs) must be private, and [both ends check](../src/agent/peer.rs) that the other process runs as the same user. NeedHound knows a program by its connection. A program names itself, so its name is shown, but it proves nothing.
+
+`PUT /api/runs` writes the [exact text](../src/web/runs/text.rs) and returns it with a one-use ID. Nothing can read it. `POST` opens the run, one at a time. The [desk](../src/web/runs/desk.rs) holds every rule about access:
+
+- The first program with the name of the chosen agent claims the review. Any other name waits until the person allows it, and the answer counts only for the name they saw. Nobody else can read the review after that.
+- The library records who read the text and when before the text leaves. If it cannot, the text stays.
+- The agent gets the shown text byte for byte. Only a review ID, the permission for a result and the time left are added before it.
+- A result needs its own permission. The permission, the time, the reader and the open connection are checked again inside the transaction, just before the commit.
+- A run ends after ten minutes without a reader, fifteen minutes after the first read, on **Stop**, when the reader closes, or when its project, search, idea or decision changes. A restart marks it as interrupted and never sends the text again.
+
+The library keeps the size, the item names, your question and the outcome of a run, never the text.
+
 ## Read and share boundaries
 
 1. The local process confirms the chosen root and identity. Check that each file is still inside the root when opening it. Limit reads to approved regular files with a size cap. Skip links, junctions, nested repositories, ignored files, dependencies, credentials and `.env*` files. Run no hooks, scripts or project commands.
@@ -164,7 +178,7 @@ uv run --with playwright==1.66.0 tests/design.py check
 uv run --with playwright==1.66.0 tests/desktop.py
 uv run --with playwright==1.66.0 tests/settings.py target/screenshots
 uv run --with playwright==1.66.0 tests/agents.py target/screenshots
-uv run --with playwright==1.66.0 tests/clients.py
+uv run --with playwright==1.66.0 tests/setup_clients.py CLAUDE CODEX
 uv run --with playwright==1.66.0 tests/folder_reviews.py target/screenshots
 uv run --with playwright==1.66.0 tests/public_reviews.py target/screenshots
 uv run --with playwright==1.66.0 tests/schedules.py target/screenshots
@@ -172,7 +186,7 @@ uv run --with playwright==1.66.0 tests/breaks.py
 uv run --with playwright==1.66.0 tests/flows.py
 ```
 
-[shell.py](../tests/shell.py) opens every address at five sizes and checks that opening one writes and contacts nothing. It also stops and restarts the service under an open page. [desktop.py](../tests/desktop.py) uses the built program with a recording opener. [settings.py](../tests/settings.py) goes from the first start through the example and Settings, quits and starts again. [agents.py](../tests/agents.py) reaches every state of the agent setup with [stand-in programs](../tests/fake_agents.py). [clients.py](../tests/clients.py) installs the real Claude Code and Codex with npm in a temporary folder and connects them, signed out, in an empty home folder. [folder_reviews.py](../tests/folder_reviews.py), [public_reviews.py](../tests/public_reviews.py) and [schedules.py](../tests/schedules.py) go through the consent steps on synthetic sources.
+[shell.py](../tests/shell.py) opens every address at five sizes and checks that opening one writes and contacts nothing. It also stops and restarts the service under an open page. [desktop.py](../tests/desktop.py) uses the built program with a recording opener. [settings.py](../tests/settings.py) goes from the first start through the example and Settings, quits and starts again. [agents.py](../tests/agents.py) reaches every state of the agent setup with [stand-in programs](../tests/fake_agents.py). [setup_clients.py](../tests/setup_clients.py) does the setup with the real Claude Code and Codex, signed out, in an empty home folder. [folder_reviews.py](../tests/folder_reviews.py), [public_reviews.py](../tests/public_reviews.py) and [schedules.py](../tests/schedules.py) go through the consent steps on synthetic sources.
 
 [breaks.py](../tests/breaks.py) tries to break the pages with double clicks, held keys, late clicks and slow or failed answers. **The protections it checks are part of consent.** [flows.py](../tests/flows.py) goes through the main paths. Both run the same steps against the JavaScript server and the real routes. [stage.py](../tests/stage.py) explains the options, and how a check says that it waits for an unfinished part.
 

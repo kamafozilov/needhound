@@ -70,6 +70,7 @@ struct App {
     store: Mutex<Library>,
     live: Arc<Live>,
     reads: read::Reads,
+    runs: runs::Runs,
     schedules: schedules::Schedules,
     select: Box<Selector>,
     fetch: Box<Fetch>,
@@ -130,6 +131,7 @@ pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Rou
         store: Mutex::new(library),
         live: Arc::default(),
         reads: read::Reads::default(),
+        runs: runs::Runs::new(),
         schedules: schedules::Schedules::new(),
         select: outside.select,
         fetch: outside.fetch,
@@ -137,6 +139,7 @@ pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Rou
         clock: outside.clock,
     });
     lock(&app.store).recover(app.now())?;
+    runs::start(&app)?;
     let api = [
         activity::routes,
         agents::routes,

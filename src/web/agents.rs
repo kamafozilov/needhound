@@ -172,7 +172,6 @@ impl Desk {
                     Some(Entry::Ours { program, off }) => Some((self.matches(program), *off)),
                     _ => None,
                 };
-                let seen: Option<Value> = db.setting(&format!("seen_{}", client.key()))?;
                 Ok(json!({
                     "agent":client.key(), "found":facts.found, "version":facts.version,
                     "signed_in":facts.signed_in, "method":facts.method,
@@ -180,7 +179,7 @@ impl Desk {
                     "taken":facts.entry == Some(Entry::Taken),
                     "command_matches":own.map(|(matches, _)| matches),
                     "off":own.is_some_and(|(_, off)| off),
-                    "seen":seen, "checked":facts.checked,
+                    "seen":db.seen(client.agent)?, "checked":facts.checked,
                     "problem":problems.get(client.key()),
                     "commands":{
                         "add":self.add_command(client), "remove":client.command(client.remove),

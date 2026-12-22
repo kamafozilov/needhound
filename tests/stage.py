@@ -41,9 +41,11 @@ WAIT = 10
 SCREEN = "#top, #main, #notices, dialog[open]"
 CACHE = "3a7bcc4f8c2fa376c6b5291233a1d699"
 
-# Slow, failed and missing answers, the same way for both servers.
+# Slow, failed and missing answers, the same way for both servers. The browser's own question about opening Claude Code
+# stays away, because the page gets no click before a person answers it.
 NETWORK = """
 {
+  globalThis.navigation?.addEventListener('navigate', event => { if (event.destination.url.startsWith('claude-cli:') && event.cancelable) event.preventDefault() })
   const real = fetch.bind(globalThis)
   let server = real
   globalThis.network = { delay: 0, down: false, faults: [] }
@@ -235,10 +237,11 @@ def folders(home, data):
         (folder / "package.json").write_text(json.dumps({"name": name.lower(), "scripts": {"test": "jest"}}))
 
 
-def programs(home):
-    """Claude Code and Codex as the mock has them: only Claude Code knows NeedHound."""
+def programs(home, new=False):
+    """Claude Code and Codex as the mock has them: only Claude Code knows NeedHound. For a new person, neither does."""
     install(home)
-    change(home, "claude", entry={"command": fixture_binary(), "args": ["mcp"]})
+    if not new:
+        change(home, "claude", entry={"command": fixture_binary(), "args": ["mcp"]})
 
 
 def send(url, method, path, body):
@@ -300,8 +303,8 @@ def app(home, empty):
     for name in ("offset", "requests"):
         (home / name).unlink(missing_ok=True)
     if not empty:
-        shutil.copytree(home / "library", library)
-    programs(home)
+        shutil.copytree(home / "library", library, ignore=shutil.ignore_patterns("agent.sock"))
+    programs(home, empty)
     with fixture(home) as url:
         if not empty:
             read(url, home / "code/Rivet", ["README.md", "package.json"])

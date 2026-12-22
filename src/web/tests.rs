@@ -17,6 +17,7 @@ mod background;
 mod browsing;
 mod discover;
 mod fixture;
+mod runs;
 mod schedules;
 mod sources;
 
@@ -288,7 +289,6 @@ fn parts_that_later_slices_build_say_so() -> Result<()> {
     let app = Fixture::new(Library::open(dir.path())?)?;
     for (method, path) in [
         ("GET", "/api/activity"),
-        ("PUT", "/api/runs"),
         ("PUT", "/api/removal"),
         ("PUT", "/api/projects/x/read"),
         ("POST", "/api/public/discover/x/stop"),

@@ -1,6 +1,7 @@
 """Connect Claude Code and Codex with stand-in programs, in the real app: python3 tests/agents.py OUTPUT [firefox webkit]
 
-Every state of S55 is reached the way a person reaches it. clients.py does the setup with the two real programs.
+Every state of S55 is reached the way a person reaches it. setup_clients.py does the setup with the two
+real programs.
 """
 
 import json
