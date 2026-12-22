@@ -32,8 +32,10 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 import design
+from agent import Agent
+from audit import audit, axe
 from fake_agents import change, install
-from fixture import chromium, fixture, fixture_binary, tab
+from fixture import chromium, crash, fixture, fixture_binary, tab
 
 # The app drops a second press in the same place within 500 ms. A person who means the second press waits longer.
 MEANT = 520
@@ -77,7 +79,7 @@ class Stage:
     def __init__(self, page, url, home=None):
         self.page, self.url, self.home, self.real = page, url, home, home is not None
         self.unfinished = False
-        self.others = []
+        self.agents = []
         page.set_default_timeout(WAIT * 1000)
         page.on("response", self.answered)
 
@@ -98,8 +100,11 @@ class Stage:
             self.page.locator(".design-bar").wait_for()
 
     def go(self, address):
-        """Open an address in the same page, so that what the page keeps in memory stays."""
+        """Open an address in the same page, so that what the page keeps in memory stays. It ends when the new screen is there."""
+        ready = "document.getElementById('main').dataset.ready"
+        before = self.page.evaluate(ready)
         self.page.evaluate("to => import('/assets/js/router.js').then(m => m.go(to))", address)
+        self.page.wait_for_function(f"before => {ready} !== before", arg=before)
 
     def state(self, name):
         """Open a drawn state. When its part is built, replace this with the steps that lead there."""
@@ -188,6 +193,34 @@ class Stage:
 
     def titles(self):
         return self.page.locator(IDEAS).all_inner_texts()
+
+    # The agent: the real bridge with a scripted client. The mock plays one by itself
+
+    def agent(self, name="claude-code", version="2.1.354"):
+        self.agents.append(Agent(self.home, name, version))
+        return self.agents[-1]
+
+    def restart(self):
+        """The real server crashes and starts again. The open page belongs to the last start."""
+        crash(self.home, self.url)
+
+    # Pictures
+
+    def shot(self, name, sizes=((1440, 900), (1024, 768), (720, 900))):
+        """Look at the screen for mistakes in both themes. SCREENS names a folder that keeps a picture of each."""
+        folder, engine = os.environ.get("SCREENS"), self.engine
+        old = self.page.viewport_size
+        for width, height in sizes if engine == "chromium" else sizes[:1]:
+            self.page.set_viewport_size({"width": width, "height": height})
+            for theme in ("light", "dark"):
+                self.page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+                self.rest(60)
+                audit(self.page)
+                if folder and engine == "chromium":
+                    Path(folder).mkdir(parents=True, exist_ok=True)
+                    self.page.screenshot(path=f"{folder}/{name}-{width}-{theme}.png")
+        self.page.emulate_media(color_scheme="light")
+        self.page.set_viewport_size(old)
 
     # What NeedHound knows, from the routes that both servers have
 
@@ -375,10 +408,10 @@ def app(home, name):
 CHECKS = []
 
 
-def check(title, at="/", *, waits=None, mock_only=False, empty=False, many=False, alone=False, init=None):
+def check(title, at="/", *, waits=None, mock_only=False, real_only=False, empty=False, many=False, alone=False, init=None):
     """Add a check. {rivet} in the address becomes the ID of that project. many opens the library with 300 ideas."""
     def add(body):
-        CHECKS.append(dict(title=title, at=at, waits=waits, mock_only=mock_only, empty=empty, many=many, alone=alone,
+        CHECKS.append(dict(title=title, at=at, waits=waits, mock_only=mock_only, real_only=real_only, empty=empty, many=many, alone=alone,
                            init=init, body=body))
         return body
     return add
@@ -401,6 +434,9 @@ def perform(one, browser, home):
             if home and one["waits"] and (stage.unfinished or isinstance(error, Unfinished)):
                 return one["waits"]
             raise
+        finally:
+            for agent in stage.agents:
+                agent.process.kill()
     assert not (home and one["waits"]), f"This works now. Remove waits={one['waits']!r}"
     return None
 
@@ -430,7 +466,7 @@ def work(server, engine, checks, data):
 
 def share(server, engine, start, step, alone, only, data):
     checks = [one for one in CHECKS
-              if one["alone"] == alone and only in one["title"] and not (one["mock_only"] and server == "app")]
+              if one["alone"] == alone and only in one["title"] and not one["real_only" if server == "design" else "mock_only"]]
     return work(server, engine, checks[start::step], data)
 
 
@@ -441,9 +477,11 @@ def main(module, servers=("design", "app")):
     options = options.parse_args()
     servers = [one for one in servers if one in options.where] or list(servers)
     engines = [one for one in ("chromium", "firefox", "webkit") if one in options.where] or ["chromium"]
+    servers = [server for server in servers if any(not one["real_only" if server == "design" else "mock_only"] for one in CHECKS)]
     data = None
     if "app" in servers:
         fixture_binary()
+        axe()
         data = records()
     workers, lines = os.cpu_count(), []
     with ProcessPoolExecutor(workers, get_context("spawn")) as pool:

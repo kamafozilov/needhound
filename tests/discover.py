@@ -158,7 +158,7 @@ def ask(s, agent, reply, question=None):
         s.press("Share and copy the prompt")
         s.see("Start your agent")
         reading = pool.submit(agent.read)
-        s.see("Another program wants to read this")
+        s.see("A program wants to read this")
         assert not reading.done(), "It read the text before the person allowed it"
         s.rest(800)
         s.press("Let it read")

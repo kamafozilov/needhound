@@ -1,7 +1,7 @@
 """Try to break the app: held keys, double clicks, slow answers, late clicks, failed saves and wrong addresses.
 
 The protections in main.js, ui.js, run.js and schedule.js are consent rules. These checks keep them.
-stage.py explains how to run them.
+stage.py explains how to run them. The checks of a run that need the mock have a twin for the real server in runs.py.
 """
 
 from playwright.sync_api import expect
@@ -189,7 +189,7 @@ def save_twice(s):
     assert [one["state"] for one in history(s)] == ["saved"], history(s)
 
 
-@check("A late click never lets another program read", waits="Slice 8")
+@check("A late click never lets another program read", mock_only=True)
 def late_click(s):
     s.state("S52.1")
     s.mock("d => { d.run.asking = { name: 'strange-client', version: '1.0' }; d.version++ }")
@@ -202,6 +202,21 @@ def late_click(s):
     s.press("Let it read")
     assert s.get("/state")["run"]["state"] == "working"
     s.see("strange-client is working")
+
+
+@check("An agent that cannot start NeedHound is not offered", mock_only=True)
+def agent_cannot_start(s):
+    s.state("S51.1")
+    s.see("Share without a result")
+    check_now = "import('/assets/js/state.js').then(m => m.check())"
+    for problem in ("off: true", "command_matches: false", "added: false"):
+        s.mock(f"d => {{ d.good ??= {{ ...d.agents[0], off: false }}; Object.assign(d.agents[0], d.good, {{ {problem} }}); d.version++ }}")
+        s.page.evaluate(check_now)
+        s.see("Connect Claude Code first")
+        s.absent("Share without a result")
+        s.mock("d => { Object.assign(d.agents[0], d.good); d.version++ }")
+        s.page.evaluate(check_now)
+        s.see("Share without a result")
 
 
 @check("Try again works wherever a decision failed", f"/ideas/{CACHE}")
@@ -296,7 +311,7 @@ def broken_address(s):
     s.see("There is nothing at this address")
 
 
-@check("Nothing read means nothing shared", waits="Slice 8")
+@check("Nothing read means nothing shared", mock_only=True)
 def never_read(s):
     s.state("S71.3")
     s.see("The text was never shared")
@@ -304,14 +319,14 @@ def never_read(s):
     s.absent("You shared")
 
 
-@check("Nothing read yet", waits="Slice 8")
+@check("Nothing read yet", mock_only=True)
 def not_read_yet(s):
     s.state("S52.1")
     s.see("You allowed this text")
     s.absent("You shared")
 
 
-@check("Block sharing while a run is open", waits="Slice 8")
+@check("Block sharing while a run is open", mock_only=True)
 def block_sharing(s):
     s.state("S61.4")
     s.press("Stop the run and block sharing")
@@ -346,7 +361,7 @@ def mac_copy(s):
     s.see("Press Command+C")
 
 
-@check("Result off is said at the switch", waits="Slice 8")
+@check("Result off is said at the switch", mock_only=True)
 def result_off(s):
     s.state("S51.1")
     s.see("No idea can come back to NeedHound")

@@ -43,25 +43,39 @@ def fixture_binary():
     return path
 
 
-@contextmanager
-def fixture(home, port=0):
-    server = subprocess.Popen(
+RUNNING = {}
+
+
+def launch(home, port=0):
+    server = RUNNING[home] = subprocess.Popen(
         [fixture_binary(), "--ignored", "--exact", "web::tests::fixture::serve", "--nocapture"],
         env={"HOME": str(home), "NEEDHOUND_FIXTURE": str(home), "NEEDHOUND_FIXTURE_PORT": str(port),
              "PATH": str(home / "bin")},
         cwd=home, stdout=subprocess.PIPE, text=True,
     )
     (home / "pid").write_text(str(server.pid))
+    for line in server.stdout:
+        if match := re.search(r"http://127\.0\.0\.1:\d+", line):
+            return match.group()
+    raise RuntimeError("The fixture did not start")
+
+
+def crash(home, url):
+    """Kill the server in the middle of its work and start it again at the same address."""
+    RUNNING[home].kill()
+    RUNNING[home].wait(timeout=5)
+    assert launch(home, url.rpartition(":")[2]) == url
+
+
+@contextmanager
+def fixture(home, port=0):
     try:
-        for line in server.stdout:
-            if match := re.search(r"http://127\.0\.0\.1:\d+", line):
-                break
-        else:
-            raise RuntimeError("The fixture did not start")
-        yield match.group()
+        yield launch(home, port)
     finally:
-        server.terminate()
-        server.wait(timeout=5)
+        # A check can kill the server and start another one in the same folder.
+        if server := RUNNING.pop(home, None):
+            server.terminate()
+            server.wait(timeout=5)
 
 
 @contextmanager

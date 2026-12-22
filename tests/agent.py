@@ -147,9 +147,25 @@ def until(what, check):
 
 
 def idea(title, item):
-    return {"type": "improvement", "title": title, "audience": "New users", "trigger": "The README is short.",
-            "proposal": "Give new users a first command.", "alternative": "Help command",
-            "existing_capability": "Shows options.", "gap": "No example.", "evidence_ids": [item]}
+    return {"type": "improvement", "title": title, "audience": "People who publish releases",
+            "trigger": "Three releases went out without notes this autumn.", "need_line": "Three releases had no notes",
+            "proposal": "Stop a release when its notes are missing.", "gap": "Nothing checks the notes before a release.",
+            "gap_line": "Nothing checks the notes first", "existing_capability": "It reminds people to look.",
+            "alternative": "Release checklist", "evidence_ids": [item]}
+
+
+def ideas(review, *titles):
+    return {"kind": "ideas", "ideas": [idea(title, review["evidence"][0]["id"]) for title in titles]}
+
+
+def candidate(review):
+    one, two = review["reports"][:2]
+    return {"kind": "candidate", "title": "Preview a retry schedule", "audience": "Teams that receive webhooks",
+            "need": "Two teams cannot see when a retry comes.", "proposal": "Show the next attempts.",
+            "alternative": "Relaybin", "existing_capability": "It replays recorded events.",
+            "gap": "It does not show the schedule.",
+            "reports": [{"id": report["id"], "quote": report["excerpt"][:60].strip()} for report in (one, two)],
+            "comparison": {"id": two["id"], "quote": two["excerpt"][-60:].strip()}}
 
 
 def refused(answer, words):

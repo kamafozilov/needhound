@@ -6,6 +6,7 @@ import { trouble, answers } from './api.js'
 import { store, changes, refresh, poll } from './state.js'
 import { left, now, count } from './format.js'
 import { recent } from './draft.js'
+import { AGENTS } from './gates.js'
 import * as home from './views/home.js'
 import * as idea from './views/idea.js'
 import * as updates from './views/updates.js'
@@ -53,7 +54,7 @@ const drawTop = () => {
   const many = (total, text) => total > 0 && [h('span.dotnum', { 'aria-hidden': 'true' }, String(total)), h('span.sr', `, ${text}`)]
   const open = () => { menu = !menu; drawTop(); if (menu) top.querySelector('.menu a')?.focus() }
   const list = menu && h('div.menu', { id: 'project-menu' }, (linked ?? []).map(item => h('a', { href: `/projects/${item.id}` }, badge({ mark: item.mark, off: item.state === 'disconnected' }), h('span.clip', item.name), h('span.push-end', item.ideas ? count(item.ideas, 'idea') : 'No ideas'))), linked?.length ? h('hr') : null, h('a', { href: '/projects' }, icon('folder'), 'All projects'), h('a', { href: '/add' }, icon('plus'), 'Add a project'))
-  const active = state?.run && !state.run.ended && state.run, agent = { claude: 'Claude Code', codex: 'Codex', other: 'Agent' }[active?.agent]
+  const active = state?.run && !state.run.ended && state.run, agent = active && called(active)
   put(top, h('a.brand', { href: '/', 'aria-label': 'NeedHound, Home', 'data-keep': 'brand' }, hound(), h('span', 'NeedHound')),
     h('nav', { 'aria-label': 'Main' }, h('ul',
       h('li', tab('Home', '/', 'home', many(waits, count(waits, 'result') + ' to compare'))),
@@ -63,21 +64,24 @@ const drawTop = () => {
       h('li', tab('Schedule', '/schedule', 'schedule', [state?.runner.active && [h('span.live', { title: 'Schedules are running' }), h('span.sr', ', running')], many(pending, count(pending, 'read') + ' to review')])),
       h('li', tab('Activity', '/activity', 'activity')))),
     h('div.push',
-      active && h('a.run-pill', { href: `/runs/${active.id}`, 'data-keep': 'top-run' }, icon('terminal', 18), h('span.who', active.state === 'working' ? `${agent} is working` : `Waiting for ${agent}`), h('span.nums', { 'data-until': active.expires, 'aria-label': 'Time left' }, left(active.expires - now()))),
+      active && h('a.run-pill', { href: `/runs/${active.id}`, 'data-keep': 'top-run' }, icon('terminal', 18), h('span.who', active.state === 'working' ? `${agent} is working` : `Waiting for ${agent.replace('Your', 'your')}`), h('span.nums', { 'data-until': active.expires, 'aria-label': 'Time left' }, left(active.expires - now()))),
       h('button.finder', { type: 'button', onclick: () => search(ctx), 'aria-keyshortcuts': 'Control+K Meta+K', 'data-keep': 'top-search' }, icon('search', 18), h('span', 'Search'), h('kbd', { 'aria-hidden': 'true' }, MAC ? '⌘ K' : 'Ctrl K')),
       h('a.btn.icon', { href: '/settings', 'aria-label': 'Settings', title: 'Settings', 'aria-current': section === 'settings' ? 'page' : null, 'data-keep': 'top-settings' }, icon('settings', 22))))
   if (keep) [...top.querySelectorAll('[data-keep]')].find(node => node.dataset.keep === keep)?.focus()
 }
 const shut = () => { if (menu) { menu = false; drawTop() } }
 document.addEventListener('click', event => { if (menu && !event.target.closest('.menu, .more')) shut() })
-changes.addEventListener('state', () => { document.documentElement.dataset.theme = store.state.settings.theme; lastRun = store.state.run?.id ?? lastRun; drawTop(); poll() })
-changes.addEventListener('version', async event => {
-  const result = store.state.run === null && lastRun && store.state.last_run
-  if (ctx?.changed) await ctx.changed(event.detail)
-  if (result && result.id === lastRun && result.result && !here().pathname.startsWith('/runs/')) notice(arrived(result), { action: ['Show', () => go(`/runs/${result.id}`)] })
-  lastRun = store.state.run?.id ?? null
-})
-const arrived = run => `${{ claude: 'Claude Code', codex: 'Codex' }[run.agent] ?? 'Your agent'} returned ${run.result.kind === 'ideas' ? count(run.result.ideas.length, 'idea') : 'a result'} for ${run.target.name}.`
+changes.addEventListener('state', () => { document.documentElement.dataset.theme = store.state.settings.theme; drawTop(); poll(); announceRun() })
+changes.addEventListener('version', event => ctx?.changed?.(event.detail))
+// Any request for the state can be the one that sees the end of a run, also while another screen opens.
+const announceRun = () => {
+  const { run, last_run: last } = store.state, ended = !run && lastRun
+  lastRun = run?.id ?? null
+  if (ended && last?.id === ended && last.result && !here().pathname.startsWith('/runs/')) notice(arrived(last), { action: ['Show', () => go(`/runs/${last.id}`)] })
+}
+// A known name only if that program is the one that reads. The run itself shows any other name.
+const called = run => run.client?.matches === false ? 'Your agent' : AGENTS[run.agent]
+const arrived = run => `${called(run)} returned ${run.result.kind === 'ideas' ? count(run.result.ideas.length, 'idea') : 'a result'} for ${run.target.name}.`
 
 // Times that count down are changed in place, once a second.
 setInterval(() => { for (const node of document.querySelectorAll('[data-until]')) { const text = left(Number(node.dataset.until) - now()); if (node.textContent !== text) { node.textContent = text; if (text === '0:00') changes.dispatchEvent(new Event('expired')) } } }, 500)

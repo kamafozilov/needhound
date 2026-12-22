@@ -24,3 +24,5 @@
 .plain > .run-record { margin-top: var(--s6); padding-top: var(--s5); border-top: 1.5px solid var(--line); }
 .run-map .rows { margin-bottom: var(--s6); }
 @media (max-width: 899px) { .clock strong { font-size: 44px; } .run-foot { display: block; } .run-foot .run-record { margin-top: var(--s5); } }
+.run-wait .entry { grid-template-columns: minmax(0, 1fr) auto; } .run-wait .entry-title { font-size: var(--t2); }
+.plain > .run-wait { margin-top: var(--s5); } .run-foot > .run-wait { flex: 1 1 420px; }
