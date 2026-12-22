@@ -13,6 +13,26 @@ import home_records
 from fixture import BINARY, SIZES, chromium, fits, tab
 
 
+def check_candidate(page, url):
+    """Only the person's own check turns a candidate into an idea."""
+    page.goto(url)
+    expect(page.locator(".row[data-id]")).to_have_count(2)
+    page.goto(url + "/discover")
+    page.get_by_role("link", name="Replay test", exact=True).click()
+    page.get_by_role("link", name="Preview a replay").click()
+    page.get_by_label("The gap is real").check()
+    for text in ("The reports come from different people.", "They describe the same need.",
+                 "The existing solution still does not cover it."):
+        page.get_by_label(text).check()
+    page.get_by_label("What did you check?").fill("Relay 2 manual")
+    page.get_by_label("What did you find?").fill("There is no preview.")
+    page.get_by_role("button", name="Save my check", exact=True).click()
+    expect(page.get_by_text("Your check is saved. This is now an idea on Home.").first).to_be_visible()
+    page.goto(url)
+    expect(page.locator(".row[data-id]")).to_have_count(3)
+    expect(page.get_by_role("link", name="Preview a replay")).to_be_visible()
+
+
 def check(browser, home, size):
     for name in ("open", "xdg-open"):
         stub = home / name
@@ -56,13 +76,16 @@ def check(browser, home, size):
             page.goto(url + "/library/saved")
             for title in ("Fix frequent CI cache misses", "Give contributors a standard test command"):
                 expect(page.get_by_role("link", name=title)).to_be_visible()
+            with closing(sqlite3.connect(home / ".needhound" / "needhound.sqlite3")) as db, db:
+                home_records.candidate(db)
+            check_candidate(page, url)
             page.goto(url + "/settings")
             page.get_by_role("button", name="Quit", exact=True).click()
             page.get_by_role("dialog").get_by_role("button", name="Quit", exact=True).click()
             expect(page.get_by_role("heading", name="NeedHound has stopped")).to_be_visible()
             page.wait_for_timeout(1000)
         assert "stopped" in cli("status")
-        print(f"{size[0]}x{size[1]}: first start, decision, restart, Library and Quit passed")
+        print(f"{size[0]}x{size[1]}: first start, decision, restart, Library, a checked candidate and Quit passed")
     finally:
         cli("stop")
 

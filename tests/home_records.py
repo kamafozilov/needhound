@@ -84,6 +84,14 @@ def short(db):
         db.execute("INSERT INTO decisions VALUES (?, 1, ?, ?)", (key, state, date(12)))
 
 
+def candidate(db):
+    """The only Discover result, as an agent returned it. Nobody has checked it yet."""
+    db.execute("DELETE FROM discover_analyses")
+    discover(db, "replay", 6, "Replay test", ("Team A sends live events by mistake.", "Team B cannot see a replay first."),
+             "Preview a replay", "Relay", "Shows headers.", "No preview.")
+    db.execute("UPDATE discover_analyses SET assessment=NULL, assessed=NULL, idea_id=NULL WHERE reference='replay'")
+
+
 def busy(db):
     for key, day, count, title in [
         ("delta", 1, 8, "Track dependency totals"),

@@ -53,7 +53,8 @@
 .report .pick { margin-top: 4px; }
 .results-water { position: relative; z-index: 2; }
 .results-far { z-index: 2; padding: var(--s5) var(--edge-x) var(--s7) 24px; }
-.tray { display: grid; gap: var(--s4); position: sticky; top: var(--s5); }
+.results-side { display: grid; gap: var(--s4); position: sticky; top: var(--s5); }
+.tray { display: grid; gap: var(--s4); }
 .slots { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
 .slots li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 4px 6px 4px 14px; border: 1.5px dashed var(--edge); border-radius: var(--radius); color: var(--faint); }
 .slots .is-extra { border-color: var(--line); }
@@ -70,8 +71,9 @@
 @media (max-width: 899px) {
   .results { --at: 100%; --wide: 0px; background: var(--near); } .results > .river { display: none; }
   .results-grid { display: flex; flex-direction: column; } .leads { padding-right: var(--edge-x); } .leads ol { margin: 0; } .tip { grid-template-columns: 24px minmax(0, 1fr); } .lead-trail { display: none; } .tip.tip + .tip::before { right: 0; }
-  .results-water { display: none; } .results-far { position: sticky; bottom: 0; background: var(--far); border-top: 1.5px solid var(--ink); padding: var(--s4) var(--edge-x); }
-  .tray { position: static; gap: var(--s3); } .tray > p, .slots .is-extra:not(.is-full) { display: none; } .slots { grid-template-columns: repeat(2, minmax(0, 1fr)); } .slots:has(.is-extra.is-full) { grid-template-columns: repeat(3, minmax(0, 1fr)); } .led { display: none; }
+  .results-water { display: none; } .results-far, .results-side { display: contents; } .results-side > .led { margin: 0; padding: var(--s5) var(--edge-x) var(--s6); background: var(--far); }
+  .results-side > .tray { order: 1; position: sticky; bottom: 0; z-index: 2; background: var(--far); border-top: 1.5px solid var(--ink); padding: var(--s4) var(--edge-x); }
+  .tray { gap: var(--s3); } .tray:has(.slots) > p, .slots .is-extra:not(.is-full) { display: none; } .slots { grid-template-columns: repeat(2, minmax(0, 1fr)); } .slots:has(.is-extra.is-full) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .discover { --at: 46%; --wide: 12%; } .how { padding-left: 16px; } .discover .row-need { max-width: 100%; flex: 1; } .discover .row .trail, .discover .row-near .stop { display: none; } .discover .no-idea { padding-left: 12px; }
   .topic-head .row-btns { margin-left: 0; }
 }
