@@ -29,7 +29,7 @@ class App:
         return self.page.get_by_role("heading", level=1, name=name)
 
     def plan(self, name):
-        return self.page.locator(".plan:not(.plan-head)").filter(has=self.page.get_by_role("link", name=name, exact=True))
+        return self.main.get_by_role("listitem").filter(has=self.page.get_by_role("link", name=name, exact=True))
 
     def shot(self, name):
         fits(self.page)
@@ -51,7 +51,7 @@ class App:
         self.page.get_by_label("Topic").fill(TOPIC)
         self.button("Review the search").click()
         self.button("Search once").click()
-        expect(self.page.locator(".tip")).to_have_count(5)
+        expect(self.main).to_contain_text("5 separate reports")
 
     def read_repository(self):
         self.open("/add/github")
@@ -82,7 +82,7 @@ class App:
         expect(runner).to_be_checked(checked=not on)
         runner.click()
         # The box changes at once. The text changes when NeedHound has answered.
-        answered = expect(self.page.locator(".runner"))
+        answered = expect(self.main)
         (answered.not_to_contain_text if on else answered.to_contain_text)("Schedules are off")
         expect(runner).to_be_checked(checked=on)
 
@@ -185,7 +185,7 @@ def sources(browser, output, size):
                 app.button("Keep in Discover").click()
                 expect(page.get_by_text("result changed in another window")).to_be_visible()
                 other.button("Keep in Discover").click()
-                expect(second.locator(".tip")).to_have_count(5)
+                expect(other.main).to_contain_text("5 separate reports")
                 expect(other.main).to_contain_text("still fail")
             app.open("/schedule")
             expect(app.plan(TOPIC)).not_to_contain_text("Ready to review")

@@ -3,7 +3,7 @@ use needhound::{GitHubRevision, ReadSource, schedule::Mode};
 use std::{
     io::{BufRead, BufReader},
     process::{Command, Stdio},
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 
@@ -534,5 +534,77 @@ fn hold_lock() -> Result<()> {
     let _lock = db.collection_lock(TOPIC)?.context("Lock busy")?;
     println!("held");
     std::io::stdin().lines().for_each(drop);
+    Ok(())
+}
+
+fn hooked(
+    data: &std::path::Path,
+    hook: impl Fn() + Clone + Send + Sync + 'static,
+) -> Result<Fixture> {
+    let picker = Box::new(|| panic!("unexpected folder dialog"));
+    let app = Fixture::with(Library::open(data)?, "complete", picker, move |_| hook())?;
+    app.search();
+    app.enable(&app.offer("discover", TOPIC, 0));
+    Ok(app)
+}
+
+#[test]
+fn a_crash_turns_the_switch_off_and_says_so() -> Result<()> {
+    let dir = private()?;
+    let crash = Arc::new(AtomicBool::new(false));
+    let armed = crash.clone();
+    let app = hooked(dir.path(), move || {
+        assert!(!armed.load(Ordering::SeqCst), "a planned crash")
+    })?;
+    crash.store(true, Ordering::SeqCst);
+    app.runner(true);
+    app.clock.store(START + SLOT, Ordering::SeqCst);
+    until("the switch to turn off", || {
+        app.state()["runner"]["active"] == false
+    });
+    let failure = app.state()["runner"]["failure"].clone();
+    assert!(failure.as_str().unwrap().starts_with("NeedHound could not"));
+    let db = Library::open(dir.path())?;
+    until("the open line to end", || db.reading().unwrap().is_empty());
+    assert!(!db.schedule(TOPIC)?.pending);
+    crash.store(false, Ordering::SeqCst);
+    assert_eq!(app.runner(true)["failure"], Value::Null);
+    app.runner(false);
+    Ok(())
+}
+
+#[test]
+fn a_new_start_waits_for_the_last_request_of_the_one_before() -> Result<()> {
+    let dir = private()?;
+    let (hold, held) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (wait, inside) = (hold.clone(), held.clone());
+    let app = hooked(dir.path(), move || {
+        while wait.load(Ordering::SeqCst) {
+            inside.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    })?;
+    let id = app.read();
+    app.clock.store(START + 30, Ordering::SeqCst);
+    app.enable(&app.offer("project", &id, 0));
+    let db = Library::open(dir.path())?;
+    hold.store(true, Ordering::SeqCst);
+    app.runner(true);
+    app.clock.store(START + SLOT, Ordering::SeqCst);
+    until("a request to start", || held.load(Ordering::SeqCst));
+    app.runner(false);
+    app.clock.store(START + SLOT + 90, Ordering::SeqCst);
+    app.runner(true);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(status(&db, "project", &id), None, "Two workers at once");
+    hold.store(false, Ordering::SeqCst);
+    until("the second worker", || {
+        status(&db, "project", &id).as_deref() == Some("Missed interval")
+    });
+    app.runner(false);
+    assert!(!db.schedule(TOPIC)?.pending);
     Ok(())
 }

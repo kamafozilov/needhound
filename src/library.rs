@@ -20,7 +20,7 @@ mod runs;
 pub mod schedule;
 mod settings;
 mod text;
-pub use activity::ReadSource;
+pub use activity::{Place, ReadSource};
 pub use decisions::Change;
 pub use evidence::{EvidenceNote, IdeaReview, IdeaTarget};
 pub use identity::{GapCheck, Placement};

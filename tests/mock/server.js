@@ -285,8 +285,8 @@ on('PUT', '/public/schedule/pending', (_, { kind, target }) => {
   const schedule = scheduleOf(kind, target); if (!schedule.pending) fail(409, 'nothing_new', 'Nothing is waiting here any more.')
   const id = offer('pending', { target }), base = { kind, target, nonce: id, version: schedule.version, updated: schedule.updated }
   if (kind === 'project') { const item = project(target); return { ...base, changed: schedule.old ? undefined : 3, view: { files: item.files, facts: schedule.old ? ['README.md: word count 1,204. Mentions: cache, CI.', 'package.json: 4 dependencies, 4 scripts.'] : [], root: item.root ?? null, repository: item.repository ?? null, commit: item.commit ?? null } } }
-  const leads = db.topics[target].complete.leads
-  return { ...base, view: { ask: { checked: schedule.updated, count: 12 }, github: { checked: schedule.updated, count: 10 }, leads: leads.slice(2, 5) } }
+  const { leads } = db.topics[target].complete, from = kind => ({ checked: schedule.updated, count: leads.flat().filter(one => one.id.startsWith(kind)).length })
+  return { ...base, view: { ask: from('ask'), github: from('github'), leads, new: leads.slice(2, 5).flat().map(one => one.id) } }
 })
 on('POST', '/public/schedule/pending', (_, { kind, target, nonce: id, keep }) => { use(id, 'pending'); const schedule = scheduleOf(kind, target); Object.assign(schedule, { pending: false, status: keep ? 'Opened for review' : 'Discarded', updated: now(), version: schedule.version + 1 }); if (kind === 'project') project(target).eligible = !keep || project(target).eligible; event(kind === 'project' ? 'read' : 'search', kind === 'project' ? targetOf(project(target)) : topicTarget(target), 'done', keep ? 'You kept the scheduled result' : 'You discarded the scheduled result'); touch(); return keep ? { project_id: target, recorded: null, snapshot: { used: [], skipped: [], facts: [] }, github: null } : null })
 on('DELETE', '/public/schedule/pending', (_, body) => { delete db.offers[body.nonce]; return null })

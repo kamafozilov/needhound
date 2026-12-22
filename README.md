@@ -4,7 +4,7 @@
 
 NeedHound is a local-first assistant for developers. Each idea should show who has the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-> **This branch is being rebuilt.** All of NeedHound now lives in one web app behind the bare `needhound` command. The activity log, the example, removing a project and agent setup are drawn but not connected yet. Those screens say so. Agent runs work, but until agent setup is connected, the browser offers them only for **Other** agents that you connect yourself with `needhound mcp`.
+> **This branch is being rebuilt.** All of NeedHound now lives in one web app behind the bare `needhound` command. The example, removing a project and agent setup are drawn but not connected yet. Those screens say so. Agent runs work, but until agent setup is connected, the browser offers them only for **Other** agents that you connect yourself with `needhound mcp`.
 
 ## Open NeedHound
 

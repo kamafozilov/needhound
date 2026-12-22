@@ -129,6 +129,19 @@ def schedule_order(s):
     assert s.hours(s.rivet) == 168
 
 
+@check("The last press of the schedule switch counts", "/schedule")
+def switch_twice(s):
+    s.see("Schedules are off")
+    s.network(delay=400)
+    switch = s.page.get_by_role("switch")
+    switch.click()
+    switch.click()
+    s.rest(3000)
+    s.see("Schedules are off")
+    expect(switch).not_to_be_checked()
+    assert not s.get("/state")["runner"]["active"], "Schedules run after they were turned off"
+
+
 @check("A double click never approves the next step", "/add/github")
 def approve_twice(s):
     name = "example/tide"

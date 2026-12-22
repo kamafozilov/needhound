@@ -13,6 +13,7 @@ use tower::ServiceExt;
 use super::*;
 use fixture::Fixture;
 
+mod activity;
 mod background;
 mod browsing;
 mod discover;
@@ -288,7 +289,6 @@ fn parts_that_later_slices_build_say_so() -> Result<()> {
     let dir = tempdir()?;
     let app = Fixture::new(Library::open(dir.path())?)?;
     for (method, path) in [
-        ("GET", "/api/activity"),
         ("GET", "/api/example"),
         ("POST", "/api/agents/check"),
         ("PUT", "/api/removal"),
