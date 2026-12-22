@@ -125,7 +125,7 @@ def repository(s):
     name = "Example/tide" if s.real else "example/tide"
     s.see(f"for {name}", 20)
     s.press("Go to Home")
-    s.row()
+    s.control("Show the tide for one harbour").focus() if s.real else s.row()
     s.key("s")
     s.see("Saved")
     s.open("/library/saved")

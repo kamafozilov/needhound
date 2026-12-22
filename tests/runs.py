@@ -41,7 +41,7 @@ def link(s, name="Harbor", sections=NOTES, manifest=None):
     s.see("What may" if first else f"Read {name} again")
     s.press(*(("Select all", "Link and read") if first else ("Read",)))
     s.see(f"found in {name}")
-    s.press("Choose the text")
+    s.press("Choose other items" if "You have a result for this text" in s.text() else "Choose the text")
     s.see("Choose what your agent may read")
 
 
