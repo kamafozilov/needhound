@@ -370,6 +370,7 @@ fn background(dir: &Path) -> Result<()> {
             let _ = library.set_setting(PORT, &addr.port());
         }
         let (app, live) = web::open(addr.port(), library, web::Outside::real())?;
+        let _serving = live.serving();
         let control = UnixListener::from_std(control)?;
         let _http = tokio::spawn(axum::serve(listener, app).into_future());
         let parent = process::getppid().context("Launcher exited")?;

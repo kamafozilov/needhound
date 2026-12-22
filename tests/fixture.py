@@ -4,16 +4,18 @@ The fixture runs the real routes and pages. Only what lies outside NeedHound is 
 the folder window and the clock. Change it while it runs by writing files in its folder:
 
   mode      complete (default), offline, updated and the other modes in src/web/tests/sources.rs
+  hold      while this file exists, GitHub, Ask HN and the folder window do not answer. It can name a part of an
+            address, such as askstories, to hold only those requests
   commit    "changed" gives example/tide a new commit
   offset    seconds to add to the clock. Approvals and text in memory get older too
   github    private, limited, offline or odd: GitHub gives no file list. broken: a download fails.
             bare: the repository has none of the four files
   folder    the path that the next folder window returns. Without this file the window is canceled
-  hold      GitHub, Ask HN and the folder window do not answer while this file exists
   broken    the folder window cannot open while this file exists
   bin       a folder for the programs claude and codex. fake_agents.py makes them. Without it, none is found
 
-It writes one line to requests for each outside request and to dialogs for each folder window.
+It writes one line to requests for each outside request and to dialogs for each folder window. The file pid
+names its process, so that a check can kill it.
 """
 
 import json
@@ -49,6 +51,7 @@ def fixture(home, port=0):
              "PATH": str(home / "bin")},
         cwd=home, stdout=subprocess.PIPE, text=True,
     )
+    (home / "pid").write_text(str(server.pid))
     try:
         for line in server.stdout:
             if match := re.search(r"http://127\.0\.0\.1:\d+", line):

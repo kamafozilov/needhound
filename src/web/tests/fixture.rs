@@ -37,6 +37,7 @@ pub(super) fn tide(dir: &Path) -> Result<PathBuf> {
 
 pub(super) struct Fixture {
     pub(super) app: Router,
+    pub(super) live: Arc<crate::web::state::Live>,
     pub(super) session: String,
     pub(super) clock: Arc<AtomicI64>,
     pub(super) updated: Arc<AtomicBool>,
@@ -95,11 +96,12 @@ impl Fixture {
             clock: Box::new(move || time.load(Ordering::SeqCst)),
         };
         let directory = db.directory().canonicalize()?;
-        let app = open(PORT, db, outside)?.0;
+        let (app, live) = open(PORT, db, outside)?;
         Ok(Self {
             directory,
             session: token(&app),
             app,
+            live,
             clock,
             updated,
             remote,
@@ -313,7 +315,9 @@ fn serve() -> Result<()> {
                 .open(home.join("requests"))
                 .unwrap();
             writeln!(file, "{request}").unwrap();
-            while home.join("hold").exists() {
+            while fs::read_to_string(home.join("hold"))
+                .is_ok_and(|part| request.contains(part.trim()))
+            {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
@@ -373,6 +377,7 @@ if test -f folder; then cat folder; else echo; fi"#,
         .build()?
         .block_on(async {
             let listener = tokio::net::TcpListener::from_std(socket)?;
+            let _serving = live.serving();
             tokio::select! {
                 result = axum::serve(listener, app).into_future() => Ok(result?),
                 () = live.quit() => Ok(()),

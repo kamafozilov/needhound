@@ -288,11 +288,7 @@ fn settings_change_one_at_a_time_and_survive_a_restart() -> Result<()> {
 fn parts_that_later_slices_build_say_so() -> Result<()> {
     let dir = tempdir()?;
     let app = Fixture::new(Library::open(dir.path())?)?;
-    for (method, path) in [
-        ("PUT", "/api/removal"),
-        ("PUT", "/api/projects/x/read"),
-        ("POST", "/api/public/discover/x/stop"),
-    ] {
+    for (method, path) in [("PUT", "/api/removal"), ("PUT", "/api/projects/x/read")] {
         app.refuse(method, path, json!({}), "not_built");
     }
     app.refuse("GET", "/api/runs/x", Value::Null, "not_found");

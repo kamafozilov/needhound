@@ -1,6 +1,6 @@
 """Run the same browser checks against the mock in tests/mock and against the real server.
 
-flows.py and breaks.py hold the checks. Run one of them by hand:
+flows.py, breaks.py and discover.py hold the checks. Run one of them by hand:
 
   python3 tests/breaks.py                      both servers, in Chromium
   python3 tests/breaks.py app                  only the real server
@@ -165,9 +165,7 @@ class Stage:
             self.rest()
 
     def type(self, label, words):
-        field = self.page.locator(".field:visible").filter(
-            has=self.page.locator(".label", has_text=re.compile("^" + re.escape(label))))
-        field.locator(".input").click()
+        self.page.get_by_label(re.compile("^" + re.escape(label))).locator("visible=true").first.click()
         self.page.keyboard.type(words)
 
     def key(self, *keys):
@@ -333,6 +331,8 @@ def add_ideas(db, ideas, ids):
     for idea in reversed(ideas):
         if one := idea.get("analysis"):
             reference = one["reference"]
+            one["reviewed"]["selection"]["ids"].sort()
+            one["reviewed"]["reports"].sort(key=lambda report: report["id"])
             db.execute("INSERT INTO discover_analyses VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL)", (
                 reference, one["reviewed"]["selection"]["topic"], reference.encode(), json.dumps(one["reviewed"]),
                 json.dumps(one["reply"]), one["received"]))
@@ -357,7 +357,7 @@ def app(home, name):
     Rivet is read once, so its schedule can be set."""
     library = home / ".needhound"
     shutil.rmtree(library, ignore_errors=True)
-    for left in ("offset", "requests"):
+    for left in ("offset", "requests", "mode", "hold"):
         (home / left).unlink(missing_ok=True)
     if name:
         shutil.copytree(home / name, library, ignore=shutil.ignore_patterns("agent.sock"))
