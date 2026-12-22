@@ -137,7 +137,7 @@ async fn approve(
             return Err(STALE);
         }
         if let Some(run) = db.run_in(&what)? {
-            runs::end(app, &db, run)?;
+            runs::stop_where(app, &db, |open| open.id == run.id);
         }
         db.remove(&what)?;
         match &what {

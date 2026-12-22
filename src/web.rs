@@ -70,6 +70,7 @@ struct App {
     store: Mutex<Library>,
     live: Arc<Live>,
     reads: read::Reads,
+    runs: runs::Runs,
     schedules: schedules::Schedules,
     folders: browsing::folder::Desk,
     repositories: browsing::Desk,
@@ -132,6 +133,7 @@ fn start(port: u16, library: Library, outside: Outside) -> Result<Arc<App>> {
         store: Mutex::new(library),
         live: Arc::default(),
         reads: read::Reads::default(),
+        runs: runs::Runs::new(),
         schedules: schedules::Schedules::new(),
         folders: browsing::folder::Desk::default(),
         repositories: browsing::Desk::default(),
@@ -145,6 +147,7 @@ fn start(port: u16, library: Library, outside: Outside) -> Result<Arc<App>> {
         db.recover(app.now())?;
         db.sweep_locks()?;
     }
+    runs::start(&app)?;
     Ok(app)
 }
 

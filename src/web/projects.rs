@@ -229,7 +229,7 @@ async fn disconnect(
             return Err(BUSY);
         }
         if let Some(run) = db.run_in(&Removal::Project(id.clone()))? {
-            runs::end(&app, &db, run)?;
+            runs::stop_where(&app, &db, |open| open.id == run.id);
         }
         db.disconnect(&id)?;
         app.reads.forget(&id);

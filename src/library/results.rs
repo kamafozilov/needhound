@@ -282,7 +282,7 @@ fn recommend(reply: IdeaReply, input: &ProjectInput) -> Result<Recommendation> {
     })
 }
 
-fn placed(db: &Connection, reference: &str) -> Result<Vec<Placed>> {
+pub(super) fn placed(db: &Connection, reference: &str) -> Result<Vec<Placed>> {
     Ok(db
         .prepare(
             "SELECT v.idea_id, CASE WHEN v.idea_id IS NULL THEN v.snapshot_id END

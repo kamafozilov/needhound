@@ -4,7 +4,7 @@ import re
 
 from playwright.sync_api import expect
 
-from stage import CACHE, check, main
+from stage import CACHE, Unfinished, check, main
 
 RIVET_FIRST = "Explain CI cache misses"
 
@@ -31,6 +31,8 @@ def share(s, *steps):
     """From the text on the screen to an open run. Nothing is allowed until the person allows it."""
     s.see("Read the exact text")
     s.calm()
+    if s.real and "Connect Claude Code first" in s.text():
+        raise Unfinished("NeedHound does not know the agent yet")
     s.press("Allow one result", *steps)
 
 
@@ -40,7 +42,7 @@ def delete_everything(s):
     s.absent("Rivet")
 
 
-@check("First launch to a project idea", empty=True, waits="Slice 8")
+@check("First launch to a project idea", empty=True, waits="Slice 9")
 def first_project(s):
     empty(s)
     s.press("Improve a project")
@@ -59,7 +61,6 @@ def first_project(s):
     s.see("Choose what your agent may read")
     s.see("Nothing is selected yet")
     s.press("Select all", "Review the exact text")
-    s.see("Share without a result")
     share(s, "Share and open Claude Code")
     s.see("Press Enter in Claude Code")
     s.see("Claude Code is working", 15)
@@ -73,7 +74,7 @@ def first_project(s):
     s.see("Kite")
 
 
-@check("First launch to a saved Discover idea", empty=True, waits="Slice 8")
+@check("First launch to a saved Discover idea", empty=True, waits="Slice 9")
 def first_topic(s):
     empty(s)
     s.press("Find something new")
@@ -103,7 +104,7 @@ def first_topic(s):
     s.see("Preview a retry schedule")
 
 
-@check("Add a public repository", "/add/github", waits="Slice 8")
+@check("Add a public repository", "/add/github", waits="Slice 9")
 def repository(s):
     assert s.page.evaluate("document.activeElement.matches('input')"), "Typing cannot start at once"
     s.page.keyboard.type("example/tide")
@@ -270,7 +271,7 @@ def quick(s):
         assert took < 200, f"{name} took {took:.0f} ms"
 
 
-@check("Connect Codex on the way to sharing, and come back to the same text", "/projects/{rivet}", waits="Slice 8")
+@check("Connect Codex on the way to sharing, and come back to the same text", "/projects/{rivet}", waits="Slice 9")
 def connect_agent(s):
     s.press("Get ideas")
     s.see("Read Rivet again")

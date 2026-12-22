@@ -7,9 +7,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use needhound::packet::{Agent, Run, RunState, Target, TargetKind};
-
-use super::{fixture::*, *};
+use super::{fixture::*, runs::*, *};
+use crate::agent::Link;
 
 const API: &str = "/api/removal";
 const WAIT: Duration = Duration::from_secs(20);
@@ -80,6 +79,9 @@ fn left(data: &Path, words: &[&str]) -> Vec<String> {
     let mut found = vec![];
     for entry in fs::read_dir(data).unwrap() {
         let path = entry.unwrap().path();
+        if !path.is_file() {
+            continue; // The socket for agents.
+        }
         let bytes = fs::read(&path).unwrap();
         for word in words {
             if bytes
@@ -128,33 +130,6 @@ fn until(what: &str, check: impl Fn() -> bool) {
     while !check() {
         assert!(Instant::now() < deadline, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-fn run(kind: TargetKind, id: &str) -> Run {
-    Run {
-        id: format!("run-{id}"),
-        target: Target {
-            kind,
-            id: id.into(),
-            name: String::new(),
-        },
-        agent: Agent::Claude,
-        allow_result: true,
-        state: RunState::Waiting,
-        started: START,
-        expires: START + 900,
-        read_at: None,
-        ended: None,
-        client: None,
-        asking: None,
-        bytes: 12,
-        items: vec!["README.md#1".into()],
-        question: Some("Why does the marker wait?".into()),
-        refused: None,
-        late: false,
-        result: None,
-        start: None,
     }
 }
 
@@ -423,71 +398,98 @@ fn scheduled_job(removed: &str, at: &'static str) -> Result<()> {
     Ok(())
 }
 
+/// The agent reads nothing and returns nothing after its run lost its records.
+fn shut_out(app: &Fixture, link: &Link, run: &Value, review: Option<&Value>, state: &str) {
+    if let Some(review) = review {
+        no(&send_result(link, review, nothing()), NOT_OPEN);
+    }
+    no(&read(link), NOT_OPEN);
+    assert_eq!(app.open_run(), Value::Null);
+    assert_eq!(app.run(run)["state"], state);
+}
+
 #[test]
-fn an_open_run_ends_with_its_project_topic_or_idea() -> Result<()> {
+fn a_run_ends_when_its_project_is_removed_or_disconnected() -> Result<()> {
+    for (action, working) in [
+        ("project", false),
+        ("project", true),
+        ("everything", false),
+        ("everything", true),
+        ("disconnect", false),
+        ("disconnect", true),
+    ] {
+        let scene = scene()?;
+        let (app, data) = (&scene.app, &scene.app.directory);
+        let id = scene.preview["project_id"].as_str().unwrap();
+        let away = private()?;
+        let other = app.folder(&tide(away.path())?, &["README.md"]);
+
+        let run = scene.share("claude", true);
+        let link = joined(app, CLAUDE);
+        let review = working.then(|| packet(&read(&link)));
+        assert_eq!(remove(app, "project", Some(&other))["stops"], json!([]));
+        assert_eq!(app.open_run()["id"], run["id"]);
+
+        if action == "disconnect" {
+            let path = format!("/api/projects/{id}/disconnect");
+            app.call("POST", &path, json!({}), StatusCode::NO_CONTENT);
+            shut_out(app, &link, &run, review.as_ref(), "stopped");
+            let ended = &app.get("/api/state")["last_run"];
+            assert_eq!(
+                (&ended["id"], &ended["refused"]),
+                (&run["id"], &Value::Null)
+            );
+            let results = app.get(&format!("/api/projects/{id}/results"));
+            assert_eq!(results, json!([]));
+            continue;
+        }
+        let all = action == "everything";
+        let seen = remove(app, action, (!all).then_some(id));
+        assert_eq!(seen["stops"], json!(["run"]));
+        assert_eq!(seen["counts"]["runs"], 1);
+        shut_out(app, &link, &run, review.as_ref(), "removed");
+        assert_eq!(app.get("/api/state")["last_run"], Value::Null);
+        // Only the name of the agent that connected stays, until everything is deleted.
+        let kept: &[&str] = if all { &[] } else { &["settings"] };
+        assert_eq!(rows(data), kept);
+        let text = scene.preview["items"][0]["text"].as_str().unwrap();
+        let words = [text, "tide", id, run["id"].as_str().unwrap()];
+        assert_eq!(left(data, &words), Vec::<String>::new());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_run_about_an_idea_or_a_topic_ends_with_it() -> Result<()> {
+    let scene = scene()?;
+    let app = &scene.app;
+    scene.share("claude", true);
+    let link = joined(app, CLAUDE);
+    let review = packet(&read(&link));
+    assert!(send_result(&link, &review, scene.ideas(&["One"])).ok);
+    let project = scene.preview["project_id"].as_str().unwrap();
+    let idea = &app.get("/api/library")["ideas"][0]["id"];
+    let target = json!({"kind":"idea", "idea_id":idea, "revision":1, "project_id":project,
+        "decision_version":0});
+    let offer = app.call("PUT", "/api/runs", json!({"target":target}), StatusCode::OK);
+    let run = app.share(&offer, "claude", true);
+    let review = packet(&read(&link));
+    let seen = remove(app, "project", Some(project));
+    assert_eq!(seen["stops"], json!(["run"]));
+    shut_out(app, &link, &run, Some(&review), "removed");
+    assert_eq!(rows(&app.directory), ["settings"]);
+
     let data = private()?;
-    let app = Fixture::new(Library::open(data.path())?)?;
-    let mut db = Library::open(data.path())?;
-    let project = |db: &mut Library, name: &str| -> Result<(String, String)> {
-        let id = db.link_folder(name, &data.path().join(name), &["README.md"])?;
-        let recommendation = Box::new(recommendation()?);
-        db.record_result(
-            &id,
-            &[1; 32],
-            Outcome::Recommendation { recommendation },
-            || Ok(()),
-        )?;
-        let ideas = db.ideas(Scope::Personal)?;
-        let idea = ideas.iter().find(|idea| idea.project.id == id).unwrap();
-        Ok((id, idea.id.clone()))
-    };
-    let (kept, kept_idea) = project(&mut db, "kept")?;
-    let (gone, gone_idea) = project(&mut db, "gone")?;
-    db.save_run(&run(TargetKind::Idea, &kept_idea))?;
-    assert_eq!(review(&app, "project", Some(&gone))["stops"], json!([]));
-    remove(&app, "project", Some(&gone));
-    assert_eq!(
-        app.get("/api/state")["run"]["id"],
-        format!("run-{kept_idea}")
-    );
-    assert!(db.run(&format!("run-{gone_idea}"))?.is_none());
-    assert_eq!(
-        remove(&app, "project", Some(&kept))["stops"],
-        json!(["run"])
-    );
-    let state = app.get("/api/state");
-    assert_eq!(
-        (&state["run"], &state["last_run"]),
-        (&Value::Null, &Value::Null)
-    );
-
-    let (id, _) = project(&mut db, "second")?;
-    db.save_run(&run(TargetKind::Project, &id))?;
-    app.call(
-        "POST",
-        &format!("/api/projects/{id}/disconnect"),
-        json!({}),
-        StatusCode::NO_CONTENT,
-    );
-    let state = app.get("/api/state");
-    assert_eq!(state["run"], Value::Null);
-    assert_eq!(state["last_run"]["id"], format!("run-{id}"));
-    remove(&app, "project", Some(&id));
-
-    app.search();
-    db.save_run(&run(TargetKind::Topic, TOPIC))?;
-    assert_eq!(remove(&app, "topic", Some(TOPIC))["stops"], json!(["run"]));
-    assert_eq!(rows(data.path()), Vec::<String>::new());
-
-    let (id, _) = project(&mut db, "third")?;
-    db.save_run(&run(TargetKind::Project, &id))?;
-    let seen = remove(&app, "everything", None);
-    assert_eq!(
-        (&seen["stops"], &seen["counts"]["runs"]),
-        (&json!(["run"]), &json!(1))
-    );
-    assert_eq!(rows(data.path()), Vec::<String>::new());
-    assert_eq!(left(data.path(), &["marker wait"]), Vec::<String>::new());
+    let (app, target) = searched(data.path())?;
+    let offer = app.call("PUT", "/api/runs", json!({"target":target}), StatusCode::OK);
+    let run = app.share(&offer, "claude", true);
+    let link = joined(&app, CLAUDE);
+    let review = packet(&read(&link));
+    let seen = remove(&app, "topic", Some(TOPIC));
+    assert_eq!(seen["stops"], json!(["run"]));
+    shut_out(&app, &link, &run, Some(&review), "removed");
+    assert_eq!(rows(data.path()), ["settings"]);
+    assert_eq!(left(data.path(), &["webhook"]), Vec::<String>::new());
     Ok(())
 }
 

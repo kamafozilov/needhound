@@ -28,7 +28,7 @@ pub use projects::Place;
 pub use refusal::{Refusal, check_field, check_line};
 pub use removal::Removal;
 pub use results::{LocalResult, Outcome, Recorded};
-pub use runs::{ProjectInput, Review, Source};
+pub use runs::{Earlier, ProjectInput, Review, Seen, Source};
 pub use settings::{Counts, Settings, Theme};
 pub use text::validate_text;
 
