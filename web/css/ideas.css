@@ -25,6 +25,7 @@
 .rows > .row:last-child { border-radius: 0 0 11px 11px; } .is-list:has(> .card-foot) .rows > .row:last-child { border-radius: 0; }
 .is-long > .row { content-visibility: auto; contain-intrinsic-size: auto 60px; }
 .row-main { grid-area: main; min-width: 0; align-self: end; }
+.also { display: inline-block; } .also::first-letter { text-transform: uppercase; }
 .row-title { font-weight: 500; line-height: 1.4; text-decoration: none; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-wrap: pretty; } .row-title:focus-visible { outline: 0; }
 .row:has(.row-title:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 8px; }
 .row-sub { display: none; font-size: var(--t1); line-height: 1.45; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .row-sub:has(.link) { display: block; } .row-sub > .strong { margin-right: 8px; color: var(--soft); }
