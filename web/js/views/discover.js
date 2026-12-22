@@ -93,6 +93,8 @@ const results = (first, ctx, again) => {
   }
 
   const reports = () => current().leads.flat()
+  // While a newer search is not complete, no report can be chosen, also not from the older complete one.
+  const unfinished = () => Boolean(topic.partial || topic.stopped || topic.interrupted)
   const toggle = (report, lead, on) => {
     if (on && picked.size >= 3) { limit = true; draw(); return }
     limit = false; for (const other of lead) picked.delete(other.id)
@@ -105,13 +107,13 @@ const results = (first, ctx, again) => {
   const show = index => { opened = index; draw(); focus(root.querySelector(`[data-lead="${index}"]`)) }
   const reading = (lead, index) => {
     const full = one => h('article.report', h('h3', one.title), h('p.small.faint', origin(one).filter(Boolean).join(', '), ', ', time(one.published, day)), h('p.report-text', one.excerpt), one.excerpt.endsWith('…') && h('p.small.faint', 'The excerpt is cut here. Open the original for the rest.'),
-      h('div.report-foot', outside('Open the original', one.url), lead.length > 1 && h('label.pick', h('input.box', { type: 'radio', name: `lead-${index}`, checked: picked.has(one.id), 'data-keep': `use-${one.id}`, onchange: () => toggle(one, lead, true) }), h('span', 'Use this report'))))
+      h('div.report-foot', outside('Open the original', one.url), lead.length > 1 && !unfinished() && h('label.pick', h('input.box', { type: 'radio', name: `lead-${index}`, checked: picked.has(one.id), 'data-keep': `use-${one.id}`, onchange: () => toggle(one, lead, true) }), h('span', 'Use this report'))))
     return h('div.reading', { id: 'reading' }, lead.length > 1 && h('p.reading-note', icon('info'), h('span', 'Grouped because the reports link to each other or share the same words. An idea needs separate people.')), lead.map(full))
   }
   const leadRow = (lead, index) => {
     const report = lead.find(one => picked.has(one.id)) ?? lead[0], on = picked.has(report.id), here = opened === index
     return h('li.tip', { class: [on && 'is-picked', here && 'is-open'].filter(Boolean).join(' ') || null },
-      current().leads.length < 2 ? h('span') : h('label.lead-tick', h('input.box', { type: 'checkbox', checked: on, 'data-keep': `pick-${index}`, onchange: event => toggle(report, lead, event.target.checked), 'aria-label': `Choose: ${report.title}` })),
+      current().leads.length < 2 || unfinished() ? h('span.line-mark', icon('report')) : h('label.lead-tick', h('input.box', { type: 'checkbox', checked: on, 'data-keep': `pick-${index}`, onchange: event => toggle(report, lead, event.target.checked), 'aria-label': `Choose: ${report.title}` })),
       h('div.lead-text', h('h3', h('button.lead-open', { type: 'button', 'aria-expanded': narrow.matches ? String(here) : null, 'aria-pressed': narrow.matches ? null : String(here), 'data-keep': `open-${index}`, 'data-lead': index, onclick: () => { opened = here && narrow.matches ? null : index; draw() } }, lead[0].title)),
         h('p.small.faint', origin(report)[0], ', ', time(report.published, day), lead.length > 1 && `. ${lead.length} reports of one incident count as one`), !(here && narrow.matches) && h('p.lead-cut', report.excerpt)),
       here && narrow.matches && reading(lead, index))
@@ -123,6 +125,7 @@ const results = (first, ctx, again) => {
   const bar = () => {
     const chosen = reports().filter(one => picked.has(one.id)), known = topic.analyses.find(one => String([...one.reviewed.selection.ids].sort()) === String(chosen.map(one => one.id).sort()))
     const share = () => { draft.topic = { topic: topic.topic, revision: topic.revision, reports: chosen }; ctx.go(`/runs/new?topic=${encodeURIComponent(topic.topic)}`) }
+    if (unfinished()) return h('section.action-bar', { 'aria-label': 'Finish the search first' }, moved && say('The search changed, so your choice was cleared.', { kind: 'alert' }), h('div.action-text', h('p.strong', 'Finish the search first'), h('p.small', 'You can choose reports when both sources have answered. Then no newer report is left out.')), view === 'complete' && topic.partial && h('div.row-btns', button('Try again', () => search(true), { kind: 'main', keep: 'finish' })))
     if (current().leads.length < 2) return h('section.action-bar', { 'aria-label': 'Not enough for an idea' }, h('div.action-text', h('p.strong', 'Not enough for an idea'), h('p.small', 'Only one independent report was found. Two people can share a need, one cannot show it.')), h('div.row-btns', go('Try other words', `/discover?topic=${encodeURIComponent(topic.topic)}`, { kind: 'main' })))
     return h('section.action-bar', { 'aria-label': 'Your choice' }, limit && say('Three reports at most. Remove one to choose another.'), moved && say('The search changed, so your choice was cleared. Choose again from the new reports.', { kind: 'alert' }),
       known && say('You already have a result for exactly these reports.', { actions: go('Open that result', `${path(topic.topic)}/${known.reference}`, { kind: 'slim' }) }),

@@ -23,7 +23,7 @@ pre.sheet { margin: 0; padding: var(--s4); background: var(--sunk); font: 400 13
 .ticks > li + li { border-top: 1px solid var(--line); }
 .tick { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 2px 12px; align-items: start; padding: 12px var(--s4) 13px; cursor: pointer; transition: background var(--quick); } .tick:hover { background: var(--hover); } .tick > svg { margin-top: 2.5px; color: var(--faint); }
 .tick .aside { color: var(--faint); font-size: var(--t1); } .tick .more-text { grid-column: 2 / -1; color: var(--soft); font-size: var(--t1); line-height: 1.55; white-space: pre-line; max-width: 84ch; }
-.tick.is-off, .tick.is-fixed { cursor: default; } .tick.is-off { color: var(--faint); } .tick.is-off .more-text { color: var(--faint); } .tick:is(.is-off, .is-fixed):hover { background: none; } .tick:has(.box:checked) { background: var(--accent-soft); }
+.tick.is-off, .tick.is-fixed { cursor: default; } .tick.is-off { color: var(--faint); } .tick.is-off .more-text { color: var(--faint); } .tick:is(.is-off, .is-fixed):hover { background: none; } .tick:has(.box:checked) { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
 .query { display: block; margin-bottom: 3px; color: var(--ink); }
 
 /* What happened, what happens now, what may follow */
