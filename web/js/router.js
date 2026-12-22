@@ -9,13 +9,15 @@ export const match = path => {
 const hash = document.documentElement.dataset.router === 'hash'
 export const here = () => new URL(hash ? (location.hash.slice(1) || '/') : location.pathname + location.search, 'http://needhound')
 export const href = path => hash ? '#' + path : path
-let listener = () => {}
+let listener = () => {}, last = here().href
 export const onMove = handler => { listener = handler }
 export const go = (path, { replace = false, ...detail } = {}) => {
   history[replace ? 'replaceState' : 'pushState'](null, '', href(path))
+  last = here().href
   listener(detail)
 }
-addEventListener('popstate', () => listener({ back: true }))
+// A jump inside the page, such as Skip to content, keeps the screen and its focus.
+addEventListener('popstate', () => { if (here().href !== last) { last = here().href; listener({ back: true }) } })
 document.addEventListener('click', event => {
   const link = event.target.closest?.('a[href]')
   if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || link.target || link.hasAttribute('download')) return
