@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
+from agent import Agent, App
 from audit import audit
 from fixture import SIZES, chromium, fixture, tab
 
@@ -330,11 +331,29 @@ def after_restart(walk):
     time.sleep(1)
     assert walk.requests() == sent, "A schedule ran again after a restart"
 
+    an_agent(walk, project)
     many(walk, project)
     walk.open("/activity?target=many5")
     walk.state("S70.3", "None yet", "NeedHound has no record for", "Show everything")
     walk.open("/activity?target=removed")
     walk.see("The project or topic was removed")
+
+
+def an_agent(walk, project):
+    """A real run shows in Activity while it works and after its result."""
+    app = App(walk.home)
+    app.url = walk.url
+    app.session = walk.page.locator("meta[name=needhound-session]").get_attribute("content")
+    offer = app.prepare(app.read(walk.home / FOLDER))
+    with Agent(walk.home) as agent:
+        app.share(offer)
+        _, review = agent.read()
+        walk.open("/activity")
+        walk.state("S70.6b", "Claude Code is working", "bytes to Claude Code")
+        answer = agent.submit(review, {"kind": "insufficient_evidence", "reason": "The files are short."})
+        assert answer == ('{"accepted":true}', True), answer
+    walk.open(f"/activity?target={project}")
+    walk.state("S70.1b", "Agent run", "Not enough evidence", "bytes to Claude Code")
 
 
 def many(walk, project):
