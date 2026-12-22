@@ -60,7 +60,7 @@ const review = (offer, { onback, ondone, known, failed, from = 'Change the topic
     store.state.run?.target.kind === 'topic' && store.state.run.target.id === plan.topic && say('An agent has a run open for reports of this topic. A new search ends that run, and no result can come back from it.', { actions: go('Open that run', `/runs/${store.state.run.id}`) }),
     trouble && say(trouble, { kind: 'alert', actions: button('Prepare it again', async () => { try { current = await prepare('/public/discover', { topic: plan.topic, retry: plan.retry }); trouble = null; draw() } catch (error) { notice(error.message, { kind: 'alert' }) } }) }),
     card('What is sent', {}, h('ul.ticks',
-      service('GitHub issues', [h('span.mono.query', plan.query ?? ''), 'The newest 10 public issues for these words.'], 'api.github.com', !plan.query),
+      service('GitHub issues', [h('span.mono.query', plan.query ?? ''), 'The 10 open public issues that match these words best.'], 'api.github.com', !plan.query),
       service('Ask HN', 'The first 12 posts of the public Ask HN list. NeedHound looks for your topic in them on this computer, so Ask HN never receives it.', 'hacker-news.firebaseio.com', !plan.ask))),
     h('p.small.faint', 'Both services see your IP address, as with any website. NeedHound sends no name, account or project.')],
   [known ? gate('open', 'You searched this before', h('p', known)) : null,
@@ -207,7 +207,7 @@ const results = (first, ctx, again) => {
       !ended && older && view === 'complete' && say(`This is the last complete search. A newer one from ${at((topic.partial.ask ?? topic.partial.github).checked)} is not complete.`, { actions: button('Show the newer search', () => turn('partial')) })].filter(Boolean)
     if (!now.leads.length) {
       const checked = !failed.length && now.github && now.ask
-      return frame(head, notes, !both && h('section.card', checked ? empty('search', 'No matching reports', `Checked ${at(now.github.checked)}: the newest GitHub issues for these words, and the first 12 Ask HN posts. This does not mean nobody has the problem. Try fewer or simpler words.`, go('Try another topic', `/discover?topic=${encodeURIComponent(topic.topic)}`, { kind: 'main' }))
+      return frame(head, notes, !both && h('section.card', checked ? empty('search', 'No matching reports', `Checked ${at(now.github.checked)}: the 10 GitHub issues that match these words best, and the first 12 Ask HN posts. This does not mean nobody has the problem. Try fewer or simpler words.`, go('Try another topic', `/discover?topic=${encodeURIComponent(topic.topic)}`, { kind: 'main' }))
         : empty('search', 'No matching reports so far', 'The search is not complete, so there may be more.')), earlier())
     }
     if (!narrow.matches) opened = Math.min(opened ?? 0, now.leads.length - 1)

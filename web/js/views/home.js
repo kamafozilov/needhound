@@ -3,7 +3,7 @@ import { get } from '../api.js'
 import { need, refresh, store } from '../state.js'
 import { idea, newest, open, waits, tally } from '../model.js'
 import { ideaRows } from '../rows.js'
-import { count, at, next, number, every, left, now, brisk } from '../format.js'
+import { count, at, due, number, every, left, now, brisk } from '../format.js'
 import { called } from '../gates.js'
 import { nextStep } from './projects.js'
 import { origin, from } from '../draft.js'
@@ -61,7 +61,7 @@ export const render = ({ log }, ctx) => {
     const set = store.schedule.targets.filter(one => one.schedule.mode === 'review_first'), on = store.schedule.runner.active
     return card('Next scheduled reads', { more: link('Schedule', '/schedule') },
       set.length > 0 && !on && h('p.card-text.is-note', icon('info'), 'Schedules are off, so nothing will run.'),
-      set.length ? h('ul.lines', set.sort((a, b) => a.schedule.due - b.schedule.due).slice(0, 4).map(one => h('li', h('a.line', { href: '/schedule', 'data-keep': `plan-${one.target}` }, badge({ mark: one.kind === 'project' ? one.mark : null }), h('span.line-main', h('span.clip', one.name), h('small', every(one.schedule.hours))), h('span.line-end', on ? time(one.schedule.due, next) : 'Off')))))
+      set.length ? h('ul.lines', set.sort((a, b) => a.schedule.due - b.schedule.due).slice(0, 4).map(one => h('li', h('a.line', { href: '/schedule', 'data-keep': `plan-${one.target}` }, badge({ mark: one.kind === 'project' ? one.mark : null }), h('span.line-main', h('span.clip', one.name), h('small', every(one.schedule.hours))), h('span.line-end', on ? time(one.schedule.due, due) : 'Off')))))
         : h('p.card-text', 'None. NeedHound reads only when you ask.'))
   }
   const KIND = { read: ['file', 'Read'], search: ['discover', 'Search'], run: ['agent', 'Agent run'], check: ['check', 'Your check'], schedule: ['calendar', 'Scheduled read'], project: ['folder', 'Project change'] }

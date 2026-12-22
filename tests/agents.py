@@ -160,6 +160,7 @@ def add_and_remove(desk):
         desk.page.wait_for_timeout(520)
         desk.card(name).get_by_role("button", name=f"Add to {title}").dblclick()
         expect(desk.page.get_by_role("region", name="Messages")).to_contain_text(f"{title} knows NeedHound now.")
+        expect(desk.page.locator(".side-agent")).to_contain_text("Connected, not seen yet")
         added = [args for _, args, _ in changes(desk)]
         assert [" ".join([name, *args]) for args in added] == [shown], added
         assert order(desk.home, name)["entry"] == MINE
@@ -175,6 +176,7 @@ def add_and_remove(desk):
         desk.press(name, f"Remove from {title}")
         expect(desk.page.get_by_role("region", name="Messages")).to_contain_text(f"NeedHound was removed from {title}.")
         assert order(desk.home, name)["entry"] is None
+    expect(desk.page.locator(".side-agent")).to_contain_text("No agent connected")
 
 
 def repair(desk):

@@ -1,5 +1,6 @@
 use super::settings::OPEN_IDEAS;
 use super::*;
+use rusqlite::Transaction;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -204,7 +205,8 @@ impl Library {
             .file_name()
             .and_then(|name| name.to_str())
             .context("Invalid project name")?;
-        let tx = self.db.unchecked_transaction()?;
+        // It reads before it writes, and SQLite refuses that step at once while a schedule writes.
+        let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         ensure!(
             self.project_place(project)?.as_ref() == Some(old)
                 && self.folder_owner(project, new)?.is_none(),

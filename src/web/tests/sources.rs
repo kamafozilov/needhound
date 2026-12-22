@@ -2,7 +2,7 @@ use super::*;
 use crate::public::{Endpoint, Error};
 use serde_json::json;
 
-pub(super) const PATH: &str = "/search/issues?q=%22webhook%20retries%22%20is%3Aissue%20is%3Aopen%20is%3Apublic%20in%3Atitle%2Cbody&sort=created&order=desc&per_page=10";
+pub(super) const PATH: &str = "/search/issues?q=%22webhook%20retries%22%20is%3Aissue%20is%3Aopen%20is%3Apublic%20in%3Atitle%2Cbody&per_page=10";
 const COPY: &str = "I replay a webhook from staging and send a second receipt to the customer.";
 
 fn issue(n: u64, title: &str, body: &str) -> Value {

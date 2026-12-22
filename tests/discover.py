@@ -94,6 +94,7 @@ def review(s, topic):
     s.type("Topic", topic)
     s.press("Review the search")
     s.see("This is everything that would leave your computer")
+    s.see("The 10 open public issues that match these words best.")
 
 
 def elsewhere(s, topic="webhook retries"):
@@ -449,7 +450,14 @@ def candidate(s):
     state(s, "S37.1")
     s.press("Save my check")
     s.see("Confirm all three, or choose another answer.")
-    s.press("The reports come from", "They describe", "The existing solution still", "Save my check")
+    s.press("The reports come from", "They describe", "The existing solution still")
+    s.absent("Confirm all three")
+    s.press("Save my check")
+    s.see("Name the page or document you checked.")
+    s.page.keyboard.type("R")
+    s.absent("Name the page or document you checked.")
+    s.key("Backspace")
+    s.press("Save my check")
     s.see("Name the page or document you checked.")
     state(s, "S37.2")
     s.press("Not enough evidence")

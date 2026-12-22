@@ -64,7 +64,7 @@ On Linux, the folder window needs `zenity`. You can always type the path instead
 ## Find a new idea
 
 1. Open **Discover** and type a public topic, such as `webhook retries`. NeedHound shows the exact search first.
-2. **Search once** gets up to 10 recent public GitHub issues and looks through the first 12 Ask HN posts.
+2. **Search once** gets up to 10 open public GitHub issues that match your words best, and looks through the first 12 Ask HN posts.
 3. Select up to three reports and share them with your agent, as for a project.
 4. If it returns a candidate, check it yourself. Only your check turns it into an idea.
 
