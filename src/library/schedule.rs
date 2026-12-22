@@ -438,14 +438,14 @@ impl Library {
             tx.commit()?;
             return Ok(None);
         }
-        let (on, what) = match project.as_ref().map(|p| &p.source) {
+        let (on, out) = match project.as_ref().map(|p| &p.source) {
             Some(ProjectSource::Folder { .. }) => (TargetKind::Project, None),
-            Some(ProjectSource::GitHub { .. }) => {
-                (TargetKind::Project, Some("The repository name".to_owned()))
-            }
-            None => (TargetKind::Topic, Some(format!("The words “{target}”"))),
+            Some(ProjectSource::GitHub { .. }) => (
+                TargetKind::Project,
+                Some(json!({"left":"GitHub", "what":"The repository name"})),
+            ),
+            None => (TargetKind::Topic, Some(discover::sent(target, &["GitHub"]))),
         };
-        let out = what.map(|what| json!({"left":"GitHub", "what":what}));
         let event = self.begin_event("schedule", (on, target), out.as_ref(), now)?;
         tx.commit()?;
         Ok(Some(Job {
@@ -490,6 +490,12 @@ impl Library {
             [now],
         )?;
         Ok(())
+    }
+
+    /// Names the search of Ask HN before the words of a topic go there.
+    pub fn add_topic_service(&self, job: &Job) -> Result<()> {
+        let services = ["GitHub", discover::ASK_HOST];
+        self.add_service(job.event, &discover::sent(&job.target, &services))
     }
 
     /// The projects and topics that a schedule reads at this moment.

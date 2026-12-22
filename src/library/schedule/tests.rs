@@ -10,6 +10,7 @@ fn reports(title: &str) -> Collection {
         Some(Page {
             checked: "2026-12-10T08:00:00Z".into(),
             error: None,
+            people: vec![],
             reports,
         })
     };

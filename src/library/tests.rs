@@ -266,6 +266,7 @@ fn discover_review_survives_upgrade_refresh_and_conflicting_retries() -> Result<
         Some(Page {
             checked: "first".into(),
             error: None,
+            people: vec![],
             reports,
         })
     };
@@ -465,6 +466,7 @@ fn v4_upgrade_keeps_the_library_and_rejects_stale_checkpoints() -> Result<()> {
         github: Some(discover::Page {
             checked: "2026-12-12T12:00:00Z".into(),
             error: None,
+            people: vec![],
             reports: vec![],
         }),
         ask: None,
@@ -477,6 +479,7 @@ fn v4_upgrade_keeps_the_library_and_rejects_stale_checkpoints() -> Result<()> {
     collection.ask = Some(discover::Page {
         checked: "2026-12-12T12:02:00Z".into(),
         error: None,
+        people: vec![],
         reports: vec![],
     });
     assert!(library.checkpoint("tools", 0, &collection).is_err());

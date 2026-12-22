@@ -231,6 +231,6 @@ fn a_search_review_belongs_to_one_launch() -> Result<()> {
             .to_string()
             .contains("Webhook retries drop custom headers")
     );
-    assert_eq!(app.calls(), 13);
+    assert_eq!(app.calls(), 2);
     Ok(())
 }

@@ -110,6 +110,10 @@ pub(super) fn topic_tick(
             {
                 return Err(public::Error::Unavailable);
             }
+            if matches!(endpoint, public::Endpoint::Ask) {
+                db.add_topic_service(&job)
+                    .map_err(|_| public::Error::Unavailable)?;
+            }
             fetch(endpoint, path)
         };
         let read = |github| {
