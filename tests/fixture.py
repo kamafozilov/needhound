@@ -36,21 +36,34 @@ def fixture_binary():
     return path
 
 
-@contextmanager
-def fixture(home, port=0):
-    server = subprocess.Popen(
+RUNNING = {}
+
+
+def launch(home, port=0):
+    server = RUNNING[home] = subprocess.Popen(
         [fixture_binary(), "--ignored", "--exact", "web::tests::fixture::serve", "--nocapture"],
         env={"HOME": str(home), "NEEDHOUND_FIXTURE": str(home), "NEEDHOUND_FIXTURE_PORT": str(port)},
         cwd=home, stdout=subprocess.PIPE, text=True,
     )
+    for line in server.stdout:
+        if match := re.search(r"http://127\.0\.0\.1:\d+", line):
+            return match.group()
+    raise RuntimeError("The fixture did not start")
+
+
+def crash(home, url):
+    """Kill the server in the middle of its work and start it again at the same address."""
+    RUNNING[home].kill()
+    RUNNING[home].wait(timeout=5)
+    assert launch(home, url.rpartition(":")[2]) == url
+
+
+@contextmanager
+def fixture(home, port=0):
     try:
-        for line in server.stdout:
-            if match := re.search(r"http://127\.0\.0\.1:\d+", line):
-                break
-        else:
-            raise RuntimeError("The fixture did not start")
-        yield match.group()
+        yield launch(home, port)
     finally:
+        server = RUNNING.pop(home)
         server.terminate()
         server.wait(timeout=5)
 
@@ -68,7 +81,10 @@ def app(home):
 
 
 def chromium(playwright):
-    path = os.environ.get("NEEDHOUND_TEST_CHROMIUM") or shutil.which("chromium")
+    # A full Chromium asks before it opens Claude Code, and then the page gets no clicks. Use Playwright's own if it is there.
+    path = os.environ.get("NEEDHOUND_TEST_CHROMIUM")
+    if not path and not Path(playwright.chromium.executable_path).exists():
+        path = shutil.which("chromium")
     return playwright.chromium.launch(executable_path=path)
 
 
@@ -82,7 +98,9 @@ def tab(browser, url, size=(1440, 900), **options):
     def local(route):
         if route.request.url.startswith(url + "/"):
             return route.continue_()
-        errors.append(f"Request to {route.request.url}")
+        # WebKit also asks here before it opens Claude Code, which is not a request to the network.
+        if not route.request.url.startswith("claude-cli://open?"):
+            errors.append(f"Request to {route.request.url}")
         route.abort()
 
     page.route("**/*", local)

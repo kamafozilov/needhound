@@ -271,7 +271,10 @@ async fn cancel(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn open(State(app): State<Arc<App>>, Path(id): Path<String>) -> ApiResult<Json<Run>> {
+async fn open(
+    State(app): State<Arc<App>>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<desk::Opened>> {
     query(&app.clone(), move |db| app.runs.find(&app, db, &id)).await
 }
 

@@ -217,7 +217,12 @@ fn the_agent_reads_exactly_the_text_that_the_person_saw_and_returns_one_result()
         percent_encoding::percent_decode_str(encoded).decode_utf8()?,
         prompt
     );
-    assert_eq!(app.open_run(), app.run(&run));
+    let mut opened = app.run(&run);
+    assert_eq!(
+        opened.as_object_mut().unwrap().remove("text").unwrap(),
+        text
+    );
+    assert_eq!(app.open_run(), opened);
 
     app.clock.store(START + 60, Ordering::SeqCst);
     let first = read(&early);
@@ -236,6 +241,7 @@ fn the_agent_reads_exactly_the_text_that_the_person_saw_and_returns_one_result()
         json!({"name":CLAUDE, "version":"1.0", "matches":true})
     );
     assert!(now.get("start").is_none());
+    assert_eq!(now["text"], text);
 
     app.clock.store(START + 160, Ordering::SeqCst);
     let again = read(&early);
@@ -251,6 +257,7 @@ fn the_agent_reads_exactly_the_text_that_the_person_saw_and_returns_one_result()
     assert_eq!(done["state"], "done");
     assert_eq!(done["ended"], START + 160);
     assert_eq!(done["result"]["same"], false);
+    assert!(done.get("text").is_none());
     assert_eq!(done["result"]["ideas"].as_array().unwrap().len(), 3);
     assert_eq!(app.open_run(), Value::Null);
     assert_eq!(app.get("/api/state")["last_run"], done);
@@ -271,6 +278,9 @@ fn the_agent_reads_exactly_the_text_that_the_person_saw_and_returns_one_result()
 
     let seen = Library::open(&app.directory)?.seen(Agent::Claude)?.unwrap();
     assert_eq!((seen.name.as_str(), seen.at), (CLAUDE, START));
+    let agents = app.get("/api/agents");
+    assert_eq!(agents[0]["seen"]["name"], CLAUDE);
+    assert_eq!(agents[1]["seen"], Value::Null);
     let repeated = scene.prepare(Some("Why is it short?\nReally?"));
     let link = repeated["previous"]["link"].as_str().unwrap();
     app.get(&format!("/api{link}"));

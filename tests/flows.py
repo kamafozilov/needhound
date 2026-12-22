@@ -4,7 +4,8 @@ import re
 
 from playwright.sync_api import expect
 
-from stage import CACHE, Unfinished, check, main
+from agent import candidate, ideas
+from stage import CACHE, check, main
 
 RIVET_FIRST = "Explain CI cache misses"
 
@@ -31,8 +32,6 @@ def share(s, *steps):
     """From the text on the screen to an open run. Nothing is allowed until the person allows it."""
     s.see("Read the exact text")
     s.calm()
-    if s.real and "Connect Claude Code first" in s.text():
-        raise Unfinished("NeedHound does not know the agent yet")
     s.press("Allow one result", *steps)
 
 
@@ -42,8 +41,9 @@ def delete_everything(s):
     s.absent("Rivet")
 
 
-@check("First launch to a project idea", empty=True, waits="Slice 9")
+@check("First launch to a project idea", empty=True)
 def first_project(s):
+    s.play(lambda review: ideas(review, "Stop a release without notes", "Undo a release"))
     empty(s)
     s.press("Improve a project")
     s.see("Add a project")
@@ -64,18 +64,20 @@ def first_project(s):
     share(s, "Share and open Claude Code")
     s.see("Press Enter in Claude Code")
     s.see("Claude Code is working", 15)
-    s.see("for Kite", 15)
+    name = "kite" if s.real else "Kite"
+    s.see(f"for {name}", 15)
     s.press("Go to Home")
     s.see("2 ideas")
     s.row()
     s.key("s")
     s.see("Saved")
     s.open("/library/saved")
-    s.see("Kite")
+    s.see(name)
 
 
-@check("First launch to a saved Discover idea", empty=True, waits="Slice 9")
+@check("First launch to a saved Discover idea", empty=True)
 def first_topic(s):
+    s.play(candidate)
     empty(s)
     s.press("Find something new")
     s.see("Find a need worth")
@@ -104,8 +106,9 @@ def first_topic(s):
     s.see("Preview a retry schedule")
 
 
-@check("Add a public repository", "/add/github", waits="Slice 9")
+@check("Add a public repository", "/add/github")
 def repository(s):
+    s.play(lambda review: ideas(review, "Show the tide for one harbour"))
     assert s.page.evaluate("document.activeElement.matches('input')"), "Typing cannot start at once"
     s.page.keyboard.type("example/tide")
     s.key("Enter")
@@ -119,13 +122,14 @@ def repository(s):
     s.see("Choose what your agent may read")
     s.press("Select all", "Review the exact text")
     share(s, "Share and open Claude Code")
-    s.see("for example/tide", 20)
+    name = "Example/tide" if s.real else "example/tide"
+    s.see(f"for {name}", 20)
     s.press("Go to Home")
     s.row()
     s.key("s")
     s.see("Saved")
     s.open("/library/saved")
-    s.see("example/tide")
+    s.see(name)
 
 
 @check("Set a schedule, start it and turn it off", "/schedule")

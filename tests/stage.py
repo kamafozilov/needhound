@@ -20,6 +20,7 @@ import re
 import shutil
 import sqlite3
 import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ProcessPoolExecutor
@@ -32,7 +33,9 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 import design
-from fixture import chromium, fixture, fixture_binary, tab
+from agent import Agent
+from audit import audit, axe
+from fixture import chromium, crash, fixture, fixture_binary, tab
 
 # The app drops a second press in the same place within 500 ms. A person who means the second press waits longer.
 MEANT = 520
@@ -71,7 +74,7 @@ class Stage:
 
     def __init__(self, page, url, home=None):
         self.page, self.url, self.home, self.real = page, url, home, home is not None
-        self.unfinished = False
+        self.unfinished, self.agents = False, []
         page.set_default_timeout(WAIT * 1000)
         page.on("response", self.answered)
 
@@ -160,10 +163,56 @@ class Stage:
         """Put the focus on one idea in the list."""
         self.page.locator(".row-title").nth(index).focus()
 
+    # The agent. The mock plays one by itself. For the real server, this is the real bridge with a scripted client
+
+    def agent(self, name="claude-code", version="2.1.354"):
+        self.agents.append(Agent(self.home, name, version))
+        return self.agents[-1]
+
+    def play(self, result):
+        """An agent that reads the next review and returns one result, as the mock does by itself."""
+        if not self.real:
+            return
+        agent = self.agent()
+
+        def work():
+            while not (answer := agent.call("read_context"))[1]:
+                time.sleep(0.3)
+            review = json.loads(answer[0])
+            time.sleep(2.5)
+            agent.submit(review, result(review))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def restart(self):
+        """The real server crashes and starts again. The open page belongs to the last start."""
+        crash(self.home, self.url)
+
+    # Pictures
+
+    def shot(self, name, sizes=((1440, 900), (1024, 768), (720, 900))):
+        """Look at the screen for mistakes in both themes. SCREENS names a folder that keeps a picture of each."""
+        folder, engine = os.environ.get("SCREENS"), self.page.context.browser.browser_type.name
+        old = self.page.viewport_size
+        for width, height in sizes if engine == "chromium" else sizes[:1]:
+            self.page.set_viewport_size({"width": width, "height": height})
+            for theme in ("light", "dark"):
+                self.page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+                self.rest(60)
+                audit(self.page)
+                if folder and engine == "chromium":
+                    Path(folder).mkdir(parents=True, exist_ok=True)
+                    self.page.screenshot(path=f"{folder}/{name}-{width}-{theme}.png")
+        self.page.emulate_media(color_scheme="light")
+        self.page.set_viewport_size(old)
+
     # What NeedHound knows, from the routes that both servers have
 
     def get(self, path):
         return self.page.evaluate("path => import('/assets/js/api.js').then(m => m.get(path))", path)
+
+    def put(self, path, body):
+        return self.page.evaluate("([path, body]) => import('/assets/js/api.js').then(m => m.prepare(path, body))", [path, body])
 
     @cached_property
     def rivet(self):
@@ -201,6 +250,14 @@ class Stage:
                 db.execute(f"DELETE FROM {table} WHERE idea_id=?", (idea,))
             for table in ("ideas", "idea_ids"):
                 db.execute(f"DELETE FROM {table} WHERE id=?", (idea,))
+
+    def erase(self, name):
+        """Remove a project and its records behind the back of the page."""
+        with closing(sqlite3.connect(self.home / ".needhound/needhound.sqlite3")) as db, db:
+            [project] = db.execute("SELECT id FROM projects WHERE name=?", (name,)).fetchone()
+            for table in ("project_state", "shared_items"):
+                db.execute(f"DELETE FROM {table} WHERE project_id=?", (project,))
+            db.execute("DELETE FROM agent_runs WHERE target=?", (project,))
 
     def mock(self, change, value=None):
         """Read or change the data of the mock directly. The real server has no such door."""
@@ -303,10 +360,10 @@ def app(home, empty):
 CHECKS = []
 
 
-def check(title, at="/", *, waits=None, mock_only=False, empty=False, alone=False, init=None):
+def check(title, at="/", *, waits=None, mock_only=False, real_only=False, empty=False, alone=False, init=None):
     """Add a check. {rivet} in the address becomes the ID of that project."""
     def add(body):
-        CHECKS.append(dict(title=title, at=at, waits=waits, mock_only=mock_only, empty=empty, alone=alone,
+        CHECKS.append(dict(title=title, at=at, waits=waits, mock_only=mock_only, real_only=real_only, empty=empty, alone=alone,
                            init=init, body=body))
         return body
     return add
@@ -329,6 +386,9 @@ def perform(one, browser, home):
             if home and one["waits"] and (stage.unfinished or isinstance(error, Unfinished)):
                 return one["waits"]
             raise
+        finally:
+            for agent in stage.agents:
+                agent.process.kill()
     assert not (home and one["waits"]), f"This works now. Remove waits={one['waits']!r}"
     return None
 
@@ -355,7 +415,7 @@ def work(server, engine, checks, data):
 
 def share(server, engine, start, step, alone, only, data):
     checks = [one for one in CHECKS
-              if one["alone"] == alone and only in one["title"] and not (one["mock_only"] and server == "app")]
+              if one["alone"] == alone and only in one["title"] and not one["real_only" if server == "design" else "mock_only"]]
     return work(server, engine, checks[start::step], data)
 
 
@@ -366,9 +426,11 @@ def main(module):
     options = options.parse_args()
     servers = [one for one in ("design", "app") if one in options.where] or ["design", "app"]
     engines = [one for one in ("chromium", "firefox", "webkit") if one in options.where] or ["chromium"]
+    servers = [server for server in servers if any(not one["real_only" if server == "design" else "mock_only"] for one in CHECKS)]
     data = None
     if "app" in servers:
         fixture_binary()
+        axe()
         data = records()
     workers, lines = os.cpu_count(), []
     with ProcessPoolExecutor(workers, get_context("spawn")) as pool:

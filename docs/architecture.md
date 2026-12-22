@@ -87,13 +87,13 @@ An agent starts [`needhound mcp`](../src/agent/bridge.rs) itself. This MCP serve
 
 `PUT /api/runs` writes the [exact text](../src/web/runs/text.rs) and returns it with a one-use ID. Nothing can read it. `POST` opens the run, one at a time. The [desk](../src/web/runs/desk.rs) holds every rule about access:
 
-- The first program with the name of the chosen agent claims the review. Any other name waits until the person allows it, and the answer counts only for the name they saw. Nobody else can read the review after that.
+- The first program with the name of the chosen agent claims the review. Any other name waits until the person allows it, and the answer counts only for the name they saw. The page ignores a press in the first moment after the question appears, because it was meant for something else. Nobody else can read the review after that.
 - The library records who read the text and when before the text leaves. If it cannot, the text stays.
 - The agent gets the shown text byte for byte. Only a review ID, the permission for a result and the time left are added before it.
 - A result needs its own permission. The permission, the time, the reader and the open connection are checked again inside the transaction, just before the commit.
 - A run ends after ten minutes without a reader, fifteen minutes after the first read, on **Stop**, when the reader closes, or when its project, search, idea or decision changes. A restart marks it as interrupted and never sends the text again.
 
-The library keeps the size, the item names, your question and the outcome of a run, never the text.
+The library keeps the size, the item names, your question and the outcome of a run, never the text. `GET /api/runs/{id}` returns the text only while the run is open. A result that waited for a comparison shows the idea it became.
 
 ## Read and share boundaries
 
@@ -160,7 +160,7 @@ Discover saves a partial checkpoint before the first request and after each sour
 - `python3 tests/fixture.py [FOLDER]` runs the real routes with a fake GitHub, Ask HN, folder window and clock. Its help text says how to change them while it runs.
 - `python3 tests/design.py` serves the same pages with a server written in JavaScript that runs in the browser, for work on a screen. `/gallery` lists every state. Neither it nor `tests/mock` is in the binary.
 
-Use isolated fixtures in automated checks. No personal accounts, paid services or live inference. The [HTTP tests](../src/web/tests.rs) check sessions, consent, staleness and network use on every route. The [file tests](../src/local/tests.rs), [GitHub tests](../src/github/tests.rs) and [library tests](../src/library/tests.rs) cover their parts, and the [upgrade tests](../src/library/migrate/tests.rs) open a library from each earlier version. The browser checks need `uv` and Chromium (`chromium` on `PATH`, or `NEEDHOUND_TEST_CHROMIUM`):
+Use isolated fixtures in automated checks. No personal accounts, paid services or live inference. The [HTTP tests](../src/web/tests.rs) check sessions, consent, staleness and network use on every route. The [file tests](../src/local/tests.rs), [GitHub tests](../src/github/tests.rs) and [library tests](../src/library/tests.rs) cover their parts, and the [upgrade tests](../src/library/migrate/tests.rs) open a library from each earlier version. The browser checks need `uv` and Chromium: the one from `playwright install chromium --only-shell`, `chromium` on `PATH`, or `NEEDHOUND_TEST_CHROMIUM`:
 
 ```sh
 cargo +stable build --locked
@@ -172,11 +172,12 @@ uv run --with playwright==1.66.0 tests/public_reviews.py target/screenshots
 uv run --with playwright==1.66.0 tests/schedules.py target/screenshots
 uv run --with playwright==1.66.0 tests/breaks.py
 uv run --with playwright==1.66.0 tests/flows.py
+uv run --with playwright==1.66.0 tests/runs.py
 ```
 
 [shell.py](../tests/shell.py) opens every address at five sizes and checks that opening one writes and contacts nothing. It also stops and restarts the service under an open page. [desktop.py](../tests/desktop.py) uses the built program with a recording opener. [folder_reviews.py](../tests/folder_reviews.py), [public_reviews.py](../tests/public_reviews.py) and [schedules.py](../tests/schedules.py) go through the consent steps on synthetic sources.
 
-[breaks.py](../tests/breaks.py) tries to break the pages with double clicks, held keys, late clicks and slow or failed answers. **The protections it checks are part of consent.** [flows.py](../tests/flows.py) goes through the main paths. Both run the same steps against the JavaScript server and the real routes. [stage.py](../tests/stage.py) explains the options, and how a check says that it waits for an unfinished part.
+[breaks.py](../tests/breaks.py) tries to break the pages with double clicks, held keys, late clicks and slow or failed answers. **The protections it checks are part of consent.** [flows.py](../tests/flows.py) goes through the main paths. Both run the same steps against the JavaScript server and the real routes. [runs.py](../tests/runs.py) goes through every state of an agent run on the real routes, with a scripted agent on the real `needhound mcp`. With `SCREENS=folder` it keeps a picture of each state. [stage.py](../tests/stage.py) explains the options, and how a check says that it waits for an unfinished part.
 
 [audit.py](../tests/audit.py) looks for accessibility errors, overlaps, cut text and sideways scrolling in every state and at every address. It downloads one pinned test library, axe-core, into `target/`.
 
