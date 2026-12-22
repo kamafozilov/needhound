@@ -53,18 +53,17 @@ pub(super) fn root(mut path: PathBuf) -> Result<(PathBuf, String, File)> {
         OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )?);
+    let mut nested = false;
     for component in path.iter().skip(1) {
-        for marker in [".git", ".gitignore", ".ignore"] {
-            ensure!(
-                matches!(
-                    statat(&root, marker, AtFlags::SYMLINK_NOFOLLOW),
-                    Err(Errno::NOENT)
-                ),
-                Refused::Nested
-            );
-        }
+        nested |= [".git", ".gitignore", ".ignore"].iter().any(|marker| {
+            !matches!(
+                statat(&root, *marker, AtFlags::SYMLINK_NOFOLLOW),
+                Err(Errno::NOENT)
+            )
+        });
         root = directory(&root, component).map_err(Refused::from)?;
     }
+    ensure!(!nested, Refused::Nested);
     let info = fstat(&root)?;
     ensure!(
         info.st_ino != 0

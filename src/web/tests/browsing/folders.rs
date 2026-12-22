@@ -296,6 +296,7 @@ fn a_typed_path_and_the_dialog_give_the_same_reason() -> Result<()> {
         (path("file"), "folder_not_found"),
         (path("link"), "folder_linked"),
         (path("repo/inner"), "folder_nested"),
+        (path("repo/missing"), "folder_not_found"),
         (path("app/node_modules/one"), "folder_excluded"),
         (path("library"), "folder_library"),
         (path(""), "folder_library"),
