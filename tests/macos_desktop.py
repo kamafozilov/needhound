@@ -99,7 +99,9 @@ def verify(home, helper, shots):
         status, body = dialog(choose)
         review = json.loads(body)
         assert (status, review["root"]) == (200, str(project)), body
-        assert [source["name"] for source in review["sources"]] == ["README.md"]
+        absent = "Not in this folder"
+        assert {source["name"]: source["unavailable"] for source in review["sources"]} == {
+            "README.md": False, "Cargo.toml": absent, "package.json": absent, "pyproject.toml": absent}, body
         print("Folder dialog: focus, accessibility, one at a time, Cancel, Escape and a chosen project passed")
     finally:
         output(BINARY, "stop", cwd=home, env=env)

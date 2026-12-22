@@ -1,5 +1,6 @@
 """Link a repository and search a topic in the app, with synthetic GitHub and Ask HN answers only."""
 
+import re
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,6 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 from fixture import SIZES, chromium, fits, fixture, tab
 
 TOPIC = "webhook retries"
+REPORT = re.compile("^Choose: ")
 
 
 def verify(browser, output, size):
@@ -68,22 +70,21 @@ def verify(browser, output, size):
             shot("search")
             assert len(calls()) == 4
             button("Search once").click()
-            expect(page.locator(".tip")).to_have_count(5)
+            expect(page.get_by_role("checkbox", name=REPORT)).to_have_count(5)
             expect(page.locator("main img")).to_have_count(0)
             assert len(calls()) == 17
             shot("reports")
             for tick in range(4):
-                page.locator(".lead-tick").nth(tick).click()
+                page.get_by_role("checkbox", name=REPORT).nth(tick).press("Space")
             expect(page.get_by_text("Three reports at most.")).to_be_visible()
         (home / "mode").write_text("offline")
         with fixture(home) as url, tab(browser, url, size) as page:
             page.goto(f"{url}/discover/{TOPIC}")
-            expect(page.locator(".tip")).to_have_count(5)
+            expect(page.get_by_role("checkbox", name=REPORT)).to_have_count(5)
             assert len(calls()) == 17
             page.goto(f"{url}/discover/{TOPIC}?next=search")
             page.get_by_role("button", name="Search once", exact=True).click()
-            failed = page.locator(".coverage .is-bad")
-            expect(failed).to_contain_text("Ask HN")
+            expect(page.get_by_role("button", name="Try Ask HN again")).to_be_visible()
             before = len(calls())
             (home / "mode").unlink()
             page.get_by_role("button", name="Try Ask HN again").click()

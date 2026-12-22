@@ -85,6 +85,42 @@ pub fn logged(input: &str, log: impl Fn(&str) + Send + Sync + 'static) -> anyhow
     Ok(target)
 }
 
+/// Any repository name, with the content of the fixture. The word says what goes wrong:
+/// private, limited, offline or odd for the file list, broken for the download, bare for no files.
+pub fn answering(
+    input: &str,
+    word: String,
+    log: impl Fn(&str) + Send + Sync + 'static,
+) -> anyhow::Result<Target> {
+    let mut target = Target::new(input)?;
+    let (fixed, _) = fixture(false);
+    let name = target.repository.clone();
+    target.fetch = Box::new(move |path, raw| {
+        log(path);
+        match (word.as_str(), raw) {
+            ("private", false) => return Err(Error::NotPublic),
+            ("limited", false) => return Err(Error::Limited),
+            ("offline", false) | ("broken", true) => return Err(Error::Unavailable),
+            ("odd", false) => return Err(Error::Invalid),
+            _ => (),
+        }
+        let first = path.starts_with("/repos/");
+        let bytes = (fixed.fetch)(if first { "/repos/example/tide" } else { path }, raw)?;
+        if raw {
+            return Ok(bytes);
+        }
+        let mut answer: Value = serde_json::from_slice(&bytes).unwrap();
+        if first && !name.eq_ignore_ascii_case("example/tide") {
+            answer["full_name"] = json!(name);
+        }
+        if word == "bare" && answer["tree"].is_array() {
+            answer["tree"] = json!([]);
+        }
+        Ok(answer.to_string().into_bytes())
+    });
+    Ok(target)
+}
+
 pub fn failing(error: impl Fn() -> Option<Error> + Send + Sync + 'static) -> Target {
     let (mut target, _) = fixture(false);
     let fetch = target.fetch;
@@ -202,6 +238,16 @@ fn exact_selection_and_git_object_must_match() {
     for name in ["package.json", "pyproject.toml", "src/lib.rs", ".env"] {
         assert!(!review.accepts(&[name.into()]));
     }
+    let reasons = review.sources.iter().map(|one| one.unavailable);
+    assert_eq!(
+        reasons.collect::<Vec<_>>(),
+        [
+            None,
+            None,
+            Some("A link to another file"),
+            Some("Larger than 64 KB")
+        ]
+    );
     assert!(!review.accepts(&[]));
     assert!(!review.accepts(&["README.md".into(), "README.md".into()]));
     assert_eq!(calls.lock().unwrap().len(), 3);

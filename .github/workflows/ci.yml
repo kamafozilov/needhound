@@ -81,6 +81,7 @@ jobs:
           python tests/folder_reviews.py "$RUNNER_TEMP/screens"
           python tests/public_reviews.py "$RUNNER_TEMP/screens"
           python tests/schedules.py "$RUNNER_TEMP/screens"
+          python tests/reading.py "$RUNNER_TEMP/screens/reading"
       - name: Try to break it and go through the main paths
         run: |
           python tests/breaks.py
