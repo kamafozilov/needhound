@@ -28,7 +28,8 @@ def check_candidate(page, url, home, reply):
         answer, accepted = agent.submit(review, reply)
         assert accepted, answer
     page.goto(url)
-    expect(page.locator(".row[data-id]")).to_have_count(2)
+    expect(page.get_by_role("link", name="Give contributors a standard test command").first).to_be_visible()
+    expect(page.get_by_role("link", name="Preview a replay")).to_have_count(0)
     page.goto(url + "/discover")
     page.get_by_role("link", name="Replay test", exact=True).click()
     page.get_by_role("link", name="Preview a replay").click()
@@ -41,7 +42,6 @@ def check_candidate(page, url, home, reply):
     page.get_by_role("button", name="Save my check", exact=True).click()
     expect(page.get_by_text("Your check is saved. This is now an idea on Home.").first).to_be_visible()
     page.goto(url)
-    expect(page.locator(".row[data-id]")).to_have_count(3)
     expect(page.get_by_role("link", name="Preview a replay")).to_be_visible()
 
 

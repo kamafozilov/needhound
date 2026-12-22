@@ -141,9 +141,7 @@ class Stage:
             self.rest()
 
     def type(self, label, words):
-        field = self.page.locator(".field:visible").filter(
-            has=self.page.locator(".label", has_text=re.compile("^" + re.escape(label))))
-        field.locator(".input").click()
+        self.page.get_by_label(re.compile("^" + re.escape(label))).locator("visible=true").first.click()
         self.page.keyboard.type(words)
 
     def key(self, *keys):

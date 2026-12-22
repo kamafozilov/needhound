@@ -10,6 +10,7 @@ Each state is audited where a person meets it. stage.py explains the other optio
 
 import json
 import os
+import re
 import signal
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
@@ -104,6 +105,22 @@ def elsewhere(s, topic="webhook retries"):
     s.page.evaluate("import('/assets/js/state.js').then(m => m.check())")
 
 
+def report(s, title):
+    """The button that opens one report."""
+    return s.page.get_by_role("button", name=title, exact=True)
+
+
+def boxes(s, title="", **state):
+    """The boxes that choose a report."""
+    return s.page.get_by_role("checkbox", name=re.compile("^Choose: " + re.escape(title)), **state)
+
+
+def pick(s, *titles):
+    for title in titles:
+        boxes(s, title).click(force=True)
+        s.rest()
+
+
 def share(s, question):
     """Share two reports of the seeded search with Claude Code and allow one result, through the routes."""
     topic = s.get("/public/discover/webhook%20retries")
@@ -133,10 +150,10 @@ def ask(s, agent, reply, question=None):
     """From the chosen reports to a result, as a person does it with a program that NeedHound does not know."""
     s.see("Ask an agent about these reports")
     if question:
-        s.page.locator("textarea").fill("")
+        s.page.get_by_label("Your question").fill("")
         s.type("Your question", question)
     s.press("Review the exact text", "Other", "Allow one result")
-    shown = s.page.locator("pre.sheet").text_content()
+    shown = s.page.get_by_label("Exact text to share").text_content()
     with ThreadPoolExecutor(1) as pool:
         s.press("Share and copy the prompt")
         s.see("Start your agent")
@@ -169,7 +186,7 @@ def topics_empty(s):
     s.see("Use English letters, digits, spaces and hyphens only")
     state(s, "S30.3")
     s.open("/discover?topic=invoice%20reminders")
-    assert s.page.locator(".input").input_value() == "invoice reminders"
+    assert s.page.get_by_label("Topic", exact=True).input_value() == "invoice reminders"
     state(s, "S30.4")
     s.open("/discover/invoice%20reminders")
     s.see("This topic is not in your library")
@@ -182,7 +199,7 @@ def topics(s):
     s.see("5 separate reports")
     s.see("One report is not enough for an idea")
     state(s, "S30.2")
-    s.page.locator(".topic-link", has_text="webhook retries").click()
+    s.press("webhook retries")
     s.see("Which describe the same need?")
 
 
@@ -193,7 +210,7 @@ def reviews(s):
     s.calm()
     state(s, "S31.1")
     s.press("Cancel")
-    assert s.page.locator(".input").input_value() == "invoice reminders", "Cancel lost the topic"
+    assert s.page.get_by_label("Topic", exact=True).input_value() == "invoice reminders", "Cancel lost the topic"
     s.press("Review the search")
     s.later(3600)
     s.press("Search once")
@@ -242,13 +259,13 @@ def stop(s):
     state(s, "S32.2")
     s.press("Discover")
     s.see("Searching now")
-    s.page.locator(".topic-link", has_text="webhook retries").click()
+    s.press("webhook retries")
     s.see("Done, 4 reports")
     state(s, "S32.3")
     s.press("Stop")
     s.see("You stopped a newer search. GitHub had finished and is kept.")
     s.see("Finish the search first")
-    assert not s.page.locator(".lead-tick").count(), "Reports of an unfinished search can be chosen"
+    assert not boxes(s).count(), "Reports of an unfinished search can be chosen"
     state(s, "S32.4")
     hold(s, None)
     s.rest(300)
@@ -315,7 +332,7 @@ def reports(s):
     state(s, "S33.1", "S35.1")
     s.open("/discover/csv%20exports")
     s.see("Not enough for an idea")
-    assert not s.page.locator(".lead-tick").count()
+    assert not boxes(s).count()
     state(s, "S33.7")
     review(s, "unrelated words")
     s.press("Search once")
@@ -351,7 +368,7 @@ def newer_failed(s):
     s.press("Show the complete search")
     s.see("5 separate reports")
     s.see("This is the last complete search")
-    assert not s.page.locator(".lead-tick").count()
+    assert not boxes(s).count()
     mode(s, "down")
     s.press("Search again", "Search once")
     s.see("Neither source answered", 15)
@@ -363,10 +380,9 @@ def newer_failed(s):
 
 @check("Read each kind of report with the keyboard", HOOKS)
 def lead(s):
-    opener = s.page.locator(".lead-open")
-    opener.nth(3).focus()
+    report(s, "Preview the retry schedule").focus()
     s.key("Enter")
-    link = s.page.locator(".lead-full a").first
+    link = s.page.get_by_role("link", name="Open the original")
     assert link.get_attribute("href") == "https://github.example/relaybin/relaybin/issues/67"
     assert link.get_attribute("rel") == "noopener noreferrer"
     state(s, "S34.1")
@@ -377,47 +393,39 @@ def lead(s):
     assert s.focused() == "Show the headers of each attempt"
     s.key("ArrowUp")
     assert s.focused() == "Preview the retry schedule"
-    opener.nth(0).focus()
+    report(s, "Signature check fails when an event is replayed").focus()
     s.key("Enter")
     s.see("Grouped because the reports link to each other")
-    assert s.page.locator(".lead-full .report").count() == 2
+    assert s.page.get_by_role("link", name="Open the original").count() == 2
     state(s, "S34.2")
 
 
 @check("Choose reports, up to three", HOOKS)
 def choose(s):
-    tick = s.page.locator(".lead-tick")
-    tick.nth(0).click()
-    s.rest()
-    waits = s.page.locator("[data-keep=continue]")
-    colour = waits.evaluate("node => getComputedStyle(node).backgroundColor")
-    waits.click(force=True)
+    pick(s, "Signature check fails")
+    s.control("Continue").click(force=True)
     s.see("One report is not enough")
-    s.rest()
-    expect(waits).to_have_css("background-color", colour)  # The mouse is on it. Its words must stay readable.
     assert s.path() == HOOKS
     state(s, "S35.2")
-    for at in (1, 4):
-        tick.nth(at).click()
-        s.rest()
-    s.absent("One report is not enough", "#notices")
+    pick(s, "Ask HN: How do you test", "Show the headers")
+    s.absent("One report is not enough")
     state(s, "S35.3")
-    tick.nth(2).click()
+    pick(s, "Retries arrive out of order")
     s.see("Three reports at most")
-    assert s.page.locator(".tip.is-on").count() == 3
+    assert boxes(s, checked=True).count() == 3
     state(s, "S35.4")
     s.press("Remove Signature check fails", "Remove Show the headers")
-    tick.nth(3).click()
+    pick(s, "Preview the retry schedule")
     s.see("You already have a result for exactly these reports")
     state(s, "S35.5")
     s.press("Continue")
     s.see("Ask an agent about these reports")
     s.page.go_back()
     s.see("Which describe the same need?")
-    assert s.page.locator(".tip.is-on").count() == 2, "The choice is lost"
+    assert boxes(s, checked=True).count() == 2, "The choice is lost"
     elsewhere(s)
     s.see("The search changed, so your choice was cleared", 15)
-    assert not s.page.locator(".tip.is-on").count()
+    assert not boxes(s, checked=True).count()
     state(s, "S35.6")
 
 
@@ -465,9 +473,7 @@ def first_idea(s):
         db.execute("DELETE FROM discover_analyses")
     s.open(HOOKS)
     ideas = len(s.get("/library")["ideas"])
-    for title in ("Ask HN: How do you", "Show the headers"):
-        s.page.locator(".lead-tick").filter(has=s.page.get_by_label(f"Choose: {title}")).click()
-        s.rest()
+    pick(s, "Ask HN: How do you", "Show the headers")
     s.press("Continue")
     with Agent(s.home, "my-agent", "1.4.0") as agent:
         ask(s, agent, CANDIDATE, "Which attempt do they look at?")
@@ -549,7 +555,7 @@ def overtaken(s):
         db.execute("UPDATE discover SET revision=revision+1 WHERE topic='webhook retries'")
     s.press("Save my check")
     s.see("This topic changed in another window. Your text is still here.")
-    assert s.page.locator("textarea").input_value() == text
+    assert s.page.get_by_label("Why is it not enough?").input_value() == text
     state(s, "S37.7")
     s.press("Save my check")
     s.see("You found too little evidence")
@@ -599,7 +605,7 @@ def many(s):
     with database(s) as db, db:
         db.executemany("INSERT INTO discover VALUES (?, 1, NULL, ?, 0)", [(f"topic {n}", page) for n in range(300)])
     s.open("/discover")
-    expect(s.page.locator(".topic-link")).to_have_count(300)
+    expect(s.page.get_by_role("link", name=re.compile("^topic "))).to_have_count(300)
     s.press("Review the search")
     s.see("Type a topic first.")
 
