@@ -228,6 +228,9 @@ def restarted(browser, page, url, home):
     page.get_by_role("button", name="Stop the run and block sharing").click()
     expect(page.get_by_text("The block stays on after a restart.")).to_be_visible()
     expect(switch).to_be_checked()
+    page.reload()
+    for ending in ("You stopped it. Nothing was read", "NeedHound restarted after the text was read"):
+        expect(page.locator("main")).to_contain_text(ending)
     with library(home) as db:
         assert db.execute("SELECT state, read_at FROM agent_runs WHERE id=?", (run["id"],)).fetchone() == ("stopped", None)
     audit(page)  # S61.3

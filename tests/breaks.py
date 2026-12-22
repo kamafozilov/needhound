@@ -239,7 +239,7 @@ def copied(s):
         s.go(f"/projects/{s.rivet}?next=read")
         if works:
             s.see("Read Rivet again")
-            s.press("Read", "Choose the text")
+            s.press("Read", "Choose the text", "Select all")
         s.see("Choose what your agent may read")
         s.rest()
         s.press("Review the exact text")

@@ -150,9 +150,8 @@ async fn approve(
                 app.reads.forget(id);
                 app.schedules.forget(Some(id));
             }
-            Removal::Topic(topic) => app.live.forget(Some(topic)),
+            Removal::Topic(_) => (),
             Removal::Everything => {
-                app.live.forget(None);
                 app.reads.clear();
                 app.schedules.forget(None);
             }

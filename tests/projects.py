@@ -21,6 +21,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from agent import Agent, refused
 from audit import audit
+from fake_agents import change
 from fixture import SIZES, chromium, fixture, fixture_binary, tab
 from stage import NETWORK, Stage, fill, read, records
 
@@ -211,6 +212,11 @@ def project_list(s):
 @scene()
 def one_project(s):
     home = f"/projects/{s.rivet}"
+    s.open(home)
+    s.see("ideas")
+    s.absent("No agent is connected yet")
+    change(s.home, "claude", entry=None)
+    s.send("POST", "/agents/check", {})
     s.open(home)
     s.see("No agent is connected yet")
     s.see("ideas")

@@ -333,7 +333,8 @@ def connect_agent(s):
     share(s, "Share and copy the command")
     s.see("Start Codex")
     answer(s, "Codex")
-    s.see("for Rivet", 15)
+    # Rivet has ideas already, so the real server asks the person to compare. The mock returns a finished result.
+    s.see("This looks like an idea you have" if s.real else "for Rivet", 15)
 
 
 @check("Decide on five ideas with the mouse, undo one and find one later")

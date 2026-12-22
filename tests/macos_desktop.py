@@ -97,10 +97,11 @@ def verify(home, helper, shots):
         def cancel(press):
             def answer(pid):
                 # A panel that just opened can miss a press or a key. A person would press again.
-                for _ in range(4):
+                for presses in range(1, 5):
                     press(pid)
                     time.sleep(2)
                     if not windows("Choose a Folder"):
+                        print(f"Folder dialog: closed after press {presses}", flush=True)
                         break
             return answer
 

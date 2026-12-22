@@ -133,11 +133,6 @@ impl Live {
         self.changed();
     }
 
-    /// Forgets why a search was not saved, for one topic or for all.
-    pub(super) fn forget(&self, topic: Option<&str>) {
-        lock(&self.unsaved).retain(|one, _| topic.is_some_and(|topic| one != topic));
-    }
-
     /// Hold this while NeedHound serves. When it goes, no search sends another request.
     pub(crate) fn serving(self: &Arc<Self>) -> Serving {
         Serving(self.clone())

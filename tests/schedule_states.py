@@ -234,7 +234,9 @@ def decisions(walk, second):
     expect(walk.main).not_to_contain_text("Docker")
     walk.press("Read and review")
     expect(page).to_have_url(re.compile("/projects/"))
-    walk.read_folder()
+    walk.state("S43.4", f"Read {FOLDER} again", str(walk.home / FOLDER))
+    walk.press("Read")
+    walk.title("found in")
 
     walk.set_up(TOPIC)
     walk.set()
@@ -348,6 +350,8 @@ def an_agent(walk, project):
         assert answer == ('{"accepted":true}', True), answer
     walk.open(f"/activity?target={project}")
     walk.state("S70.1b", "Agent run", "Not enough evidence", "bytes to Claude Code")
+    walk.read_folder()
+    walk.state("S43.3", "You have a result for this text")
 
 
 def many(walk, project):
