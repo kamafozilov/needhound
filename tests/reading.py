@@ -9,7 +9,6 @@ import hashlib
 import shutil
 import sqlite3
 import sys
-import threading
 import time
 from contextlib import closing, contextmanager
 from pathlib import Path
@@ -109,6 +108,14 @@ class Walk:
         for route in requests:
             route.continue_()
 
+    @contextmanager
+    def answer(self, status, code, message, **more):
+        """The folder route gives this prepared answer."""
+        self.page.route("**/api/folder", lambda route: route.fulfill(
+            status=status, json={"error": {"code": code, "message": message, **more}}))
+        yield
+        self.page.unroute("**/api/folder")
+
     def change(self, sql, *values):
         with closing(sqlite3.connect(self.home / ".needhound/needhound.sqlite3")) as db, db:
             db.execute(sql, values)
@@ -170,11 +177,9 @@ def dialog(walk, browser):
             second.see("S16.4", "Another folder window is open", "Finish there first")
     walk.see("S16.2", "You closed the folder window. Nothing was read.")
     # Five minutes are too long for this check. folder.rs proves the real limit.
-    walk.page.route("**/api/folder", lambda route: route.fulfill(
-        status=408, json={"error": {"code": "dialog_timeout", "message": "It was open for five minutes."}}))
-    walk.press("Choose a folder")
-    walk.see("S16.3", "The folder window timed out", "Nothing was read")
-    walk.page.unroute("**/api/folder")
+    with walk.answer(408, "dialog_timeout", "It was open for five minutes."):
+        walk.press("Choose a folder")
+        walk.see("S16.3", "The folder window timed out", "Nothing was read")
     with walk.order("broken"):
         walk.press("Choose a folder")
         walk.see("S16.5", "No folder window on this computer", "Type the path instead")
@@ -185,7 +190,7 @@ def dialog(walk, browser):
 
 def refusals(walk):
     code = walk.home / "code"
-    for name in ("kite/node_modules/one", "outer/inner", "rules", "busy"):
+    for name in ("kite/node_modules/one", "outer/inner", "rules"):
         (code / name).mkdir(parents=True)
     (code / "outer/.gitignore").write_text("")
     (code / "rules/.gitignore").symlink_to(code / "kite/README.md")
@@ -203,19 +208,11 @@ def refusals(walk):
         walk.path(path)
         walk.see(f"S16.7{letter}", words, "Add a project")
         expect(walk.page.get_by_label("Or type its full path")).to_have_value(str(path))
-    done = threading.Event()
-
-    def write():
-        while not done.wait(0.002):
-            (code / "busy/README.md").write_text(str(time.monotonic()))
-
-    writer = threading.Thread(target=write)
-    writer.start()
-    walk.path(code / "busy")
-    expect(walk.main).to_contain_text("kept changing for three seconds", timeout=10000)
-    done.set()
-    writer.join()
-    walk.see("S16.7h", "Wait until the work there stops")
+    # A test cannot keep a real file busy at every moment on a slow computer. local/tests.rs proves the real limit.
+    with walk.answer(422, "folder_changing", "Files in this folder kept changing for three seconds. "
+                     "Wait until the work there stops, then try again.", field="path"):
+        walk.path(code / "busy")
+        walk.see("S16.7h", "Wait until the work there stops")
     with walk.held("PUT", "/folder"):
         walk.path(code / "kite")
         walk.see("S16.8", "Checking the folder")

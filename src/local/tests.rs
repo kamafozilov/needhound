@@ -360,6 +360,36 @@ fn a_change_time_in_the_future_is_not_called_a_change() -> Result<()> {
 }
 
 #[test]
+fn a_folder_that_keeps_changing_is_refused_after_three_seconds() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("README.md");
+    fs::write(&path, "Usage")?;
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let (error, took) = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                fs::write(&path, "Usage").unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        // A pause of the writer that is shorter than this does not look like the end of the changes.
+        SLOW.set(Duration::from_secs(2));
+        let started = Instant::now();
+        let result = Review::prepare(dir.path());
+        SLOW.set(Duration::ZERO);
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        (result.err(), started.elapsed())
+    });
+    assert_eq!(
+        error.unwrap().downcast_ref(),
+        Some(&Refused::Changing),
+        "{took:?}"
+    );
+    assert!(took >= Duration::from_secs(3));
+    Ok(())
+}
+
+#[test]
 fn ignore_rules_that_make_no_sense_stop_the_read_with_their_own_reason() -> Result<()> {
     let dir = tempdir()?;
     fs::write(dir.path().join("README.md"), "Usage")?;
