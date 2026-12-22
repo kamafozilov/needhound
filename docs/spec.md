@@ -11,14 +11,14 @@ Start with the user's existing agent, without copying a prompt or importing conv
 1. **Choose a folder.** Show the root and proposed scope. Git is optional. If the user cancels before approval, read no project content and save no link.
 2. **Read locally.** With permission, read the README and selected manifests, including current edits. Never run project code. Save the link after a successful read. Show a local summary and the files used or skipped. Let the user add a short description if needed. Don't send an empty request.
 3. **Review what leaves.** Show the exact, editable content NeedHound would share, its sources, destination and possible usage costs. Omit raw files, local paths and private names by default. Never send secrets, cookies or browser profiles. Only retained evidence can support a claim. Reading is not permission to share.
-4. **Ask the agent.** After approval, the user's agent calls NeedHound through the Model Context Protocol (MCP) for this project and returns a result. Offer the same records through a project-bound CLI. A retry with unchanged inputs must not create a second idea.
+4. **Ask the agent.** After approval, the user's agent calls NeedHound through the Model Context Protocol (MCP) for this project and returns a result. A retry with unchanged inputs must not create a second idea.
 5. **Review the result.** Show the specific trigger in approved material, a feature, improvement or technology that could help, the closest alternative and the remaining gap. Otherwise explain what evidence is missing. A local observation is not proof of wider demand.
 
 For a **public GitHub repository**, replace the first two steps with a read-only link. Show the target before any network request. Check public metadata without credentials, then confirm the exact revision and file scope before reading content. A checkout and its remote can differ. Keep them separate. Preserve the source commit on recorded results. Never forward repository metadata, raw files or other project data to an agent automatically.
 
 ## Discover ideas without a project
 
-[Discover](../README.md#search-public-reports) collects and reopens leads. A separate agent review can return a candidate or explain why the evidence falls short. The user checks independence, the shared need and the alternative before recording a supported idea for Home. Live quality evaluation is still planned.
+[Discover](../README.md#find-a-new-idea) collects and reopens leads. A separate agent review can return a candidate or explain why the evidence falls short. The user checks independence, the shared need and the alternative before recording a supported idea for Home. Live quality evaluation is still planned.
 
 Start with recent Ask HN discussions and public GitHub issues. Show the selected services and any outgoing public query before searching. No repository or sign-in is required. Never derive a query from private context or reuse project credentials.
 
@@ -54,7 +54,7 @@ Each run targets one project or one Discover search. Keep the last attempt separ
 
 ## Scheduling and permissions
 
-NeedHound supports Manual and Review first for [topics, folders and public repositories](../README.md#repeat-a-read-on-a-schedule). The switch that runs schedules is off on every launch. Automatic is not available.
+NeedHound supports Manual and Review first for [topics, folders and public repositories](../README.md#decide). The switch that runs schedules is off on every launch. There is no automatic mode: a schedule never starts an agent.
 
 Read, share, schedule and spend are separate permissions. Each project and Discover has its own mode:
 
@@ -62,7 +62,6 @@ Read, share, schedule and spend are separate permissions. Each project and Disco
 | --- | --- |
 | Manual (default) | Only the user starts a run. |
 | Review first | Collect within the approved scope at the chosen interval. Stop at a local draft. No AI request until reviewed and approved. |
-| Automatic (gated) | Require explicit approval of scope, account, destination, allowed content changes and interval, provider permission for unattended use and enforceable spending limits. Otherwise offer Review first. |
 
 Schedules require an awake computer and a running app. Skip missed times and targets with a run or draft in progress. Pause on scope, account or provider changes and require new approval. Review new private text separately. Stop at limits. No paid fallback, silent account switch or automatic retry of a model request.
 
