@@ -312,10 +312,10 @@ impl Review {
                 "not selected"
             } else if ignored.matched(name, false).is_ignore() {
                 "ignored"
-            } else if snapshot.add(name, &read(source)?) {
-                continue;
+            } else if let Err(reason) = snapshot.add(name, &read(source)?) {
+                reason
             } else {
-                "empty, binary or invalid format"
+                continue;
             };
             snapshot.skipped.push(format!("{name}: {reason}"));
         }
