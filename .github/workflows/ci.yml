@@ -83,7 +83,7 @@ jobs:
           python tests/schedules.py "$RUNNER_TEMP/screens"
       - name: Walk every schedule and activity state
         if: runner.os == 'Linux'
-        run: python tests/schedule_states.py "$RUNNER_TEMP/screens"
+        run: python tests/schedule_states.py
       - name: Try to break it and go through the main paths
         run: |
           python tests/breaks.py

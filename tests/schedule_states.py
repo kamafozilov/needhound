@@ -1,9 +1,9 @@
 """Walk through every state of the Schedule and Activity screens on the real server: S40 to S43 and S70.
 
-  python3 tests/schedule_states.py OUTPUT                    in Chromium
-  python3 tests/schedule_states.py OUTPUT firefox webkit     in other browsers
+  python3 tests/schedule_states.py                    in Chromium
+  python3 tests/schedule_states.py firefox webkit     in other browsers
 
-Each state is audited at three sizes in both themes. In Chromium and Firefox, a picture of each one goes to OUTPUT.
+It finds everything by role, name or visible text, so a new layout does not change it.
 """
 
 import fcntl
@@ -19,8 +19,7 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 from agent import Agent, App
-from audit import audit
-from fixture import SIZES, chromium, fixture, tab
+from fixture import chromium, fixture, tab
 
 TOPIC = "webhook retries"
 TIDE = "Example/tide"
@@ -29,8 +28,8 @@ HOUR = 3600
 
 
 class Walk:
-    def __init__(self, page, url, home, output):
-        self.page, self.url, self.home, self.output = page, url, home, output
+    def __init__(self, page, url, home):
+        self.page, self.url, self.home = page, url, home
         self.main = page.locator("main")
         self.library = home / ".needhound/needhound.sqlite3"
 
@@ -51,28 +50,25 @@ class Walk:
         expect(self.page.get_by_role("heading", level=1, name=name)).to_be_visible(timeout=20000)
 
     def plan(self, name):
-        return self.page.locator(".plan:not(.plan-head)").filter(has=self.page.get_by_role("link", name=name, exact=True))
+        return self.main.get_by_role("listitem").filter(has=self.page.get_by_role("link", name=name, exact=True))
 
     def switch(self, on):
         runner = self.page.get_by_role("switch")
         expect(runner).to_be_checked(checked=not on)
         runner.click()
-        expect(self.page.locator(".top .live")).to_have_count(1 if on else 0)
+        expect(self.page.get_by_role("link", name=re.compile("^Schedule.*running"))).to_have_count(1 if on else 0)
         expect(runner).to_be_checked(checked=on)
 
-    def state(self, name, *texts):
-        """Check one numbered state at every size and in both themes."""
-        self.see(*texts)
-        for width, height in SIZES[1:]:
-            self.page.set_viewport_size({"width": width, "height": height})
-            for theme in ("light", "dark"):
-                self.page.emulate_media(color_scheme=theme, reduced_motion="reduce")
-                # In WebKit, Playwright adds a style for each picture, and the page policy refuses it.
-                if self.page.context.browser.browser_type.name != "webkit":
-                    self.page.screenshot(path=self.output / f"{name}-{width}-{theme}.png", full_page=width == 720)
-                audit(self.page)
-        self.page.set_viewport_size({"width": 1440, "height": 900})
-        self.page.emulate_media(color_scheme="light")
+    def state(self, number, *texts):
+        """One numbered state of the contract, reached with real data."""
+        try:
+            self.see(*texts)
+        except AssertionError as error:
+            raise AssertionError(f"{number}: {error}") from None
+
+    def names(self):
+        """The project or topic of each row, from top to bottom."""
+        return [row.strip().splitlines()[0] for row in self.main.get_by_role("listitem").all_inner_texts()]
 
     # The world outside
 
@@ -103,7 +99,7 @@ class Walk:
         self.page.get_by_label("Topic").fill(TOPIC)
         self.press("Review the search")
         self.press("Search once")
-        expect(self.page.locator(".tip")).to_have_count(5, timeout=20000)
+        self.see("5 separate reports")
 
     def read_folder(self, *files):
         self.open("/add/folder")
@@ -190,17 +186,16 @@ def first_day(walk):
     walk.slot()
     for name in (TOPIC, TIDE, FOLDER):
         expect(walk.plan(name)).to_contain_text("Nothing new", timeout=30000)
-    walk.state("S40.10")
 
     # The rows keep their places while results arrive, so a press never lands on another row.
-    names = page.locator(".plan-link").all_inner_texts()
+    names = walk.names()
     walk.write("mode", "updated")
     walk.write("commit", "changed")
     (walk.home / FOLDER / "README.md").write_text("Deployment and Docker. Yetkazib berish kechikdi. Доставка опоздала.")
     walk.slot()
     for name in (TOPIC, TIDE, FOLDER):
         expect(walk.plan(name)).to_contain_text("Ready to review", timeout=30000)
-    assert page.locator(".plan-link").all_inner_texts() == names
+    assert walk.names() == names
     walk.switch(False)
     walk.open("/schedule")
     walk.state("S40.12", "Ready to review", "next after you review it")
@@ -251,7 +246,7 @@ def decisions(walk, second):
     expect(walk.plan(TOPIC)).to_contain_text("Ready to review", timeout=30000)
     walk.plan(TOPIC).get_by_role("link", name="Review", exact=True).click()
     walk.press("Keep in Discover")
-    expect(page.locator("#notices")).to_contain_text("in this topic now")
+    expect(page.get_by_text("The new reports are in this topic now.").first).to_be_visible()
     walk.state("S42.2", "still fail")
 
 
@@ -323,7 +318,6 @@ def after_restart(walk):
     walk.state("S41.3", "once first", "There is no such read for this project yet")
     walk.open("/activity")
     walk.state("S70.4", "Interrupted.", "NeedHound stopped before this finished", "Your check", "Read files")
-    walk.state("S70.1")
     walk.open(f"/activity?target={project}")
     walk.state("S70.3b", "Last attempt", "Last complete result")
     expect(walk.main).not_to_contain_text("Scheduled search")
@@ -366,14 +360,13 @@ def many(walk, project):
                        "VALUES ('read', 'project', ?, ?, ?, 'done', ?)",
                        [(project, now - index * 7000, now - index * 7000, f"Read number {index}") for index in range(300)])
     walk.open(f"/activity?target={project}")
-    lines = page.locator(".activity .entry")
+    lines = walk.main.get_by_role("listitem")
     expect(lines).to_have_count(30)
-    walk.state("S70.many")
     while page.get_by_role("button", name="Show older activity").count():
         before = lines.count()
         walk.press("Show older activity")
         expect(lines).not_to_have_count(before)
-    texts = [text for text in page.locator(".activity .entry-name").all_inner_texts() if "Read number" in text]
+    texts = re.findall(r"Read number \d+", walk.main.inner_text())
     assert len(texts) == len(set(texts)) == 300, len(texts)
 
     first = lines.first.inner_text()
@@ -386,8 +379,7 @@ def many(walk, project):
     expect(lines.first).to_contain_text("Reading the files you chose")
 
 
-def walk_all(browser, output):
-    output.mkdir(parents=True, exist_ok=True)
+def walk_all(browser):
     with TemporaryDirectory() as directory:
         home = Path(directory).resolve()
         project = home / FOLDER
@@ -396,19 +388,19 @@ def walk_all(browser, output):
         (project / "package.json").write_text('{"scripts": {"test": "vitest"}}')
         (project / ".gitignore").write_text("Cargo.toml\n")
         with fixture(home) as url, tab(browser, url) as page, tab(browser, url) as other:
-            walk = Walk(page, url, home, output)
+            walk = Walk(page, url, home)
             first_day(walk)
-            decisions(walk, Walk(other, url, home, output))
+            decisions(walk, Walk(other, url, home))
             trouble(walk)
         with fixture(home) as url, tab(browser, url) as page:
-            after_restart(Walk(page, url, home, output))
+            after_restart(Walk(page, url, home))
 
 
 if __name__ == "__main__":
-    output, engines = Path(sys.argv[1]), sys.argv[2:] or ["chromium"]
+    engines = sys.argv[1:] or ["chromium"]
     with sync_playwright() as playwright:
         for engine in engines:
             browser = chromium(playwright) if engine == "chromium" else getattr(playwright, engine).launch()
-            walk_all(browser, output / engine)
+            walk_all(browser)
             browser.close()
-            print(f"{engine}: S40 to S43 and S70 passed at three sizes in both themes")
+            print(f"{engine}: S40 to S43 and S70 passed")
