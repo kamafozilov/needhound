@@ -56,6 +56,16 @@ Version 13 adds [settings](../src/library/settings.rs), a permanent `mark` and a
 
 `record_run` saves one agent result. It checks every field, resolves cited item IDs against the approved items and stores only those items. The same result again is accepted without a new idea. A different one is refused.
 
+### Disconnecting, moving and removing
+
+A project is `linked`, `not_found` (its folder or repository was missing at the last look) or `disconnected`. [projects.rs](../src/web/projects.rs) and [removal.rs](../src/web/removal.rs) change that.
+
+- **Disconnect** keeps every record. It stops an open run, ends the schedule and drops a scheduled result that waits for review. Reviews that were opened before it no longer work. Only a new approved read connects the project again.
+- **Locate** compares the old and new folder first, without reading a file. The ideas stay, also when it is a different folder. The schedule stays off. One folder can belong to one project only.
+- **Remove** takes one project, one topic or everything. The approval belongs to the numbers on the screen. If they changed, nothing is deleted. A topic keeps the ideas that came from it, with the reports they cite.
+
+[Deletion](../src/library/removal.rs) is one transaction. SQLite overwrites deleted text with zeros (`secure_delete`), and `VACUUM` before and after clears what earlier versions left in the file. This covers the library and its journal, not backups, snapshots or freed disk blocks. A read, search or scheduled job that was on its way checks before each request and before it saves. If its project or topic is gone, it saves nothing.
+
 ## Local folders
 
 The [folder selector](../src/web/browsing/folder.rs) accepts `PUT /api/folder` with an empty JSON object for the system window, or with one typed path. Both go through the same checks and give the same reasons for a refusal. For the window, the service runs a fixed `choose folder` script with `/usr/bin/osascript` on macOS or `/usr/bin/zenity` on Linux. The macOS script first starts as a small AppKit app and asks for focus, so keys such as Escape reach the dialog instead of the browser and assistive tools can read it. One dialog or folder read can run at a time. The dialog times out after five minutes. Choosing a folder pins a directory handle and returns a metadata preview with a single-use ID. A new preview for the same folder replaces the previous one. `DELETE` cancels. `POST` needs the ID and selected names, and checks the saved review version before the read. The prompt expires after five minutes and does not survive restart.
@@ -156,11 +166,12 @@ uv run --with playwright==1.66.0 tests/public_reviews.py target/screenshots
 uv run --with playwright==1.66.0 tests/schedules.py target/screenshots
 uv run --with playwright==1.66.0 tests/breaks.py
 uv run --with playwright==1.66.0 tests/flows.py
+uv run --with playwright==1.66.0 tests/projects.py target/screenshots
 ```
 
 [shell.py](../tests/shell.py) opens every address at five sizes and checks that opening one writes and contacts nothing. It also stops and restarts the service under an open page. [desktop.py](../tests/desktop.py) uses the built program with a recording opener. [folder_reviews.py](../tests/folder_reviews.py), [public_reviews.py](../tests/public_reviews.py) and [schedules.py](../tests/schedules.py) go through the consent steps on synthetic sources.
 
-[breaks.py](../tests/breaks.py) tries to break the pages with double clicks, held keys, late clicks and slow or failed answers. **The protections it checks are part of consent.** [flows.py](../tests/flows.py) goes through the main paths. Both run the same steps against the JavaScript server and the real routes. [stage.py](../tests/stage.py) explains the options, and how a check says that it waits for an unfinished part.
+[breaks.py](../tests/breaks.py) tries to break the pages with double clicks, held keys, late clicks and slow or failed answers. **The protections it checks are part of consent.** [flows.py](../tests/flows.py) goes through the main paths. Both run the same steps against the JavaScript server and the real routes. [stage.py](../tests/stage.py) explains the options, and how a check says that it waits for an unfinished part. [projects.py](../tests/projects.py) goes through every state of the project screens on the real routes, and searches the raw library files after each removal.
 
 [audit.py](../tests/audit.py) looks for accessibility errors, overlaps, cut text and sideways scrolling in every state and at every address. It downloads one pinned test library, axe-core, into `target/`.
 

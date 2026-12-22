@@ -4,7 +4,8 @@ The fixture runs the real routes and pages. Only what lies outside NeedHound is 
 the folder window and the clock. Change it while it runs by writing files in its folder:
 
   mode      complete (default), offline, updated and the other modes in src/web/tests/sources.rs
-  commit    "changed" gives example/tide a new commit
+  commit    "changed" gives example/tide a new commit. "gone" and "offline" make GitHub fail
+  hold      while this file exists, an outside request that started does not get its answer
   offset    seconds to add to the clock. Approvals and text in memory get older too
   folder    the path that the next folder window returns. Without this file the window is canceled
 

@@ -9,7 +9,7 @@ use std::{
 use super::{sources::fixture as pages, *};
 use crate::{
     discover::Fetch,
-    github::tests::{logged, scheduled},
+    github::tests::{failing, logged, scheduled},
     web::{browsing::folder::Picker, runner},
 };
 
@@ -307,6 +307,9 @@ fn serve() -> Result<()> {
                 .open(home.join("requests"))
                 .unwrap();
             writeln!(file, "{request}").unwrap();
+            while home.join("hold").exists() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
         }
     };
     let (mode, commit, offset, skipped) = (text.clone(), text.clone(), text.clone(), text);
@@ -326,12 +329,11 @@ fn serve() -> Result<()> {
         pages(mode, fetch_log.clone())(endpoint, path)
     });
     let outside = Outside {
-        select: Box::new(move |name| {
-            if commit("commit").trim() == "changed" {
-                Ok(scheduled("changed".into(), log.clone()))
-            } else {
-                logged(name, log.clone())
-            }
+        select: Box::new(move |name| match commit("commit").trim() {
+            "changed" => Ok(scheduled("changed".into(), log.clone())),
+            "gone" => Ok(failing(|| Some(crate::public::Error::NotPublic))),
+            "offline" => Ok(failing(|| Some(crate::public::Error::Unavailable))),
+            _ => logged(name, log.clone()),
         }),
         fetch,
         picker: Box::new(move || {

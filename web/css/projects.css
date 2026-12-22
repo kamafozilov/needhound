@@ -11,6 +11,7 @@
 .results-list .entry { grid-template-columns: minmax(0, 1.8fr) minmax(0, .8fr) 170px; min-height: 60px; }
 .results-list .entry-title { font-size: var(--t2); }
 .results-list .entry > :last-child { text-align: end; }
+.project .results-head { grid-template-columns: minmax(0, 1fr); }
 .project .rows { margin-bottom: var(--s5); }
 .project .badge.big { margin-right: -4px; }
 .split > .wide > .say { margin-bottom: var(--s5); }

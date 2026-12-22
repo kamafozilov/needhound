@@ -58,7 +58,7 @@ const sharing = ({ run, runs }, ctx) => {
 }
 
 const yours = ({ data }, ctx) => {
-  const topics = store.schedule.targets.filter(one => one.kind === 'discover'), projects = store.projects, none = !projects.length && !topics.length
+  const topics = store.schedule.targets.filter(one => one.kind === 'discover'), projects = store.projects, none = !projects.length && !topics.length, empty = none && !data.counts.ideas && !data.counts.runs
   const gone = name => () => { ctx.reload(); notice(`${name} was removed.`) }
   const point = (glyph, text) => h('li', icon(glyph, 18), h('span', text))
   return frame('/settings/data', h('h1', { tabindex: -1 }, 'Your data'), h('p.lead', 'Everything NeedHound knows is in one folder on this computer.'),
@@ -67,7 +67,7 @@ const yours = ({ data }, ctx) => {
     h('div.two.part', h('section', h('h2', 'Stored here'), h('ul.points', point('check', 'Ideas, your decisions and the evidence each idea cites'), point('check', 'Folder paths, repository names and topics'), point('check', 'When something was read or shared, and its size'))),
       h('section', h('h2', 'Never stored'), h('ul.points', point('close', 'The full text that was read or shared'), point('close', 'Agent accounts, keys or plan details'), point('close', 'Statistics about how you use it. NeedHound has no server')))),
     !none && h('section.part', h('h2', 'Remove one project or topic'), h('p.soft', 'A project goes with its ideas and decisions. A topic goes with its reports, and its ideas stay. You see the exact numbers first.'), h('ul.settings', [...projects.map(one => h('li', h('div.entry-name', badge(one), h('p.strong', one.name)), button('Remove project', () => removal('project', one.id, one.name, gone(one.name)), { kind: 'slim', name: `Remove project ${one.name}`, title: null }))), ...topics.map(one => h('li', h('div.entry-name', badge({}), h('p.strong', one.name)), button('Remove topic', () => removal('topic', one.target, one.name, gone(one.name)), { kind: 'slim', name: `Remove topic ${one.name}`, title: null })))])),
-    h('section.part', h('h2', 'Delete all data'), h('ul.settings', row('Everything NeedHound knows', none ? 'There is nothing to delete yet.' : 'Projects, topics, ideas, decisions and settings. This cannot be undone.', button('Delete all data', () => removal('everything', null, 'all data', () => { ctx.go('/welcome'); notice('All data was deleted.', { keep: true }) }), { kind: 'danger', disabled: none })))))
+    h('section.part', h('h2', 'Delete all data'), h('ul.settings', row('Everything NeedHound knows', empty ? 'There is nothing to delete yet.' : 'Projects, topics, ideas, decisions and settings. This cannot be undone.', button('Delete all data', () => removal('everything', null, 'all data', () => { ctx.go('/welcome'); notice('All data was deleted.', { keep: true }) }), { kind: 'danger', disabled: empty })))))
 }
 
 const about = () => frame('/settings/about', h('h1', { tabindex: -1 }, 'About'),

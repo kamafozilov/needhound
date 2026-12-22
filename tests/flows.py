@@ -34,7 +34,7 @@ def share(s, *steps):
     s.press("Allow one result", *steps)
 
 
-@check("Delete everything", "/settings/data", waits="Slice 3")
+@check("Delete everything", "/settings/data")
 def delete_everything(s):
     wipe(s)
     s.absent("Rivet")
@@ -170,7 +170,7 @@ def too_old(s):
     s.see("What may NeedHound read")
 
 
-@check("Remove one project", "/projects", waits="Slice 3")
+@check("Remove one project", "/projects")
 def remove_project(s):
     s.press("Folio")
     s.see("Results")

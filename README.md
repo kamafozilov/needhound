@@ -4,7 +4,7 @@
 
 NeedHound is a local-first assistant for developers. Each idea should show who has the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-> **This branch is being rebuilt.** All of NeedHound now lives in one web app behind the bare `needhound` command. Sharing with an agent, the activity log, the example, removing a project and agent setup are drawn but not connected yet. Those screens say so. No new idea from your own files can be created on this branch until agent runs are back.
+> **This branch is being rebuilt.** All of NeedHound now lives in one web app behind the bare `needhound` command. Sharing with an agent, the activity log, the example and agent setup are drawn but not connected yet. Those screens say so. No new idea from your own files can be created on this branch until agent runs are back.
 
 ## Open NeedHound
 
