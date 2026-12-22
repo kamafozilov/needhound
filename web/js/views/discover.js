@@ -34,7 +34,7 @@ const arrived = async (topic, ctx) => {
 }
 
 // What is asked before anything leaves this computer. Used for a new search, a repeat and a retry.
-const review = (offer, { onback, ondone, known, from = 'Change the topic' }) => {
+const review = (offer, { onback, ondone, known, failed, from = 'Change the topic' }) => {
   const root = h('div.fill'), { plan } = offer; let trouble = null, current = offer
   const one = !plan.query ? 'Ask HN' : !plan.ask ? 'GitHub' : null
   const refused = error => ({ expired: 'This review expired. Nothing was sent.', used: 'This review expired. Nothing was sent.', stale: 'This topic changed in another window. Nothing was sent.', lost: 'NeedHound stopped. Open this topic again to see what it kept.' })[error.code] ?? `Nothing was sent. ${error.message}`
@@ -56,7 +56,7 @@ const review = (offer, { onback, ondone, known, from = 'Change the topic' }) => 
   const service = (name, text, limit, skipped) => h('li', h('div.tick.is-fixed', icon(skipped ? 'close' : 'topic', 22), h('span.strong', name), h('span.aside', skipped ? 'Not contacted' : limit), h('span.more-text', skipped ? 'Its reports from last time are kept.' : text)))
   const draw = () => put(root, crossing([
     button(from, () => { cancel('/public/discover', current).catch(() => {}); onback() }, { kind: 'quiet back', glyph: 'left' }),
-    h('div.side-head', h('h1', { tabindex: -1 }, plan.retry ? (one ? `Search only ${one}` : 'Try both sources again') : known ? `Search again for “${plan.topic}”` : `Search for “${plan.topic}”`), h('p.lead', one ? 'The other source finished last time, and its reports are kept.' : 'This is everything that would leave your computer.')),
+    h('div.side-head', h('h1', { tabindex: -1 }, plan.retry ? (!one ? 'Try both sources again' : failed ? 'Try the failed source again' : `Search only ${one}`) : known ? `Search again for “${plan.topic}”` : `Search for “${plan.topic}”`), h('p.lead', one ? (failed ? 'Only the source that failed is contacted.' : 'The other source finished last time, and its reports are kept.') : 'This is everything that would leave your computer.')),
     trouble && say(trouble, { kind: 'alert', actions: button('Prepare it again', async () => { try { current = await prepare('/public/discover', { topic: plan.topic, retry: plan.retry }); trouble = null; draw() } catch (error) { notice(error.message, { kind: 'alert' }) } }) }),
     h('div.sheet.is-short', h('ul.ticks',
       service('GitHub issues', [h('span.mono.query', plan.query ?? ''), 'The newest 10 public issues for these words.'], 'api.github.com', !plan.query),
@@ -125,7 +125,7 @@ const results = (first, ctx, again) => {
     try {
       const offer = await ask(topic.topic, retry)
       reviewing = true
-      put(root, review(offer, { onback: () => { reviewing = false; draw0() }, from: topic.topic, ondone: async () => { reviewing = false; if (ctx.active()) await reload(); else await arrived(topic.topic, ctx) }, known: current() && `Last complete search: ${topic.complete ? at(topic.complete.github.checked) : 'none yet'}.` }))
+      put(root, review(offer, { onback: () => { reviewing = false; draw0() }, from: topic.topic, failed: SOURCES.some(([key]) => topic.partial?.[key]?.error), ondone: async () => { reviewing = false; if (ctx.active()) await reload(); else await arrived(topic.topic, ctx) }, known: current() && `Last complete search: ${topic.complete ? at(topic.complete.github.checked) : 'none yet'}.` }))
       scrollTo(0, 0); root.querySelector('h1').focus({ preventScroll: true })
     } catch (error) { error.code === 'pending_review' ? ctx.go(`/schedule/discover/${encodeURIComponent(topic.topic)}`) : error.code === 'stale' ? (await reload(), notice('This topic changed in another window. Look at it again.', { kind: 'alert' })) : notice(error.message, { kind: 'alert' }) }
   }

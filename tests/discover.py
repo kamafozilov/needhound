@@ -293,7 +293,7 @@ def one_failed(s):
     state(s, "S33.3")
     mode(s, "complete")
     s.press("Try GitHub again")
-    s.see("Search only GitHub")
+    s.see("Try the failed source again")
     s.press("Try again once")
     s.see("Which describe the same need?", 15)
     s.press("Search again", "Search once")
