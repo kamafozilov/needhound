@@ -112,6 +112,14 @@ fn versions_messages_and_commands_are_safe_to_show() {
     assert_eq!(version("dana@example.com"), None);
     let shown = output(false, "\u{1b}[31merror:\u{1b}[0m unknown\toption\n");
     assert_eq!(shown.message(), "error: unknown option");
+    // Printed by Codex CLI 0.179.0 for a settings file with a missing quote.
+    let codex = "Error: failed to load bootstrap configuration\n\nCaused by:\n    1: TOML parse error at line 4, column 9\n         |\n       4 | HEADER = \"k2j3h4\n         |         ^\n       invalid basic string";
+    let shown = output(false, codex).message();
+    assert!(!shown.contains("k2j3h4") && shown.contains("invalid basic string"));
+    let token = format!("Cannot use ghp_{}", "a1B2c3D4".repeat(5));
+    for text in [&token, "Error: dana@private.example has no access"] {
+        assert_eq!(output(false, text).message(), HIDDEN);
+    }
     assert_eq!(
         output(false, &"я".repeat(900)).message().chars().count(),
         500

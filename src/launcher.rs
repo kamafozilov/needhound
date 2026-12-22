@@ -24,7 +24,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use crate::web;
+use crate::{loopback::Loopback, web};
 
 const SOCKET: &str = "desktop.sock";
 const LIMIT: Duration = Duration::from_secs(10);
@@ -375,7 +375,7 @@ fn background(dir: &Path) -> Result<()> {
         let (app, live) = web::open(addr.port(), library, web::Outside::real())?;
         let _serving = live.serving();
         let control = UnixListener::from_std(control)?;
-        let _http = tokio::spawn(axum::serve(listener, app).into_future());
+        let _http = tokio::spawn(axum::serve(Loopback(listener), app).into_future());
         let parent = process::getppid().context("Launcher exited")?;
         let (socket, _) = timeout(LIMIT, control.accept()).await??;
         ensure!(

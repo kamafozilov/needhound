@@ -77,6 +77,8 @@ pub(super) struct Open {
     invited: Option<u64>,
     asking: Option<u64>,
     refused: Vec<String>,
+    /// Why the last result was refused, in full. It can repeat shared text, so it is never saved.
+    fault: Option<String>,
 }
 
 /// The accepted result, so that an agent that missed the answer can send the same one again.
@@ -139,6 +141,7 @@ impl Open {
             invited: None,
             asking: None,
             refused: vec![],
+            fault: None,
         })
     }
 
@@ -188,6 +191,7 @@ impl Gate {
             version: visitor.caller.version.clone(),
             matches,
         };
+        run.refused = open.fault.clone().or(run.refused);
         run.asking = self.caller(open.asking).map(|one| client(one, false));
         if run.state == RunState::Waiting {
             let chosen = run.agent.client();
@@ -527,7 +531,7 @@ impl Runs {
         };
         let submission = match submission(&result) {
             Ok(submission) => submission,
-            Err(reason) => return self.refuse(app, &db, reason),
+            Err(reason) => return self.refuse(app, &db, "The result has the wrong shape.", reason),
         };
         // This guard stays until the result is saved, so a stop or the end of time cannot fall in between.
         let authorize = || {
@@ -559,11 +563,13 @@ impl Runs {
                 },
                 Some(Refusal::Expired) => return Answer::no(ENDED),
                 Some(Refusal::Invalid { field, message }) => {
-                    return self.refuse(app, &db, format!("The field {field} is wrong. {message}"));
+                    let kept = format!("The field {field} is wrong.");
+                    let reason = format!("{kept} {message}");
+                    return self.refuse(app, &db, &kept, reason);
                 }
                 _ => {
-                    let reason = Error::from(error);
-                    return self.refuse(app, &db, reason.message().to_owned());
+                    let reason = Error::from(error).message().to_owned();
+                    return self.refuse(app, &db, &reason, reason.clone());
                 }
             },
         };
@@ -628,12 +634,14 @@ impl Runs {
         Some(Answer::no(KEPT))
     }
 
-    fn refuse(&self, app: &App, db: &Library, reason: String) -> Answer {
+    /// The library keeps only `kept`, which holds no word from the agent.
+    fn refuse(&self, app: &App, db: &Library, kept: &str, reason: String) -> Answer {
         let mut gate = self.settled(app, db);
         let Some(open) = gate.active() else {
             return Answer::no(ENDED);
         };
-        open.run.refused = Some(reason.clone());
+        open.run.refused = Some(kept.into());
+        open.fault = Some(reason.clone());
         let _ = db.update_run(&open.run);
         self.tell(app);
         let saved = reason.strip_suffix(NO_SAVE).unwrap_or(&reason).trim_end();
