@@ -153,7 +153,7 @@ def first_day(walk):
 
     sent = walk.requests()
     walk.set_up(TOPIC)
-    walk.state("S41.1c", "is:issue is:open", "It never receives the topic", "Both services see it", "First read: ")
+    walk.state("S41.1c", "is:issue is:open", "webhook retries to hn.algolia.com", "Both services see it", "First read: ")
     walk.later(301)
     walk.press("Set the schedule")
     walk.state("S41.4", "This review expired. Nothing was turned on.")

@@ -158,13 +158,13 @@ def sources(browser, output, size):
             expect(page.get_by_role("switch")).not_to_be_checked()
             app.search()
             app.read_repository()
-            assert calls() == 17
-            app.schedule(TOPIC, '"webhook retries" is:issue is:open', "never receives the topic")
+            assert calls() == 6
+            app.schedule(TOPIC, '"webhook retries" is:issue is:open', "webhook retries to hn.algolia.com")
             app.schedule("Example/tide", "README.md", "GitHub")
             app.open("/schedule")
             expect(app.main).to_contain_text("2 schedules are set, but nothing will run until you turn this on")
             app.shot("schedule")
-            assert calls() == 17
+            assert calls() == 6
 
             app.switch(True)
             (home / "mode").write_text("updated")
@@ -172,7 +172,7 @@ def sources(browser, output, size):
             app.advance()
             for name in (TOPIC, "Example/tide"):
                 app.wait(name, "Ready to review")
-            assert calls() == 34, calls()
+            assert calls() == 12, calls()
             app.switch(False)
             app.shot("ready")
 
@@ -198,14 +198,14 @@ def sources(browser, output, size):
             expect(app.plan("Example/tide")).not_to_contain_text("Ready to review")
             page.get_by_role("button", name=f"Turn off the schedule for {TOPIC}").click()
             expect(app.plan(TOPIC)).to_contain_text("Only when you ask")
-            assert calls() == 34
+            assert calls() == 12
         with fixture(home) as url, tab(browser, url, size) as page:
             app = App(page, url, home, output, size[0])
             app.open("/schedule")
             expect(page.get_by_role("switch")).not_to_be_checked()
             expect(app.plan("Example/tide")).to_contain_text("Every 6 hours")
             time.sleep(1)
-            assert calls() == 34
+            assert calls() == 12
     print(f"{size[0]}x{size[1]}: scopes, runner switch, pending reviews, second window and restart passed")
 
 

@@ -26,7 +26,7 @@ from fixture import fixture
 from stage import check as stage_check, main
 
 HOOKS = "/discover/webhook%20retries"
-GITHUB, ASK = "search/issues", "askstories"
+GITHUB, ASK = "search/issues", "api/v1/search"
 SCREENS = os.environ.get("SCREENS")
 LOOKS = [(size, theme) for size in ((1440, 900), (1024, 768), (720, 900)) for theme in ("light", "dark")]
 CANDIDATE = {
@@ -95,6 +95,9 @@ def review(s, topic):
     s.press("Review the search")
     s.see("This is everything that would leave your computer")
     s.see("The 10 open public issues that match these words best.")
+    s.see("Up to 20 Ask HN posts that match these words best.")
+    s.see("these words go to Algolia")
+    s.see("hn.algolia.com")
 
 
 def elsewhere(s, topic="webhook retries"):
@@ -284,7 +287,10 @@ def stop(s):
     s.see("Which describe the same need?", 15)
     s.see("5 separate reports")
     assert sum(GITHUB in one for one in requests(s)) == 1, "GitHub was asked again"
-    assert not any("webhook" in one.lower() for one in requests(s) if GITHUB not in one), "Ask HN received the topic"
+    assert sum(ASK in one for one in requests(s)) == 2, "Ask HN was asked more than once in a search"
+    s.open("/activity")
+    s.see("to hn.algolia.com")
+    s.see("to GitHub and hn.algolia.com")
 
 
 @check("Stop the first search of a topic", empty=True)
@@ -378,6 +384,43 @@ def newer_failed(s):
     state(s, "S33.4")
     s.open("/discover")
     s.see("GitHub and Ask HN failed")
+
+
+@check("Ask HN refuses, or answers with something else", HOOKS)
+def ask_failed(s):
+    for name, words in (("ask_limited", "Ask HN refused more requests for now."),
+                        ("ask_text", "Ask HN gave an answer that NeedHound cannot use.")):
+        mode(s, name)
+        s.open(HOOKS)
+        s.press("Search again", "Search once")
+        s.see(words, 15)
+        s.see("4 separate reports")
+    mode(s, "complete")
+    s.press("Try Ask HN again")
+    s.see("Not contacted")
+    s.see("hn.algolia.com")
+    s.press("Try again once")
+    s.see("Which describe the same need?", 15)
+    assert sum(ASK in one for one in requests(s)) == 3
+
+
+@check("A schedule for the old search of Ask HN asks again", HOOKS)
+def old_schedule(s):
+    s.page.evaluate("""async () => {
+        const { prepare, approve } = await import('/assets/js/api.js'), kind = 'discover', target = 'webhook retries'
+        const { nonce } = await prepare('/public/schedule/review', { kind, target, version: 0, hours: 6 })
+        await approve('/public/schedule/review', { kind, target, nonce })
+    }""")
+    with database(s) as db, db:
+        db.execute("""UPDATE schedules SET scope=json_remove(json_set(scope, '$.ask',
+            'hacker-news.firebaseio.com · /v0/askstories.json and up to 12 /v0/item/{id}.json posts'), '$.words')""")
+    s.open("/schedule")
+    s.see("What it may read has changed")
+    s.press("Set up")
+    s.see("webhook retries to hn.algolia.com")
+    s.press("Replace the schedule")
+    s.see("The schedule is set")
+    assert not requests(s)
 
 
 @check("Read each kind of report with the keyboard", HOOKS)

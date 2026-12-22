@@ -64,7 +64,7 @@ On Linux, the folder window needs `zenity`. You can always type the path instead
 ## Find a new idea
 
 1. Open **Discover** and type a public topic, such as `webhook retries`. NeedHound shows the exact search first.
-2. **Search once** gets up to 10 recent public GitHub issues and looks through the first 12 Ask HN posts.
+2. **Search once** sends the topic to two public searches. It gets the 10 open GitHub issues and the 20 Ask HN posts that match it best.
 3. Select up to three reports and share them with your agent, as for a project.
 4. If it returns a candidate, check it yourself. Only your check turns it into an idea.
 
@@ -84,7 +84,7 @@ You can repeat a read or a search every 6 hours, 24 hours or 7 days in **Schedul
 | --- | --- |
 | **Read from a project** | Only the files you select, and only `README.md`, `Cargo.toml`, `package.json` and `pyproject.toml` in its main folder, up to 64 KB each. No source code. Ignored files stay closed |
 | **Sent to GitHub** | The name of a repository you check, or the topic you search. NeedHound does not sign in. GitHub sees your IP address |
-| **Sent to Ask HN** | A request for recent posts, without your topic. It sees your IP address |
+| **Sent to Algolia** | The topic you search. Algolia runs the search of Hacker News at `hn.algolia.com`, where NeedHound finds Ask HN posts. It sees your IP address |
 | **Shared with your agent** | Only the text on the approval page, once. Your agent may send it to its provider, and a run may use your plan or credits |
 | **Stored** | Ideas, the text they cite, reports, decisions, folder paths, topics and a list of what was read or shared. All of it is in `~/.needhound` |
 | **Never stored** | The full text of your files or of a review, and the accounts or keys of your agent |
