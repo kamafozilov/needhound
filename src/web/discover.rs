@@ -1,30 +1,28 @@
-use super::browsing::Reviews;
-use super::*;
-use crate::discover::{Fetch, collect};
-#[cfg(target_os = "linux")]
-use crate::public;
-use needhound::discover::PublicScope;
-use needhound::discover::{Collection, Page, Search};
-#[cfg(target_os = "linux")]
-use needhound::{discover::Assessment, schedule::Consent};
+use needhound::{
+    discover::{Assessment, Collection, Page, PublicScope, Search},
+    packet::{Placed, TargetKind},
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-#[cfg(target_os = "linux")]
-pub(super) mod schedule;
+use super::{
+    approvals::Approvals,
+    error::{BUSY, PENDING_REVIEW, STALE, not_built},
+    state::{Stage, Stages},
+    *,
+};
+use crate::discover::collect;
 
 struct Discover {
-    store: Store,
-    reviews: Reviews<Plan>,
-    #[cfg(target_os = "linux")]
-    schedule: Mutex<Option<(schedule::Offer, std::time::Duration)>>,
-    fetch: Box<Fetch>,
+    app: Arc<App>,
+    reviews: Approvals<Plan>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Request {
     topic: String,
+    #[serde(default)]
     retry: bool,
 }
 
@@ -45,71 +43,29 @@ struct Ticket {
     plan: Plan,
 }
 
-#[cfg(target_os = "linux")]
-pub(super) fn router(host: &str, library: Library) -> Result<Router> {
-    with_sources(host, library, Box::new(public::anonymous()))
-}
-
-fn routes() -> Router<Arc<Discover>> {
+pub(super) fn routes(app: &Arc<App>) -> Router {
     Router::new()
         .route(
-            "/discover",
+            "/public/discover",
             get(topics).put(review).post(approve).delete(cancel),
         )
-        .route("/discover/{topic}", get(open))
-        .route("/discover/{reference}/decision", get(decision))
-}
-
-fn state(store: Store, fetch: Box<Fetch>) -> Arc<Discover> {
-    Arc::new(Discover {
-        store,
-        reviews: Reviews::new(),
-        #[cfg(target_os = "linux")]
-        schedule: Mutex::default(),
-        fetch,
-    })
-}
-
-pub(super) fn manual(store: Store, fetch: Box<Fetch>) -> Router {
-    routes().with_state(state(store, fetch))
-}
-
-#[cfg(target_os = "linux")]
-pub(super) fn with_sources(host: &str, library: Library, fetch: Box<Fetch>) -> Result<Router> {
-    let store = Arc::new(Mutex::new(library));
-    let api = routes()
-        .merge(schedule::routes())
+        .route("/public/discover/{topic}", get(open))
         .route(
-            "/discover/agent/check",
+            "/public/discover/{topic}/stop",
+            axum::routing::post(not_built),
+        )
+        .route(
+            "/public/discover/{topic}/{reference}/check",
             put(assess).layer(DefaultBodyLimit::max(4096)),
         )
-        .with_state(state(store.clone(), fetch))
-        .nest(
-            "/discover/agent",
-            sharing::router(store, sharing::Scope::Discover),
-        );
-    application(
-        host,
-        api,
-        include_str!("../../web/discover.html"),
-        include_str!("../../web/discover.js"),
-    )
+        .with_state(Arc::new(Discover {
+            app: app.clone(),
+            reviews: Approvals::new(),
+        }))
 }
 
-async fn topics(State(app): State<Arc<Discover>>) -> ApiResult<Json<Vec<String>>> {
-    query(app.store.clone(), |db| db.topics().map_err(|_| FAILURE)).await
-}
-
-async fn decision(
-    State(app): State<Arc<Discover>>,
-    Path(reference): Path<String>,
-) -> ApiResult<Json<String>> {
-    query(app.store.clone(), move |db| {
-        db.discover_decision(&reference)
-            .map_err(|_| FAILURE)?
-            .ok_or(StatusCode::NOT_FOUND)
-    })
-    .await
+async fn topics(State(desk): State<Arc<Discover>>) -> ApiResult<Json<Vec<Value>>> {
+    query(&desk.app, |db| Ok(db.topic_list()?)).await
 }
 
 pub(super) fn view(collection: Collection) -> Value {
@@ -123,72 +79,68 @@ pub(super) fn view(collection: Collection) -> Value {
 }
 
 async fn open(
-    State(app): State<Arc<Discover>>,
+    State(desk): State<Arc<Discover>>,
     Path(topic): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    query(app.store.clone(), move |db| {
-        let search = db.search(&topic).map_err(|_| FAILURE)?;
+    let stage = desk.app.live.stages(&topic);
+    query(&desk.app, move |db| {
+        let search = db.search(&topic)?;
         if search.revision == 0 {
-            return Err(StatusCode::NOT_FOUND);
+            return Err(NOT_FOUND.because("This topic is not in your library."));
         }
-        let analyses = db.analyses(&topic, &search).map_err(|_| FAILURE)?;
-        let schedule = db.schedule(&topic).map_err(|_| FAILURE)?;
+        let analyses = db.analyses(&topic, &search)?;
+        let schedule = db.schedule(&topic)?;
         Ok(json!({
-            "schedule":schedule,
-            "topic": topic, "revision":search.revision, "unchanged": search.unchanged, "analyses":analyses,
+            "topic": topic, "revision": search.revision, "unchanged": search.unchanged,
+            "schedule": schedule, "analyses": analyses, "stage": stage,
+            "stopped": null, "interrupted": null,
             "partial": search.partial.map(view), "complete": search.complete.map(view)
         }))
     })
     .await
 }
 
-#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Check {
-    topic: String,
     revision: i64,
-    reference: String,
     assessment: Assessment,
 }
 
-#[cfg(target_os = "linux")]
 async fn assess(
-    State(app): State<Arc<Discover>>,
-    Json(check): Json<Check>,
-) -> ApiResult<StatusCode> {
-    task::spawn_blocking(move || {
-        app.store
-            .lock()
-            .map_err(|_| FAILURE)?
-            .assess(
-                &check.topic,
-                check.revision,
-                &check.reference,
-                check.assessment,
-            )
-            .map_err(|_| StatusCode::CONFLICT)?;
-        Ok(StatusCode::NO_CONTENT)
+    State(desk): State<Arc<Discover>>,
+    Path((topic, reference)): Path<(String, String)>,
+    Input(check): Input<Check>,
+) -> ApiResult<Json<Placed>> {
+    let now = desk.app.now();
+    query(&desk.app, move |db| {
+        let text = match &check.assessment {
+            Assessment::Supported { .. } => "You confirmed the gap. It became an idea",
+            Assessment::Solved { .. } => "You found that this is already solved",
+            Assessment::InsufficientEvidence { .. } => "You found too little evidence",
+        };
+        let placed = db.assess(&topic, check.revision, &reference, check.assessment)?;
+        let event = db.begin_event("check", (TargetKind::Topic, &topic), None, now)?;
+        db.end_event(event, "done", text, now)?;
+        Ok(placed)
     })
     .await
-    .map_err(|_| FAILURE)?
 }
 
 async fn review(
-    State(app): State<Arc<Discover>>,
-    Json(request): Json<Request>,
+    State(desk): State<Arc<Discover>>,
+    Input(Request { topic, retry }): Input<Request>,
 ) -> ApiResult<Json<Ticket>> {
-    let Request { topic, retry } = request;
-    let scope = PublicScope::new(&topic).map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
-    query(app.store.clone(), move |db| {
-        if db.schedule(&topic).map_err(|_| FAILURE)?.pending {
-            return Err(StatusCode::CONFLICT);
+    let scope = PublicScope::new(&topic)?;
+    query(&desk.app.clone(), move |db| {
+        if db.schedule(&topic)?.pending {
+            return Err(PENDING_REVIEW);
         }
         let Search {
             revision, partial, ..
-        } = db.search(&topic).map_err(|_| FAILURE)?;
+        } = db.search(&topic)?;
         let pages = if retry {
-            partial.ok_or(StatusCode::CONFLICT)?
+            partial.ok_or(STALE)?
         } else {
             Collection::default()
         };
@@ -199,70 +151,116 @@ async fn review(
             revision,
             retry,
         };
-        let nonce = app.reviews.issue(plan.topic.clone(), plan.clone())?;
+        let nonce = desk.reviews.issue(plan.topic.clone(), plan.clone())?;
         Ok(Ticket { nonce, plan })
     })
     .await
 }
 
 async fn cancel(
-    State(app): State<Arc<Discover>>,
-    Json(ticket): Json<Ticket>,
+    State(desk): State<Arc<Discover>>,
+    Input(ticket): Input<Ticket>,
 ) -> ApiResult<StatusCode> {
-    app.reviews.take(&ticket.nonce)?;
+    desk.reviews.take(&ticket.nonce)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn approve(
-    State(app): State<Arc<Discover>>,
-    Json(ticket): Json<Ticket>,
+    State(desk): State<Arc<Discover>>,
+    Input(ticket): Input<Ticket>,
 ) -> ApiResult<StatusCode> {
-    task::spawn_blocking(move || {
-        let plan = app.reviews.take(&ticket.nonce)?;
+    blocking(move || {
+        let plan = desk.reviews.take(&ticket.nonce)?;
         if plan != ticket.plan {
-            return Err(StatusCode::CONFLICT);
+            return Err(STALE);
         }
-        let store = || app.store.lock().map_err(|_| FAILURE);
-        let _lock = store()?
-            .collection_lock(&plan.topic)
-            .map_err(|_| FAILURE)?
-            .ok_or(StatusCode::CONFLICT)?;
-        let search = store()?.search(&plan.topic).map_err(|_| FAILURE)?;
+        let app = &desk.app;
+        let _lock = lock(&app.store).collection_lock(&plan.topic)?.ok_or(BUSY)?;
+        let search = lock(&app.store).search(&plan.topic)?;
         if search.revision != plan.revision {
-            return Err(StatusCode::CONFLICT);
+            return Err(STALE);
         }
-        let mut pages = if plan.retry {
-            search.partial.ok_or(StatusCode::CONFLICT)?
+        let pages = if plan.retry {
+            search.partial.ok_or(STALE)?
         } else {
             Collection::default()
         };
-        let mut revision = plan.revision;
-        if plan.query.is_some() {
-            pages.github = None;
-        }
-        if plan.ask {
-            pages.ask = None;
-        }
-        store()?
-            .checkpoint(&plan.topic, revision, &pages)
-            .map_err(|_| StatusCode::CONFLICT)?;
-        revision += 1;
-        for github in [true, false] {
-            let page = if github {
-                &mut pages.github
-            } else {
-                &mut pages.ask
-            };
-            if Collection::needs(page) {
-                *page = Some(collect(&app.fetch, &plan.topic, github));
-                store()?
-                    .checkpoint(&plan.topic, revision, &pages)
-                    .map_err(|_| FAILURE)?;
-                revision += 1;
-            }
-        }
-        Ok(StatusCode::NO_CONTENT)
+        let out = plan
+            .query
+            .is_some()
+            .then(|| json!({"left":"GitHub", "what":format!("The words “{}”", plan.topic)}));
+        let target = (TargetKind::Topic, plan.topic.as_str());
+        let event = lock(&app.store).begin_event("search", target, out.as_ref(), app.now())?;
+        let result = gather(app, &plan, pages);
+        let (outcome, text) = match &result {
+            Ok(pages) => summary(pages),
+            Err(error) => ("failed", error.message().to_owned()),
+        };
+        lock(&app.store).end_event(event, outcome, &text, app.now())?;
+        result.map(|_| StatusCode::NO_CONTENT)
     })
     .await
-    .map_err(|_| FAILURE)?
+}
+
+fn gather(app: &App, plan: &Plan, mut pages: Collection) -> ApiResult<Collection> {
+    let stage = |needed| if needed { Stage::Waiting } else { Stage::Done };
+    let progress = app.live.collect(
+        &plan.topic,
+        Stages {
+            github: stage(plan.query.is_some()),
+            ask: stage(plan.ask),
+        },
+    );
+    let mut revision = plan.revision;
+    if plan.query.is_some() {
+        pages.github = None;
+    }
+    if plan.ask {
+        pages.ask = None;
+    }
+    lock(&app.store).checkpoint(&plan.topic, revision, &pages)?;
+    for github in [true, false] {
+        let page = if github {
+            &mut pages.github
+        } else {
+            &mut pages.ask
+        };
+        if !Collection::needs(page) {
+            continue;
+        }
+        let set = |to| {
+            progress.stage(|s| *(if github { &mut s.github } else { &mut s.ask }) = to);
+        };
+        set(Stage::Checking);
+        let found = collect(&*app.fetch, &plan.topic, github);
+        let failed = found.error.is_some();
+        *page = Some(found);
+        revision += 1;
+        lock(&app.store).checkpoint(&plan.topic, revision, &pages)?;
+        set(if failed { Stage::Failed } else { Stage::Done });
+    }
+    Ok(pages)
+}
+
+fn summary(pages: &Collection) -> (&'static str, String) {
+    let part = |page: &Option<Page>, one: &str, many: &str, name: &str| match page {
+        Some(Page {
+            error: None,
+            reports,
+            ..
+        }) => Ok(match reports.len() {
+            1 => format!("1 {one}"),
+            n => format!("{n} {many}"),
+        }),
+        _ => Err(format!("{name} could not be checked")),
+    };
+    let github = part(&pages.github, "GitHub issue", "GitHub issues", "GitHub");
+    let ask = part(&pages.ask, "Ask HN post", "Ask HN posts", "Ask HN");
+    match (github, ask) {
+        (Ok(github), Ok(ask)) => ("done", format!("{github} and {ask} matched")),
+        (Ok(found), Err(failed)) | (Err(failed), Ok(found)) => {
+            ("partial", format!("{found} matched. {failed}"))
+        }
+        (Err(_), Err(_)) => ("failed", "GitHub and Ask HN could not be checked".into()),
+    }
 }

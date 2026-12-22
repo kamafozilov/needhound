@@ -70,6 +70,14 @@ pub struct Job {
     pub project: Option<ProjectScope>,
 }
 
+fn check_hours(hours: i64) -> Result<()> {
+    ensure!(
+        matches!(hours, 6 | 24 | 168),
+        Refusal::invalid("hours", "Choose 6 hours, 24 hours or 7 days.")
+    );
+    Ok(())
+}
+
 fn next(due: i64, hours: i64, now: i64) -> i64 {
     let interval = hours * 3600;
     if due > now {
@@ -142,15 +150,15 @@ impl Library {
     }
 
     pub fn review_schedule(&self, topic: &str, hours: i64, now: i64) -> Result<Consent> {
-        ensure!(matches!(hours, 6 | 24 | 168), "Invalid interval");
+        check_hours(hours)?;
         let scope = PublicScope::new(topic)?;
         let search = self.search(topic)?;
         ensure!(
             search.complete.is_some() && search.partial.is_none(),
-            "Complete a search first"
+            Refusal::NotReady("Finish one search for this topic first.")
         );
         let state = self.schedule(topic)?;
-        ensure!(!state.pending, "Review scheduled reports first");
+        ensure!(!state.pending, Refusal::PendingReview);
         Ok(Consent {
             scope,
             hours,
@@ -166,10 +174,10 @@ impl Library {
         let mut current = self.review_schedule(topic, plan.hours, now)?;
         ensure!(
             (0..300).contains(&(current.first - plan.first)),
-            "Review expired"
+            Refusal::Expired
         );
         current.first = plan.first;
-        ensure!(current == *plan, "Review changed");
+        ensure!(current == *plan, Refusal::Stale);
         self.activate("discover", topic, plan.hours, plan.first, &plan.scope)?;
         tx.commit()?;
         Ok(())
@@ -188,7 +196,11 @@ impl Library {
              VALUES(?5,?1,1,?2,?3,?4)
              ON CONFLICT(kind,target) DO UPDATE SET version=version+1,hours=excluded.hours,
              due=excluded.due,scope=excluded.scope,
-             status=CASE WHEN status='Unfinished' THEN 'Stopped' ELSE status END",
+             updated=CASE WHEN status LIKE 'Paused%' OR status LIKE 'Scope changed%'
+                          THEN NULL ELSE updated END,
+             status=CASE WHEN status='Unfinished' THEN 'Stopped'
+                         WHEN status LIKE 'Paused%' OR status LIKE 'Scope changed%'
+                         THEN NULL ELSE status END",
             params![target, hours, first, serde_json::to_string(scope)?, kind],
         )?;
         Ok(())
@@ -205,7 +217,7 @@ impl Library {
              WHERE kind=?3 AND target=?1 AND version=?2 AND hours IS NOT NULL",
             params![target, version, kind],
         )?;
-        ensure!(changed == 1, "Schedule changed");
+        ensure!(changed == 1, Refusal::Stale);
         Ok(())
     }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::packet::TargetKind;
 use serde_json::{Value, json};
 
 pub(super) const SCHEMA: &str = "CREATE TABLE project_reads (
@@ -52,11 +53,39 @@ pub(super) fn complete(
             attempt
         ],
     )?;
-    ensure!(changed == 1, "Another read started");
+    ensure!(changed == 1, Refusal::Stale);
     Ok(())
 }
 
 impl Library {
+    pub fn begin_event(
+        &self,
+        kind: &str,
+        target: (TargetKind, &str),
+        out: Option<&Value>,
+        now: i64,
+    ) -> Result<i64> {
+        let target_kind = match target.0 {
+            TargetKind::Project => "project",
+            TargetKind::Topic => "topic",
+            TargetKind::Idea => anyhow::bail!("Record an idea under its project or topic"),
+        };
+        Ok(self.db.query_row(
+            "INSERT INTO events (kind, target_kind, target, started, out)
+             VALUES (?1,?2,?3,?4,?5) RETURNING id",
+            params![kind, target_kind, target.1, now, out.map(Value::to_string)],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub fn end_event(&self, id: i64, outcome: &str, text: &str, now: i64) -> Result<()> {
+        self.db.execute(
+            "UPDATE events SET outcome=?2, text=?3, ended=?4 WHERE id=?1 AND ended IS NULL",
+            params![id, outcome, text, now],
+        )?;
+        Ok(())
+    }
+
     pub fn begin_read(&self, source: ReadSource<'_>) -> Result<Option<i64>> {
         let Some(id) = source.project(&self.db)? else {
             return Ok(None);

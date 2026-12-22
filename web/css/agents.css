@@ -1,0 +1,7 @@
+.waits { margin: var(--s4) 0; }
+.agents { display: grid; gap: var(--s4); margin-top: var(--s5) !important; }
+.agent > * + * { margin-top: var(--s4); }
+.agent .stages { margin: var(--s4) 0 var(--s5); }
+.agent .stages:last-child { margin-bottom: 0; }
+.agent .stages .small { padding-right: var(--s3); }
+.agent .link { font-size: inherit; }

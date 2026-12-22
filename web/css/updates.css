@@ -1,0 +1,11 @@
+.updates > .back { margin: 0 0 var(--s1) -12px; }
+.updates .entry { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 120px; }
+.updates > .say { margin-bottom: var(--s5); max-width: 860px; }
+.compare-title.compare-title { font-size: 26px; line-height: 1.2; }
+.compare h2:not(.label) { font-size: var(--t3); margin-bottom: var(--s3); }
+.boxed { border: 1.5px solid var(--edge); border-radius: 12px; background: var(--paper); overflow: hidden; }
+.boxed.chosen { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: 14px var(--s4) 14px 20px; border-left: 8px solid var(--sign); }
+.after-list { margin-top: var(--s3); }
+.compare .part { margin-top: var(--s5); } .compare .wide > .say { margin-top: var(--s4); } .compare .wide > .say:first-child { margin: 0 0 var(--s5); }
+.dots li { position: relative; }
+@media (max-width: 899px) { .updates .entry { grid-template-columns: minmax(0, 1fr) auto; } .updates .entry > .soft { grid-column: 1; grid-row: 2; padding-left: 36px; } }

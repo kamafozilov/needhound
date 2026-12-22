@@ -86,14 +86,15 @@ impl Library {
         let tx = self.db.unchecked_transaction()?;
         let projects = tx
             .prepare(
-                "SELECT p.id, p.name, g.repository_id IS NOT NULL
-             FROM projects p LEFT JOIN github_links g ON g.project_id=p.id
+                "SELECT p.id, p.name, g.repository_id IS NOT NULL, s.mark
+             FROM projects p JOIN project_state s ON s.project_id=p.id
+             LEFT JOIN github_links g ON g.project_id=p.id
              WHERE p.scope='personal' ORDER BY p.name COLLATE NOCASE, p.id",
             )?
             .query_map([], |row| {
                 Ok(
                     json!({"id":row.get::<_, String>(0)?, "name":row.get::<_, String>(1)?,
-                      "github":row.get::<_, bool>(2)?}),
+                      "github":row.get::<_, bool>(2)?, "mark":row.get::<_, i64>(3)?}),
                 )
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -137,10 +138,13 @@ impl Library {
         for idea in &mut ideas {
             let id = idea["id"].as_str().context("Missing idea")?;
             let checks = identity::checks(&tx, id)?;
+            let (agent, linked) = (identity::agent(&tx, id)?, identity::linked(&tx, id)?);
             if idea["revision"].as_i64().is_some_and(|v| v > 1) {
                 idea["updates"] = identity::updates(&tx, id)?;
             }
             idea["checks"] = Value::Array(checks);
+            idea["agent"] = json!(agent);
+            idea["linked"] = json!(linked);
         }
         tx.commit()?;
         ideas.sort_by(|a, b| b["recorded_at"].as_str().cmp(&a["recorded_at"].as_str()));
@@ -159,6 +163,12 @@ impl Library {
     }
 
     pub fn decide(&self, id: &str, change: Change) -> Result<bool> {
+        let known: bool = self.db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM idea_ids WHERE id=?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        ensure!(known, Refusal::NotFound);
         self.write_decision(
             Scope::Personal,
             id,

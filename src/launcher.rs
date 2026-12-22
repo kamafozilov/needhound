@@ -301,7 +301,7 @@ fn background(dir: &Path) -> Result<()> {
         .block_on(async {
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
             let addr = listener.local_addr()?;
-            let app = web::offline(&addr.to_string(), library)?;
+            let (app, live) = web::open(addr.port(), library, web::Outside::real())?;
             let control = UnixListener::from_std(control)?;
             let _http = tokio::spawn(axum::serve(listener, app).into_future());
             let parent = process::getppid().context("Launcher exited")?;
@@ -315,8 +315,10 @@ fn background(dir: &Path) -> Result<()> {
                 "Startup cancelled"
             );
             while owns_socket() {
-                let Ok(accepted) = timeout(Duration::from_secs(5), control.accept()).await else {
-                    continue;
+                let accepted = tokio::select! {
+                    accepted = control.accept() => accepted,
+                    () = live.quit() => return Ok(()),
+                    () = sleep(Duration::from_secs(5)) => continue,
                 };
                 let (socket, _) = accepted?;
                 if peer(&socket).is_ok()

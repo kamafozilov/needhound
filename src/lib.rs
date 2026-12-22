@@ -1,11 +1,12 @@
 pub mod demo;
 mod library;
-mod scan;
-mod store;
+pub mod packet;
 
 pub use library::discover;
 pub use library::schedule;
-pub use library::validate_text;
-pub use library::{Change, GitHubRevision, Idea, Library, LocalResult, Outcome, Project, Scope};
-pub use library::{EvidenceNote, GapCheck, IdeaReview, IdeaTarget, Placement, ReadSource};
-pub use scan::{Idea as Recommendation, Record, Summary};
+pub use library::{
+    Change, Counts, EvidenceNote, GapCheck, GitHubRevision, Idea, IdeaReview, IdeaTarget, Library,
+    LocalResult, Outcome, Placement, Project, ProjectInput, ReadSource, Recorded, Refusal, Review,
+    Scope, Settings, Source, Theme, check_field, check_line, validate_text,
+};
+pub use packet::{Recommendation, Record, Summary};

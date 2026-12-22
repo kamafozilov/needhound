@@ -1,30 +1,29 @@
+use std::fs;
+
 use axum::{
     body::{Body, to_bytes},
-    http::{Request, request},
+    http::request,
 };
-use serde_json::Value;
+use needhound::{Outcome, Placement, Recommendation, Scope};
+use serde_json::{Value, json};
 use tempfile::tempdir;
+use tokio::runtime::Builder;
 use tower::ServiceExt;
 
 use super::*;
+use fixture::Fixture;
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod background;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod browsing;
-#[cfg(target_os = "linux")]
 mod discover;
-#[cfg(target_os = "linux")]
-mod github;
-#[cfg(target_os = "linux")]
+mod fixture;
 mod schedules;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod sources;
 
+const PORT: u16 = 48901;
 const HOST: &str = "127.0.0.1:48901";
 const ORIGIN: &str = "http://127.0.0.1:48901";
 const SESSION: &str = "x-needhound-session";
-const SAVE: &str = r#"{"revision":1,"saved":true}"#;
 
 fn send(app: &Router, request: request::Builder, body: &str, expected: StatusCode) -> String {
     let request = request.body(Body::from(body.to_owned())).unwrap();
@@ -34,20 +33,21 @@ fn send(app: &Router, request: request::Builder, body: &str, expected: StatusCod
         .unwrap()
         .block_on(async {
             let response = app.clone().oneshot(request).await.unwrap();
-            assert_eq!(response.status(), expected);
-            let headers = response.headers();
+            let status = response.status();
+            let headers = response.headers().clone();
             assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
-            if expected == StatusCode::OK {
-                assert_eq!(headers[header::CACHE_CONTROL], "no-store");
-                assert!(
-                    headers[header::CONTENT_SECURITY_POLICY]
-                        .to_str()
-                        .unwrap()
-                        .contains("frame-ancestors 'none'")
-                );
-            }
-            let bytes = to_bytes(response.into_body(), 65536).await.unwrap();
-            String::from_utf8(bytes.to_vec()).unwrap()
+            assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+            assert_eq!(headers["x-content-type-options"], "nosniff");
+            assert!(
+                headers[header::CONTENT_SECURITY_POLICY]
+                    .to_str()
+                    .unwrap()
+                    .contains("frame-ancestors 'none'")
+            );
+            let bytes = to_bytes(response.into_body(), 1 << 20).await.unwrap();
+            let text = String::from_utf8(bytes.to_vec()).unwrap();
+            assert_eq!(status, expected, "{text}");
+            text
         })
 }
 
@@ -57,7 +57,6 @@ fn get(path: &str) -> request::Builder {
 
 fn token(app: &Router) -> String {
     let html = send(app, get("/"), "", StatusCode::OK);
-    assert!(!html.contains("Rivet"));
     html.split_once("name=\"needhound-session\" content=\"")
         .unwrap()
         .1
@@ -67,349 +66,30 @@ fn token(app: &Router) -> String {
         .to_owned()
 }
 
-fn list(app: &Router, token: &str) -> Value {
-    let request = get("/api/ideas").header(SESSION, token);
-    serde_json::from_str(&send(app, request, "", StatusCode::OK)).unwrap()
-}
-
-#[cfg(target_os = "linux")]
-mod local {
-    use std::{fs, mem::MaybeUninit};
-
-    use rustix::{fs::inotify, io::Errno};
-
-    use super::*;
-
-    const PROJECT: &str = "/api/project";
-    const APPROVE: &str = r#"{"files":["README.md"]}"#;
-
-    fn post() -> request::Builder {
-        Request::post(PROJECT)
-            .header("host", HOST)
-            .header("content-type", "application/json")
-    }
-
-    #[test]
-    fn other_origins_invalid_choices_and_cancel_never_read_or_link() -> Result<()> {
-        let dir = tempdir()?;
-        let root = dir.path().join("repo");
-        let data = dir.path().join("data");
-        fs::create_dir(&root)?;
-        fs::write(root.join("README.md"), "private")?;
-        fs::write(root.join(".gitignore"), "*.tmp")?;
-        let watch = inotify::init(inotify::CreateFlags::NONBLOCK)?;
-        inotify::add_watch(&watch, &root, inotify::WatchFlags::ACCESS)?;
-        let app = project::router(HOST, &root, data.clone())?;
-        let session = token(&app);
-        let foreign = "http://127.0.0.1:48902";
-        let delete = || {
-            Request::delete(PROJECT)
-                .header("host", HOST)
-                .header(SESSION, &session)
-        };
-        for request in [
-            get(PROJECT),
-            get(PROJECT)
-                .header(SESSION, &session)
-                .header("origin", foreign),
-            post().header("origin", ORIGIN),
-            post().header(SESSION, &session),
-            post().header(SESSION, &session).header("origin", foreign),
-            delete().header("origin", foreign),
-        ] {
-            send(&app, request, APPROVE, StatusCode::FORBIDDEN);
-        }
-        for path in ["/api/ideas", "/api/project/README.md", "/.env"] {
-            send(
-                &app,
-                get(path).header(SESSION, &session),
-                "",
-                StatusCode::NOT_FOUND,
-            );
-        }
-        let valid = || post().header(SESSION, &session).header("origin", ORIGIN);
-        for body in [
-            r#"{"files":[]}"#,
-            r#"{"files":["README.md","README.md"]}"#,
-            r#"{"files":["README.md"],"root":"/tmp"}"#,
-            r#"{"files":["../README.md"]}"#,
-            r#"{"files":[".env"]}"#,
-            r#"{"files":["Cargo.toml"]}"#,
-        ] {
-            send(&app, valid(), body, StatusCode::UNPROCESSABLE_ENTITY);
-        }
-        let scope = send(
-            &app,
-            get(PROJECT).header(SESSION, &session),
-            "",
-            StatusCode::OK,
-        );
-        assert!(scope.contains("README.md") && !scope.contains("private"));
-        send(
-            &app,
-            delete().header("origin", ORIGIN),
-            "",
-            StatusCode::NO_CONTENT,
-        );
-        send(&app, valid(), APPROVE, StatusCode::GONE);
-        let mut buf = [MaybeUninit::uninit(); 512];
-        assert!(matches!(
-            inotify::Reader::new(watch, &mut buf).next(),
-            Err(Errno::WOULDBLOCK)
-        ));
-        assert!(!data.exists());
-        Ok(())
-    }
-
-    #[test]
-    fn project_exclusions_cover_case_sensitive_and_folded_matches_before_reading() -> Result<()> {
-        for (rule, name, ignored) in [
-            ("[!a-z]*.md", "README.md", true),
-            ("[!r]EADME.md", "README.md", true),
-            ("[!A-Z]*.json", "package.json", true),
-            ("readme.md", "README.md", true),
-            ("*.json", "README.md", false),
-        ] {
-            let dir = tempdir()?;
-            let root = dir.path().join("repo");
-            let data = dir.path().join("data");
-            fs::create_dir(&root)?;
-            fs::write(root.join(".gitignore"), rule)?;
-            fs::write(root.join(name), r#"{"name":"private"}"#)?;
-            let watch = inotify::init(inotify::CreateFlags::NONBLOCK)?;
-            inotify::add_watch(&watch, root.join(name), inotify::WatchFlags::ACCESS)?;
-            let app = project::router(HOST, &root, data.clone())?;
-            let request = post().header(SESSION, token(&app)).header("origin", ORIGIN);
-            let body = serde_json::json!({"files":[name]}).to_string();
-            let result: Value = serde_json::from_str(&send(&app, request, &body, StatusCode::OK))?;
-            let snapshot = &result["snapshot"];
-            let mut buf = [MaybeUninit::uninit(); 512];
-            let mut events = inotify::Reader::new(watch, &mut buf);
-            if ignored {
-                assert!(matches!(events.next(), Err(Errno::WOULDBLOCK)), "{rule}");
-                assert_eq!(
-                    snapshot["skipped"],
-                    serde_json::json!([format!("{name}: ignored")])
-                );
-                assert_eq!(snapshot["used"], serde_json::json!([]));
-                assert_eq!(snapshot["facts"], serde_json::json!([]));
-                assert_eq!(snapshot["draft"], "");
-                assert!(result["project_id"].is_null() && !data.exists());
-            } else {
-                assert!(events.next()?.events().contains(inotify::ReadFlags::ACCESS));
-                assert_eq!(snapshot["used"], serde_json::json!([name]));
-                assert_eq!(
-                    snapshot["facts"],
-                    serde_json::json!(["README.md: word count 1."])
-                );
-                assert!(
-                    snapshot["draft"]
-                        .as_str()
-                        .unwrap()
-                        .contains("word count 1.")
-                );
-                assert!(
-                    result["project_id"].is_string() && data.join("needhound.sqlite3").exists()
-                );
-            }
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn sharing_requires_a_successful_review_and_an_explicit_scoped_request() -> Result<()> {
-        let dir = tempdir()?;
-        let root = dir.path().join("repo");
-        let data = dir.path().join("data");
-        fs::create_dir(&root)?;
-        fs::write(root.join("README.md"), "CI")?;
-        let app = project::router(HOST, &root, data.clone())?;
-        let session = token(&app);
-        let prepare = || {
-            Request::post("/api/share")
-                .header("host", HOST)
-                .header("content-type", "application/json")
-        };
-        let authenticated = || prepare().header(SESSION, &session).header("origin", ORIGIN);
-        let returning = || {
-            Request::put("/api/return")
-                .header("host", HOST)
-                .header("content-type", "application/json")
-        };
-        for request in [
-            returning().header("origin", ORIGIN),
-            returning().header(SESSION, &session),
-            returning()
-                .header(SESSION, &session)
-                .header("origin", "null"),
-        ] {
-            send(&app, request, "{}", StatusCode::FORBIDDEN);
-        }
-        let proposal = |id: &str, draft: &str| {
-            serde_json::json!({
-                "recipient":"codex", "context":{"project_id":id,"draft":draft}
-            })
-            .to_string()
-        };
-        send(
-            &app,
-            authenticated(),
-            &proposal("unknown", "CI"),
-            StatusCode::UNPROCESSABLE_ENTITY,
-        );
-        assert!(!data.exists());
-        let request = post().header(SESSION, &session).header("origin", ORIGIN);
-        let preview: Value = serde_json::from_str(&send(&app, request, APPROVE, StatusCode::OK))?;
-        let id = preview["project_id"].as_str().unwrap();
-        let mut library = Library::open(&data)?;
-        library.seed_sample()?;
-        let sample_id = &library.ideas(Scope::Sample)?[0].project.id;
-        let body = proposal(id, &"a".repeat(4096));
-        for request in [
-            prepare().header("origin", ORIGIN),
-            prepare().header(SESSION, &session).header("origin", "null"),
-        ] {
-            send(&app, request, &body, StatusCode::FORBIDDEN);
-        }
-        for draft in [
-            "",
-            "  \n",
-            "a\u{202e}b",
-            "a\u{e0061}b",
-            "a\u{e0100}b",
-            "/tmp/root",
-            "..\\README",
-            &"a".repeat(4097),
-        ] {
-            send(
-                &app,
-                authenticated(),
-                &proposal(id, draft),
-                StatusCode::UNPROCESSABLE_ENTITY,
-            );
-        }
-        send(
-            &app,
-            authenticated(),
-            &proposal(sample_id, "CI"),
-            StatusCode::UNPROCESSABLE_ENTITY,
-        );
-        send(
-            &app,
-            get("/api/share").header(SESSION, &session),
-            "",
-            StatusCode::GONE,
-        );
-        let prepared = send(&app, authenticated(), &body, StatusCode::OK);
-        assert!(!prepared.contains("aaa") && !prepared.contains(id));
-        send(&app, get("/api/access"), "", StatusCode::FORBIDDEN);
-        let inspection = send(
-            &app,
-            get("/api/access").header(SESSION, &session),
-            "",
-            StatusCode::OK,
-        );
-        let access: Value = serde_json::from_str(&inspection)?;
-        assert_eq!(access["context"]["project_id"], id);
-        assert_eq!(access["offer"]["released"], false);
-        assert_eq!(access["mode"], "folder");
-        assert!(!inspection.contains("repo"));
-        let revoke = Request::delete("/api/share")
-            .header("host", HOST)
-            .header("content-type", "application/json")
-            .header(SESSION, &session)
-            .header("origin", ORIGIN);
-        send(&app, revoke, r#"{"channel":"stale"}"#, StatusCode::CONFLICT);
-        send(&app, authenticated(), &body, StatusCode::CONFLICT);
-        let sample = router(HOST, library)?;
-        send(
-            &sample,
-            prepare()
-                .header(SESSION, token(&sample))
-                .header("origin", ORIGIN),
-            &body,
-            StatusCode::NOT_FOUND,
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn consent_is_single_use_and_only_success_creates_a_link() -> Result<()> {
-        let dir = tempdir()?;
-        let root = dir.path().join("repo");
-        let data = dir.path().join("data");
-        fs::create_dir(&root)?;
-        let readme = root.join("README.md");
-        fs::write(&readme, "first")?;
-        let launch = || project::router(HOST, &root, data.clone());
-        let approve = |app: &Router, expected| {
-            let request = post().header(SESSION, token(app)).header("origin", ORIGIN);
-            send(app, request, APPROVE, expected)
-        };
-        let stale = launch()?;
-        fs::write(&readme, "")?;
-        approve(&stale, StatusCode::CONFLICT);
-        approve(&stale, StatusCode::GONE);
-        let empty: Value = serde_json::from_str(&approve(&launch()?, StatusCode::OK))?;
-        assert!(empty["project_id"].is_null());
-        assert!(!data.exists());
-        fs::write(&readme, "## Usage\nprivate")?;
-        let app = launch()?;
-        send(
-            &app,
-            get("/api/library/activity").header(SESSION, token(&app)),
-            "",
-            StatusCode::NOT_FOUND,
-        );
-        let result = approve(&app, StatusCode::OK);
-        assert!(!result.contains("private"));
-        let preview: Value = serde_json::from_str(&result)?;
-        assert!(preview["project_id"].is_string());
-        assert!(
-            preview["snapshot"]["draft"]
-                .as_str()
-                .unwrap()
-                .contains("Usage")
-        );
-        approve(&app, StatusCode::GONE);
-        let mut library = Library::open(&data)?;
-        assert!(library.ideas(Scope::Sample)?.is_empty());
-        library.seed_sample()?;
-        let sample = router(HOST, library)?;
-        send(
-            &sample,
-            get(PROJECT).header(SESSION, token(&sample)),
-            "",
-            StatusCode::NOT_FOUND,
-        );
-        Ok(())
-    }
-}
-
 #[test]
 fn browser_boundary_applies_to_pages_and_api_calls() -> Result<()> {
     let dir = tempdir()?;
-    let app = router(HOST, Library::open(dir.path())?)?;
-    let session = token(&app);
-    assert_eq!(list(&app, &session), serde_json::json!([]));
+    let app = Fixture::new(Library::open(dir.path())?)?;
+    let session = || get("/api/library").header(SESSION, &app.session);
     for request in [
         Request::get("/"),
         Request::get("/").header("host", "localhost:48901"),
         Request::get("/").header("host", "127.0.0.1:48902"),
         get("/").header("host", HOST),
         get("/").header("sec-fetch-site", "same-site"),
-        get("/app.js").header("sec-fetch-site", "cross-site"),
+        get("/assets/js/main.js").header("sec-fetch-site", "cross-site"),
         get("/").header("origin", "null"),
-        get("/api/ideas"),
-        get("/api/ideas").header(SESSION, "wrong"),
-        get("/api/ideas")
-            .header(SESSION, &session)
-            .header("origin", "http://127.0.0.1:48902"),
-        Request::options("/api/ideas")
+        get("/api/library"),
+        get("/api/unknown"),
+        get("/api/library").header(SESSION, "wrong"),
+        session().header("origin", "http://127.0.0.1:48902"),
+        Request::options("/api/library")
             .header("host", HOST)
             .header("origin", "http://localhost:48901"),
     ] {
-        send(&app, request, "", StatusCode::FORBIDDEN);
+        let body: Value =
+            serde_json::from_str(&send(&app.app, request, "", StatusCode::FORBIDDEN))?;
+        assert_eq!(body["error"]["code"], "session");
     }
     for path in [
         "/needhound.sqlite3",
@@ -417,281 +97,319 @@ fn browser_boundary_applies_to_pages_and_api_calls() -> Result<()> {
         "/Cargo.toml",
         "/web/index.html",
     ] {
-        send(
-            &app,
-            get(path).header(SESSION, &session),
-            "",
-            StatusCode::NOT_FOUND,
-        );
+        let html = send(&app.app, get(path), "", StatusCode::NOT_FOUND);
+        assert!(html.contains("<main id=\"main\""));
+    }
+    for path in ["/assets/../Cargo.toml", "/assets/index.html", "/assets/js"] {
+        send(&app.app, get(path), "", StatusCode::NOT_FOUND);
+    }
+    for path in [
+        "unknown",
+        "ideas",
+        "project",
+        "library/agent/share",
+        "library/activity",
+    ] {
+        let path = format!("/api/{path}");
+        if path == "/api/library/activity" {
+            app.call("GET", &path, Value::Null, StatusCode::METHOD_NOT_ALLOWED);
+        } else {
+            app.refuse("GET", &path, Value::Null, "not_found");
+        }
     }
     Ok(())
 }
 
 #[test]
-#[cfg(target_os = "linux")]
-fn only_the_personal_launch_can_block_new_reviews() -> Result<()> {
+fn every_address_opens_the_shell_with_the_saved_theme() -> Result<()> {
     let dir = tempdir()?;
-    let open = || Library::open(dir.path());
-    let app = library_router(HOST, open()?)?;
-    let session = token(&app);
-    let path = "/api/library/agent/access";
-    let block = || {
-        Request::put(path)
-            .header("host", HOST)
-            .header("content-type", "application/json")
-    };
-    send(&app, get(path), "", StatusCode::FORBIDDEN);
-    send(
-        &app,
-        block().header("origin", ORIGIN),
-        "true",
-        StatusCode::FORBIDDEN,
-    );
-    send(
-        &app,
-        block().header(SESSION, &session),
-        "true",
-        StatusCode::FORBIDDEN,
-    );
-    let authorized = || block().header("origin", ORIGIN).header(SESSION, &session);
-    send(&app, authorized(), "true", StatusCode::NO_CONTENT);
-    send(&app, authorized(), "false", StatusCode::CONFLICT);
-    let inspect = |router: &Router, expected| {
-        let response = send(
-            router,
-            get(path).header(SESSION, token(router)),
-            "",
-            StatusCode::OK,
-        );
+    let app = Fixture::new(Library::open(dir.path())?)?;
+    let before = app.get("/api/state")["version"].clone();
+    let pages = PAGES.map(|page| {
+        page.replace("{topic}", "webhook%20retries")
+            .replace(['{', '}'], "")
+    });
+    let shell = send(&app.app, get("/"), "", StatusCode::OK);
+    assert!(shell.contains("data-theme=\"system\"") && !shell.contains("{{"));
+    for page in pages.iter().map(String::as_str).chain(["/?for=projects"]) {
         assert_eq!(
-            serde_json::from_str::<Value>(&response).unwrap()["blocked"],
-            expected
-        );
-    };
-    inspect(&app, true);
-    inspect(&library_router(HOST, open()?)?, false);
-    let discover = super::discover::router(HOST, open()?)?;
-    send(
-        &discover,
-        Request::put("/api/discover/agent/access")
-            .header("host", HOST)
-            .header("origin", ORIGIN)
-            .header(SESSION, token(&discover)),
-        "true",
-        StatusCode::METHOD_NOT_ALLOWED,
-    );
-    for other in [discover, router(HOST, open()?)?] {
-        send(
-            &other,
-            get(path).header(SESSION, token(&other)),
-            "",
-            StatusCode::NOT_FOUND,
+            send(&app.app, get(page), "", StatusCode::OK),
+            shell,
+            "{page}"
         );
     }
+    for page in [
+        "/unknown",
+        "/library/other",
+        "/ideas",
+        "/settings/other",
+        "/runs",
+    ] {
+        assert_eq!(send(&app.app, get(page), "", StatusCode::NOT_FOUND), shell);
+    }
+    for old in ["/github", "/folder", "/library"] {
+        send(&app.app, get(old), "", StatusCode::SEE_OTHER);
+    }
+    assert_eq!(app.get("/api/state")["version"], before);
+    assert_eq!(app.calls(), 0);
+    app.call(
+        "PUT",
+        "/api/settings",
+        json!({"theme":"dark"}),
+        StatusCode::OK,
+    );
+    let shell = send(&app.app, get("/projects"), "", StatusCode::OK);
+    assert!(shell.contains("data-theme=\"dark\""));
     Ok(())
 }
 
 #[test]
-#[cfg(target_os = "linux")]
-fn personal_decisions_require_a_fresh_version_and_a_separate_launch() -> Result<()> {
+fn every_frontend_file_is_embedded_and_builds_no_html_from_text() -> Result<()> {
+    fn walk(dir: &std::path::Path, found: &mut Vec<String>) -> Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                walk(&path, found)?;
+            } else {
+                let name = path.strip_prefix(concat!(env!("CARGO_MANIFEST_DIR"), "/web"))?;
+                found.push(name.to_str().unwrap().to_owned());
+            }
+        }
+        Ok(())
+    }
+    let mut found = vec![];
+    walk(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/web").as_ref(),
+        &mut found,
+    )?;
+    found.retain(|name| name != "index.html");
+    found.sort();
+    let mut listed = assets::FILES
+        .iter()
+        .map(|(name, _)| *name)
+        .collect::<Vec<_>>();
+    listed.sort();
+    assert_eq!(found, listed);
+    let used = assets::SHELL
+        .split('"')
+        .filter_map(|part| part.strip_prefix("/assets/"));
+    for name in used {
+        assert!(listed.contains(&name), "{name}");
+    }
+    assert!(!assets::SHELL.contains("<style") && !assets::SHELL.contains(" style="));
+    for (name, bytes) in assets::FILES {
+        let Ok(text) = str::from_utf8(bytes) else {
+            continue;
+        };
+        for word in [
+            "innerHTML",
+            "insertAdjacentHTML",
+            "outerHTML",
+            "document.write",
+        ] {
+            assert!(!text.contains(word), "{name}: {word}");
+        }
+        if name.starts_with("js/views/") {
+            assert!(!text.contains("fetch("), "{name}");
+        }
+        if name.ends_with(".js") {
+            assert!(!text.contains("/mock/"), "{name}");
+        }
+    }
+    let fonts = assets::FILES
+        .iter()
+        .filter(|(name, _)| name.ends_with(".woff2"));
+    assert!(fonts.map(|(_, bytes)| bytes.len()).sum::<usize>() < 250_000);
+    Ok(())
+}
+
+#[test]
+fn settings_change_one_at_a_time_and_survive_a_restart() -> Result<()> {
     let dir = tempdir()?;
-    let data = dir.path().join("private");
-    let mut db = project::private_library(&data)?;
+    let app = Fixture::new(Library::open(dir.path())?)?;
+    let state = app.get("/api/state");
+    assert_eq!(
+        state["settings"],
+        json!({"theme":"system", "sharing_blocked":false})
+    );
+    assert_eq!(
+        state["counts"],
+        json!({"home":0, "updates":0, "pending":0, "projects":0})
+    );
+    assert_eq!(state["runner"], json!({"active":false}));
+    assert_eq!(state["collecting"], json!([]));
+    assert_eq!(
+        (&state["run"], &state["last_run"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert_eq!(
+        (state["port"].as_u64(), state["now"].as_i64()),
+        (Some(48901), Some(fixture::START))
+    );
+    assert_eq!(state["welcome"], true);
+    for body in [
+        json!({}),
+        json!({"theme":"dark", "sharing_blocked":true}),
+        json!({"theme":"blue"}),
+        json!({"welcome":true}),
+        json!({"port":1}),
+    ] {
+        app.refuse("PUT", "/api/settings", body, "invalid");
+    }
+    assert_eq!(app.get("/api/state")["version"], state["version"]);
+    for body in [
+        json!({"theme":"light"}),
+        json!({"sharing_blocked":true}),
+        json!({"welcome":false}),
+    ] {
+        app.call("PUT", "/api/settings", body, StatusCode::OK);
+    }
+    assert!(app.get("/api/state")["version"].as_u64() > state["version"].as_u64());
+    let again = Fixture::new(Library::open(dir.path())?)?;
+    let state = again.get("/api/state");
+    assert_eq!(
+        state["settings"],
+        json!({"theme":"light", "sharing_blocked":true})
+    );
+    assert_eq!(state["welcome"], false);
+    assert_ne!(again.session, app.session);
+    let data = again.get("/api/data");
+    assert_eq!(
+        data["counts"],
+        json!({"projects":0, "topics":0, "ideas":0, "runs":0})
+    );
+    assert!(data["bytes"].as_u64() > Some(0));
+    Ok(())
+}
+
+#[test]
+fn parts_that_later_slices_build_say_so() -> Result<()> {
+    let dir = tempdir()?;
+    let app = Fixture::new(Library::open(dir.path())?)?;
+    for (method, path) in [
+        ("GET", "/api/activity"),
+        ("GET", "/api/example"),
+        ("POST", "/api/agents/check"),
+        ("PUT", "/api/runs"),
+        ("PUT", "/api/removal"),
+        ("PUT", "/api/projects/x/read"),
+        ("POST", "/api/public/discover/x/stop"),
+    ] {
+        app.refuse(method, path, json!({}), "not_built");
+    }
+    app.refuse("GET", "/api/runs/x", Value::Null, "not_found");
+    app.refuse("GET", "/api/projects/x/results", Value::Null, "not_found");
+    let agents = app.get("/api/agents");
+    assert_eq!(agents[0]["found"], Value::Null);
+    assert_eq!(agents[1]["agent"], "codex");
+    Ok(())
+}
+
+pub(super) fn recommendation() -> Result<Recommendation> {
+    needhound::demo::sample()
+}
+
+#[test]
+fn personal_decisions_require_a_fresh_version() -> Result<()> {
+    let dir = tempdir()?;
+    let mut db = Library::open(dir.path())?;
     db.seed_sample()?;
     let sample = db.ideas(Scope::Sample)?.remove(0);
     let project = db.link_folder("folder", &dir.path().join("private-name"), &["README.md"])?;
     for key in [1, 2] {
-        let outcome = needhound::Outcome::Recommendation {
-            recommendation: db.ideas(Scope::Sample)?.remove(0).recommendation,
-        };
+        let recommendation = Box::new(recommendation()?);
+        let outcome = Outcome::Recommendation { recommendation };
         db.record_result(&project, &[key; 32], outcome, || Ok(()))?;
     }
-    let pending = db.personal()?["pending"][0]["snapshot"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_eq!(db.ideas(Scope::Personal)?.len(), 1);
-    db.place(&pending, needhound::Placement::Separate)?;
+    let pending = db.personal()?["pending"][0]["snapshot"].clone();
+    db.place(pending.as_str().unwrap(), Placement::Separate)?;
     let ideas = db.ideas(Scope::Personal)?;
-    let id = &ideas[1].id;
-    let reference = db.recorded(&project, &[1; 32])?.unwrap();
-    let app = library_router(HOST, db)?;
-    let session = token(&app);
+    let (id, reference) = (&ideas[1].id, db.recorded(&project, &[1; 32])?.unwrap());
+    let app = Fixture::new(db)?;
     let path = format!("/api/library/{id}");
-    let write = |id: &str| {
-        Request::put(format!("/api/library/{id}"))
+    let body = |revision, action: &str| json!({"revision":revision, "version":0, "action":action});
+    let write = |origin: Option<&str>, session: &str| {
+        let request = Request::put(&path)
             .header("host", HOST)
             .header("content-type", "application/json")
-            .header("origin", ORIGIN)
-            .header(SESSION, &session)
+            .header(SESSION, session);
+        match origin {
+            Some(origin) => request.header("origin", origin),
+            None => request,
+        }
     };
-    let body = r#"{"revision":1,"version":0,"action":"implement"}"#;
-    send(&app, get("/api/library"), "", StatusCode::FORBIDDEN);
-    send(
-        &app,
-        get("/api/library/activity"),
-        "",
-        StatusCode::FORBIDDEN,
-    );
-    let activity = send(
-        &app,
-        get("/api/library/activity").header(SESSION, &session),
-        "",
-        StatusCode::OK,
-    );
-    assert!(activity.contains(&project) && !activity.contains(&sample.id));
-    send(
-        &app,
-        write(id).header("origin", "null"),
-        body,
-        StatusCode::FORBIDDEN,
-    );
-    send(&app, write(&sample.id), body, StatusCode::CONFLICT);
-    send(
-        &app,
-        write(id),
-        &body.replace("\"revision\":1", "\"revision\":2"),
-        StatusCode::CONFLICT,
-    );
-    send(
-        &app,
-        write(id),
-        &body.replace("implement", "close"),
-        StatusCode::UNPROCESSABLE_ENTITY,
-    );
-    for url in ["/api/share", "/api/project", "/api/discover", "/api/ideas"] {
-        send(
-            &app,
-            get(url).header(SESSION, &session),
-            "",
-            StatusCode::NOT_FOUND,
-        );
+    let text = body(1, "implement").to_string();
+    for request in [
+        write(Some(ORIGIN), "wrong"),
+        write(None, &app.session),
+        write(Some("null"), &app.session),
+        write(Some("http://127.0.0.1:48902"), &app.session),
+        write(Some(ORIGIN), &app.session).header("origin", ORIGIN),
+    ] {
+        send(&app.app, request, &text, StatusCode::FORBIDDEN);
     }
-    let archive = project::results(HOST, &format!("{project}:{reference}"), data.clone())?;
-    send(&app, write(id), body, StatusCode::OK);
-    send(
-        &app,
-        write(id),
-        &body.replace("implement", "dismiss"),
-        StatusCode::CONFLICT,
+    let long = " ".repeat(1025);
+    let large = send(
+        &app.app,
+        app.request("PUT", &path),
+        &long,
+        StatusCode::PAYLOAD_TOO_LARGE,
     );
-    let archive_get =
-        |id: &str| get(&format!("/api/project/{id}/decision")).header(SESSION, token(&archive));
+    assert!(large.contains("too_large"));
+    let other = format!("/api/library/{}", sample.id);
+    app.refuse("PUT", &other, body(1, "implement"), "stale");
+    app.refuse("PUT", "/api/library/removed", body(1, "save"), "not_found");
+    app.refuse("PUT", &path, body(2, "implement"), "stale");
+    app.refuse("PUT", &path, body(1, "close"), "invalid");
+    let mut extra = body(1, "implement");
+    extra["scope"] = json!("sample");
+    app.refuse("PUT", &path, extra, "invalid");
+    app.call("PUT", &path, body(1, "implement"), StatusCode::OK);
+    app.refuse("PUT", &path, body(1, "dismiss"), "stale");
+    let library = app.get("/api/library");
+    assert_eq!(library["projects"][0]["mark"], 0);
+    assert!(!library.to_string().contains(&sample.id));
+    let results = app.get(&format!("/api/projects/{project}/results"));
+    assert_eq!(results.as_array().unwrap().len(), 2);
+    let one = app.get(&format!("/api/projects/{project}/results/{reference}"));
+    assert_eq!(one, results[1]);
+    assert_eq!(one["ideas"], json!([id]));
     assert_eq!(
-        send(&archive, archive_get(id), "", StatusCode::OK),
-        "\"implemented\""
+        (&one["reason"], &one["agent"]),
+        (&Value::Null, &Value::Null)
     );
-    send(
-        &archive,
-        archive_get(&ideas[0].id),
-        "",
-        StatusCode::NOT_FOUND,
-    );
-    let sample_app = router(HOST, Library::open(&data)?)?;
-    let discover_app = super::discover::router(HOST, Library::open(&data)?)?;
-    for other in [&archive, &sample_app, &discover_app] {
-        let session = token(other);
-        send(
-            other,
-            get("/api/library/activity").header(SESSION, &session),
-            "",
-            StatusCode::NOT_FOUND,
-        );
-        send(
-            other,
-            Request::put(format!("/api/library/review/{pending}"))
-                .header("host", HOST)
-                .header("origin", ORIGIN)
-                .header(SESSION, &session),
-            r#"{"action":"separate"}"#,
-            StatusCode::NOT_FOUND,
-        );
-        send(
-            other,
-            get("/api/library").header(SESSION, &session),
-            "",
-            StatusCode::NOT_FOUND,
-        );
-        send(
-            other,
-            Request::put(&path)
-                .header("host", HOST)
-                .header("origin", ORIGIN)
-                .header(SESSION, session),
-            body,
-            StatusCode::NOT_FOUND,
-        );
-    }
+    let unknown = format!("/api/projects/{}/results", sample.project.id);
+    app.refuse("GET", &unknown, Value::Null, "not_found");
+    assert_eq!(app.get("/api/state")["counts"]["home"], 1);
+    assert_eq!(app.get("/api/projects").as_array().unwrap().len(), 1);
     Ok(())
 }
 
 #[test]
-fn only_an_authenticated_same_origin_decision_persists() -> Result<()> {
+fn a_library_that_cannot_be_read_is_a_local_error() -> Result<()> {
     let dir = tempdir()?;
-    let mut library = Library::open(dir.path())?;
-    library.seed_sample()?;
-    let app = router(HOST, library)?;
-    let session = token(&app);
-    let ideas = list(&app, &session);
-    let id = ideas[0]["id"].as_str().unwrap();
-    let path = format!("/api/ideas/{id}/saved");
-    let put = || {
-        Request::put(&path)
-            .header("host", HOST)
-            .header("content-type", "application/json")
-    };
-    for request in [
-        put().header("origin", ORIGIN),
-        put().header(SESSION, &session),
-        put().header(SESSION, &session).header("origin", "null"),
-        put()
-            .header(SESSION, &session)
-            .header("origin", "http://127.0.0.1:48902"),
-        put()
-            .header(SESSION, &session)
-            .header("origin", ORIGIN)
-            .header("origin", ORIGIN),
-    ] {
-        send(&app, request, SAVE, StatusCode::FORBIDDEN);
-    }
-    let valid = || put().header(SESSION, &session).header("origin", ORIGIN);
-    send(
-        &app,
-        get(&path).header(SESSION, &session),
-        "",
-        StatusCode::METHOD_NOT_ALLOWED,
-    );
-    send(
-        &app,
-        valid(),
-        &" ".repeat(1025),
-        StatusCode::PAYLOAD_TOO_LARGE,
-    );
-    send(
-        &app,
-        valid(),
-        r#"{"revision":2,"saved":true}"#,
-        StatusCode::CONFLICT,
-    );
-    send(
-        &app,
-        valid(),
-        r#"{"revision":1,"saved":true,"scope":"personal"}"#,
-        StatusCode::UNPROCESSABLE_ENTITY,
-    );
-    assert_eq!(list(&app, &session), ideas);
-    let saved: Value = serde_json::from_str(&send(&app, valid(), SAVE, StatusCode::OK))?;
-    assert_eq!(saved["saved"], true);
-    assert_eq!(saved["id"], id);
-    drop(app);
+    let app = Fixture::new(Library::open(dir.path())?)?;
+    let db = rusqlite::Connection::open(dir.path().join("needhound.sqlite3"))?;
+    db.execute_batch("DROP TABLE settings")?;
+    app.refuse("GET", "/api/state", Value::Null, "local");
+    send(&app.app, get("/"), "", StatusCode::OK);
+    Ok(())
+}
 
-    let restarted = router(HOST, Library::open(dir.path())?)?;
-    send(
-        &restarted,
-        get("/api/ideas").header(SESSION, session),
-        "",
-        StatusCode::FORBIDDEN,
-    );
-    assert_eq!(list(&restarted, &token(&restarted))[0], saved);
+#[test]
+fn reject_public_directories_and_linked_libraries() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempdir()?;
+    let directory = home.path().join(".needhound");
+    fs::create_dir(&directory)?;
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o755))?;
+    assert!(private_library(&directory).is_err());
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+    drop(private_library(&directory)?);
+    fs::hard_link(
+        directory.join("needhound.sqlite3"),
+        home.path().join("alias"),
+    )?;
+    assert!(private_library(&directory).is_err());
     Ok(())
 }

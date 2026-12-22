@@ -14,8 +14,10 @@ fn physical(file: &File) -> rustix::io::Result<PathBuf> {
 
 fn directory(parent: &File, name: &OsStr) -> rustix::io::Result<File> {
     let before = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
-    if before.st_mode & libc::S_IFMT != libc::S_IFDIR {
-        return Err(Errno::NOTDIR);
+    match before.st_mode & libc::S_IFMT {
+        libc::S_IFDIR => (),
+        libc::S_IFLNK => return Err(Errno::LOOP),
+        _ => return Err(Errno::NOTDIR),
     }
     let file = File::from(
         openat(
@@ -51,24 +53,23 @@ pub(super) fn root(mut path: PathBuf) -> Result<(PathBuf, String, File)> {
         OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )?);
+    let mut nested = false;
     for component in path.iter().skip(1) {
-        for marker in [".git", ".gitignore", ".ignore"] {
-            ensure!(
-                matches!(
-                    statat(&root, marker, AtFlags::SYMLINK_NOFOLLOW),
-                    Err(Errno::NOENT)
-                ),
-                "Choose a standalone project root without inherited ignore rules"
-            );
-        }
-        root = directory(&root, component)?;
+        nested |= [".git", ".gitignore", ".ignore"].iter().any(|marker| {
+            !matches!(
+                statat(&root, *marker, AtFlags::SYMLINK_NOFOLLOW),
+                Err(Errno::NOENT)
+            )
+        });
+        root = directory(&root, component).map_err(Refused::from)?;
     }
+    ensure!(!nested, Refused::Nested);
     let info = fstat(&root)?;
     ensure!(
         info.st_ino != 0
             && info.st_birthtime > 0
             && (0..1_000_000_000).contains(&info.st_birthtime_nsec),
-        "This filesystem lacks stable folder identifiers or creation times"
+        Refused::Unsupported
     );
     let identity = format!(
         "darwin:{}:{}:{}:{}",

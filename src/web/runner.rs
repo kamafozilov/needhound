@@ -1,8 +1,6 @@
 use super::*;
-use crate::{
-    discover::{Fetch, collect},
-    github, local, public,
-};
+use crate::{discover::collect, github, local, public, summary};
+use anyhow::Context;
 use jiff::Timestamp;
 use needhound::{
     discover::Collection,
@@ -51,37 +49,6 @@ pub(super) fn suspended() -> Duration {
 
 pub(super) fn now() -> i64 {
     jiff::Timestamp::now().as_second()
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn run(projects: bool) -> Result<()> {
-    let home = env::home_dir().context("Cannot find your home directory")?;
-    let db = private_library(&home.join(".needhound"))?;
-    let mut started = now() + 1;
-    let mut slept = suspended();
-    let fetch = public::anonymous();
-    let kind = if projects {
-        "folder and public GitHub project"
-    } else {
-        "Discover"
-    };
-    println!(
-        "Checking approved {kind} schedules only. Ctrl+C stops this runner, not saved schedules."
-    );
-    loop {
-        let current = suspended();
-        if current.abs_diff(slept) > Duration::from_millis(100) {
-            started = now() + 1;
-        }
-        slept = current;
-        let interrupted = || suspended().abs_diff(slept) > Duration::from_millis(100);
-        if projects {
-            project_tick(&db, started, github::Target::new, now, interrupted)?;
-        } else {
-            topic_tick(&db, started, &fetch, now, interrupted)?;
-        }
-        std::thread::sleep(Duration::from_secs(5));
-    }
 }
 
 pub(super) fn topic_tick(
@@ -206,12 +173,7 @@ fn read(
     if snapshot.used != scope.files {
         return Err("Selected files are ignored or invalid");
     }
-    let context = crate::summary::Context {
-        project_id: id.into(),
-        draft: snapshot.draft,
-    };
-    let (_, key) = context
-        .inputs(&snapshot.facts, commit.is_some())
+    let key = summary::earlier_key(id, &snapshot.facts, commit.is_some())
         .map_err(|_| "Invalid observations")?;
     Ok((
         ProjectDraft {

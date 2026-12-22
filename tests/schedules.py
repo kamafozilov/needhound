@@ -1,57 +1,102 @@
-"""Exercise Review first schedules in the personal browser session with synthetic sources and folders."""
+"""Set schedules in the app, let the runner read synthetic sources and folders, then review the results."""
 
-import json
-import os
 import re
-import shutil
 import sqlite3
-import subprocess
 import sys
 import time
-from contextlib import closing, contextmanager
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
+from fixture import SIZES, chromium, fits, fixture, tab
+
 TOPIC = "webhook retries"
 
 
-@contextmanager
-def launch(browser, fixture, home, width, height):
-    server = subprocess.Popen(
-        [fixture, "--ignored", "--exact", "web::tests::background::serve_fixture", "--nocapture"],
-        env={"HOME": str(home), "NEEDHOUND_BROWSER_FIXTURE": "schedules"},
-        cwd=home, stdout=subprocess.PIPE, text=True,
-    )
-    pages = []
-    errors = []
-    try:
-        for line in server.stdout:
-            if match := re.search(r"http://127\.0\.0\.1:\d+/", line):
-                break
-        else:
-            raise RuntimeError("The service did not start")
-        url = match.group()
+class App:
+    """The steps that both checks repeat, on one page."""
 
-        def page():
-            tab = browser.new_page(viewport={"width": width, "height": height})
-            tab.route("**/*", lambda route: route.continue_() if route.request.url.startswith(url)
-                      else (errors.append("Unexpected network request"), route.abort()))
-            tab.on("pageerror", errors.append)
-            pages.append(tab)
-            return tab
+    def __init__(self, page, url, home, output, width):
+        self.page, self.url, self.home, self.output, self.width = page, url, home, output, width
+        self.main = page.locator("main")
 
-        yield page, url
-        assert not errors, errors
-    finally:
-        for tab in pages:
-            tab.close()
-        server.terminate()
-        server.wait(timeout=5)
+    def button(self, name):
+        return self.page.get_by_role("button", name=name, exact=True)
+
+    def title(self, name):
+        return self.page.get_by_role("heading", level=1, name=name)
+
+    def plan(self, name):
+        return self.page.locator(".plan:not(.plan-head)").filter(has=self.page.get_by_role("link", name=name, exact=True))
+
+    def shot(self, name):
+        fits(self.page)
+        self.page.screenshot(path=self.output / f"{name}-{self.width}.png")
+
+    def open(self, address):
+        self.page.goto(self.url + address)
+
+    def read_folder(self, project):
+        self.open("/add/folder")
+        self.page.get_by_label("Or type its full path").fill(str(project))
+        self.button("Use this path").click()
+        self.page.get_by_label("README.md").check()
+        self.page.get_by_role("button", name=re.compile("^(Link and read|Read)$")).click()
+        expect(self.title("found in")).to_be_visible()
+
+    def search(self):
+        self.open("/discover")
+        self.page.get_by_label("Topic").fill(TOPIC)
+        self.button("Review the search").click()
+        self.button("Search once").click()
+        expect(self.page.locator(".tip")).to_have_count(5)
+
+    def read_repository(self):
+        self.open("/add/github")
+        self.page.get_by_label("Public repository", exact=True).fill("example/tide")
+        self.button("Continue").click()
+        self.button("Check repository").click()
+        self.page.get_by_label("README.md").check()
+        self.button("Link and read").click()
+        expect(self.title("found in")).to_be_visible()
+
+    def schedule(self, name, *scope):
+        """Set every 6 hours, after the exact scope is on screen. A read offers the schedule itself."""
+        offered = self.page.get_by_role("link", name="Set a schedule", exact=True)
+        if name == TOPIC or not offered.count():
+            self.open("/schedule")
+            offered = self.plan(name).get_by_role("link", name="Set up", exact=True)
+        offered.click()
+        self.page.get_by_role("radio", name="Every 6 hours").click()
+        expect(self.page.get_by_role("radio", name="Every 6 hours")).to_be_checked()
+        for text in (*scope, "First read: "):
+            expect(self.main).to_contain_text(text)
+        self.shot(f"set-{'topic' if name == TOPIC else 'project'}")
+        self.button("Set the schedule").click()
+        expect(self.title("The schedule is set")).to_be_visible()
+
+    def switch(self, on):
+        runner = self.page.get_by_role("switch")
+        expect(runner).to_be_checked(checked=not on)
+        runner.click()
+        # The box changes at once. The text changes when NeedHound has answered.
+        answered = expect(self.page.locator(".runner"))
+        (answered.not_to_contain_text if on else answered.to_contain_text)("Schedules are off")
+        expect(runner).to_be_checked(checked=on)
+
+    def advance(self):
+        with closing(sqlite3.connect(self.home / ".needhound" / "needhound.sqlite3")) as db:
+            due = [row[0] for row in db.execute("SELECT due FROM schedules WHERE hours IS NOT NULL")]
+        (self.home / "offset").write_text(str(max(due) - int(time.time()) + 1))
+
+    def wait(self, name, text):
+        """The page asks again by itself while schedules run, so nothing is reloaded here."""
+        expect(self.plan(name)).to_contain_text(text, timeout=30000)
 
 
-def folders(browser, fixture, output, width, height):
+def folders(browser, output, size):
     with TemporaryDirectory() as directory:
         home = Path(directory).resolve()
         project = home / "Demo project"
@@ -59,226 +104,117 @@ def folders(browser, fixture, output, width, height):
         (project / "README.md").write_text("Testing private-marker")
         (project / "package.json").write_text("{}")
         (project / ".gitignore").write_text("Cargo.toml\n")
+        scope = str(project), "README.md", ".gitignore", "No service is contacted"
 
-        def shot(page, name):
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            page.screenshot(path=output / f"{name}-{width}.png")
-
-        def advance():
-            with closing(sqlite3.connect(home / ".needhound" / "needhound.sqlite3")) as db:
-                [(due,)] = db.execute("SELECT due FROM schedules WHERE hours IS NOT NULL")
-            (home / "offset").write_text(str(due - int(time.time()) + 1))
-
-        def wait(page, text):
-            for _ in range(40):
-                page.locator("#refresh").click()
-                expect(page.locator("#refresh")).to_be_enabled()
-                if text in page.locator("main").inner_text():
-                    return
-                time.sleep(0.5)
-            raise AssertionError(f"Timed out waiting for {text}")
-
-        def read(page):
-            page.goto(page.url.split("/schedule")[0] + "/folder")
-            page.locator("#pick-folder").click()
-            page.locator('input[value="README.md"]').check()
-            page.locator("#approve").click()
-            page.locator("#project-schedule").click()
-            expect(page.locator("#schedule-title")).to_have_text("Folder schedule")
-
-        def enable(page):
-            page.locator("#hours").select_option("6")
-            page.locator("#schedule-next").click()
-            expect(page.locator("#review-sources")).to_contain_text(str(project))
-            expect(page.locator("#review-sources")).to_contain_text("Files: README.md")
-            expect(page.locator("#review-sources")).to_contain_text("ignore rules in .gitignore")
-            expect(page.locator("#review-network")).to_be_hidden()
-
-        with launch(browser, fixture, home, width, height) as (tab, url):
-            page = tab()
-            page.goto(url + "schedule")
-            read(page)
-            enable(page)
-            shot(page, "folder-schedule-review")
-            page.locator("#schedule-next").click()
-            expect(page.locator("#schedule-state")).to_contain_text("Review first · Every 6 hours · Next slot")
-            page.locator("#exit-schedule").click()
-            expect(page.locator("#runner-state")).to_have_text("Runner off")
-            page.locator("#runner-switch").click()
-            expect(page.locator("#runner-state")).to_contain_text("Runner on since")
+        with fixture(home) as url, tab(browser, url, size) as page:
+            app = App(page, url, home, output, size[0])
+            app.read_folder(project)
+            app.schedule("Demo project", *scope)
+            app.open("/schedule")
+            app.switch(True)
             (project / "README.md").write_text("Deployment private-marker")
-            advance()
-            wait(page, "Ready to review (1)")
-            page.locator("#ready-list button").click()
-            expect(page.locator("#draft-count")).to_contain_text(str(project))
-            expect(page.locator("#draft-reports")).to_contain_text("Deployment")
-            page.locator("#schedule-next").click()
-            expect(page.locator("#summary-facts")).to_contain_text("Deployment")
-            page.locator("#schedule-back").click()
+            app.advance()
+            app.wait("Demo project", "Ready to review")
+            app.plan("Demo project").get_by_role("link", name="Review", exact=True).click()
+            expect(app.title("Demo project has new text to review")).to_be_visible()
+            expect(app.main).to_contain_text(str(project))
+            expect(app.main).not_to_contain_text("private-marker")
+            app.shot("review-folder")
+            app.button("Discard").click()
+            expect(app.title("The scheduled read was discarded")).to_be_visible()
+
             (project / ".gitignore").write_text("package.json\n")
-            advance()
-            wait(page, "Paused. The folder, approved files or ignore rules changed. Review the folder again")
-            shot(page, "folder-paused")
-            page.locator("#targets button").click()
-            expect(page.locator("#schedule-help")).to_contain_text("Choose it again in Local folder")
-            expect(page.locator("#schedule-next")).to_be_hidden()
-            page.locator("#exit-schedule").click()
+            app.open("/schedule")
+            app.advance()
+            app.wait("Demo project", "The folder, approved files or ignore rules changed")
+            app.shot("paused")
             (home / "offset").unlink()
-            read(page)
-            enable(page)
-            page.locator("#schedule-next").click()
-            expect(page.locator("#schedule-state")).to_contain_text("Review first · Every 6 hours")
+            app.read_folder(project)
+            app.schedule("Demo project", *scope)
             assert "private-marker" not in page.content()
-        with launch(browser, fixture, home, width, height) as (tab, url):
-            page = tab()
-            page.goto(url + "schedule")
-            expect(page.locator("#runner-state")).to_have_text("Runner off")
-            page.locator("#targets button").click()
-            expect(page.locator("#schedule-help")).to_contain_text("Choose it again in Local folder")
-            expect(page.locator("#schedule-next")).to_be_hidden()
+        with fixture(home) as url, tab(browser, url, size) as page:
+            app = App(page, url, home, output, size[0])
+            app.open("/schedule")
+            expect(page.get_by_role("switch")).not_to_be_checked()
+            app.plan("Demo project").get_by_role("link", name="Change", exact=True).click()
+            expect(app.title("Read Demo project once first")).to_be_visible()
+            expect(page.get_by_role("button", name="Set the schedule")).to_have_count(0)
         assert not (home / "requests").exists()
-    print(f"{width}x{height}: folder approval, scheduled read, pause on changed rules and restart passed")
+    print(f"{size[0]}x{size[1]}: folder schedule, discard, pause on changed rules and restart passed")
 
 
-def verify(browser, fixture, output, width, height):
+def sources(browser, output, size):
     with TemporaryDirectory() as directory:
         home = Path(directory).resolve()
         log = home / "requests"
 
         def calls():
-            return log.read_text().splitlines() if log.exists() else []
+            return len(log.read_text().splitlines()) if log.exists() else 0
 
-        def shot(page, name):
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            page.screenshot(path=output / f"{name}-{width}.png")
+        with fixture(home) as url, tab(browser, url, size) as page:
+            app = App(page, url, home, output, size[0])
+            app.open("/schedule")
+            expect(app.main).to_contain_text("Nothing to schedule yet")
+            expect(page.get_by_role("switch")).not_to_be_checked()
+            app.search()
+            app.read_repository()
+            assert calls() == 17
+            app.schedule(TOPIC, '"webhook retries" is:issue is:open', "never receives the topic")
+            app.schedule("Example/tide", "README.md", "GitHub")
+            app.open("/schedule")
+            expect(app.main).to_contain_text("2 schedules are set, but nothing will run until you turn this on")
+            app.shot("schedule")
+            assert calls() == 17
 
-        def due():
-            with closing(sqlite3.connect(home / ".needhound" / "needhound.sqlite3")) as db:
-                return [row[0] for row in db.execute("SELECT due FROM schedules WHERE hours IS NOT NULL")]
+            app.switch(True)
+            (home / "mode").write_text("updated")
+            (home / "commit").write_text("changed")
+            app.advance()
+            for name in (TOPIC, "Example/tide"):
+                app.wait(name, "Ready to review")
+            assert calls() == 34, calls()
+            app.switch(False)
+            app.shot("ready")
 
-        with launch(browser, fixture, home, width, height) as (tab, url):
-            page = tab()
-            page.goto(url + "schedule")
-            expect(page.locator("#runner-state")).to_have_text("Runner off")
-            expect(page.locator("#runner-switch")).to_have_text("Start runner")
-            expect(page.locator("#targets")).to_contain_text("No targets yet")
-            page.locator("#public-discover").click()
-            page.locator("#topic").fill(TOPIC)
-            page.locator("form button").click()
-            page.locator("#approve").click()
-            expect(page.locator(".lead")).to_have_count(5)
-            assert len(calls()) == 13
-            expect(page.locator("#topic-schedule")).to_have_text("Manual")
-            page.locator("#topic-schedule").click()
-            expect(page.locator("#schedule-title")).to_have_text("Discover schedule")
-            expect(page.locator("#schedule-state")).to_have_text("Manual · No recurring collection")
-            page.locator("#hours").select_option("6")
-            page.locator("#schedule-next").click()
-            expect(page.locator("#first-run")).to_contain_text("Every 6 hours · First slot")
-            expect(page.locator("#review-sources code")).to_contain_text('"webhook retries" is:issue is:open')
-            shot(page, "schedule-review")
-            page.locator("#schedule-next").click()
-            expect(page.locator("#schedule-state")).to_contain_text("Review first · Every 6 hours · Next slot")
-            page.locator("#schedule-back").click()
-            page.locator("#public-github").click()
-            page.locator("#name").fill("example/tide")
-            page.locator("#choose-repository .primary").click()
-            page.locator("#approve").click()
-            page.locator('input[value="README.md"]').check()
-            page.locator("#approve").click()
-            expect(page.locator("#facts")).to_contain_text("CI, cache")
-            assert len(calls()) == 17
-            expect(page.locator("#project-schedule")).to_have_text("Set up Review first")
-            page.locator("#project-schedule").click()
-            expect(page.locator("#schedule-title")).to_have_text("Repository schedule")
-            page.locator("#hours").select_option("6")
-            page.locator("#schedule-next").click()
-            expect(page.locator("#review-sources")).to_contain_text("Example/tide")
-            expect(page.locator("#review-sources")).to_contain_text("Files: README.md")
-            page.locator("#schedule-next").click()
-            expect(page.locator("#schedule-state")).to_contain_text("Review first · Every 6 hours")
-            page.locator("#exit-schedule").click()
-            expect(page.locator("#targets .target")).to_have_count(2)
-            expect(page.locator("#targets .mode")).to_have_text(["Review first · Every 6 hours"] * 2)
-            assert len(calls()) == 17
-            shot(page, "schedule")
-
-            page.locator("#runner-switch").click()
-            expect(page.locator("#runner-state")).to_contain_text("Runner on since")
-            (home / "scheduled").write_text("")
-            (home / "offset").write_text(str(max(due()) - int(time.time()) + 1))
-            for _ in range(40):
-                page.locator("#refresh").click()
-                if page.locator("#ready-list .target").count() == 2:
-                    break
-                time.sleep(0.5)
-            expect(page.locator("#ready-title")).to_have_text("Ready to review (2)")
-            assert len(calls()) == 34, len(calls())
-            page.locator("#runner-switch").click()
-            expect(page.locator("#runner-state")).to_have_text("Runner off")
-            shot(page, "ready")
-
-            other = tab()
-            other.goto(url + "schedule")
-            discover = '#ready-list [data-target="discover:webhook retries"] button'
-            page.locator(discover).click()
-            expect(page.locator("#draft-reports")).to_contain_text("still fail")
-            other.locator(discover).click()
-            expect(other.locator("#schedule-next")).to_have_text("Keep in Discover")
-            page.locator("#schedule-next").click()
-            expect(page.locator("#schedule-error")).to_contain_text("changed in another tab")
-            page.locator("#schedule-back").click()
-            other.locator("#schedule-next").click()
-            expect(other.locator("#status")).to_have_text("Kept in Discover as the new complete search.")
-            other.close()
-            pages_left = page.locator("#ready-list .target")
-            page.locator("#refresh").click()
-            expect(pages_left).to_have_count(1)
-            page.locator("#ready-list .target button").click()
-            expect(page.locator("#draft-reports")).to_contain_text("Deployment")
-            shot(page, "inspect")
-            page.locator("#schedule-next").click()
-            expect(page.locator("#summary-state")).to_contain_text("Read at commit " + "3" * 40)
-            expect(page.locator("#summary-facts")).to_contain_text("Deployment")
-            shot(page, "summary")
-            page.locator("#schedule-back").click()
-            expect(page.locator("#ready")).to_be_hidden()
-            page.locator('#targets [data-target="discover:webhook retries"] button').click()
-            page.locator("#stop-schedule").click()
-            expect(page.locator("#schedule-state")).to_have_text("Manual · No recurring collection")
-            page.locator("#exit-schedule").click()
-            assert len(calls()) == 34
-        with launch(browser, fixture, home, width, height) as (tab, url):
-            page = tab()
-            page.goto(url + "schedule")
-            expect(page.locator("#runner-state")).to_have_text("Runner off")
-            repository = page.locator('#targets .target:has-text("Example/tide")')
-            expect(repository.locator(".mode")).to_have_text("Review first · Every 6 hours")
-            repository.locator("button").click()
-            expect(page.locator("#schedule-help")).to_contain_text("Read it in GitHub in this launch")
-            expect(page.locator("#schedule-next")).to_be_hidden()
-            page.locator("#stop-schedule").click()
-            expect(page.locator("#schedule-state")).to_have_text("Manual · No recurring collection")
-            page.locator("#exit-schedule").click()
-            page.locator("#return-home").click()
-            expect(page).to_have_url(url)
+            with tab(browser, url, size) as second:
+                other = App(second, url, home, output, size[0])
+                for one in (app, other):
+                    one.open(f"/schedule/discover/{TOPIC}")
+                    expect(one.title("New reports for")).to_be_visible()
+                    expect(one.main).to_contain_text("still fail")
+                app.button("Keep in Discover").click()
+                expect(page.get_by_text("result changed in another window")).to_be_visible()
+                other.button("Keep in Discover").click()
+                expect(second.locator(".tip")).to_have_count(5)
+                expect(other.main).to_contain_text("still fail")
+            app.open("/schedule")
+            expect(app.plan(TOPIC)).not_to_contain_text("Ready to review")
+            app.plan("Example/tide").get_by_role("link", name="Review", exact=True).click()
+            expect(app.main).to_contain_text("3" * 7)
+            app.shot("review-repository")
+            app.button("Read and review").click()
+            expect(page).to_have_url(re.compile("/projects/"))
+            app.open("/schedule")
+            expect(app.plan("Example/tide")).not_to_contain_text("Ready to review")
+            page.get_by_role("button", name=f"Turn off the schedule for {TOPIC}").click()
+            expect(app.plan(TOPIC)).to_contain_text("Only when you ask")
+            assert calls() == 34
+        with fixture(home) as url, tab(browser, url, size) as page:
+            app = App(page, url, home, output, size[0])
+            app.open("/schedule")
+            expect(page.get_by_role("switch")).not_to_be_checked()
+            expect(app.plan("Example/tide")).to_contain_text("Every 6 hours")
             time.sleep(1)
-            assert len(calls()) == 34
-    print(f"{width}x{height}: offers, runner switch, pending reviews, stale tab and restart passed")
+            assert calls() == 34
+    print(f"{size[0]}x{size[1]}: scopes, runner switch, pending reviews, second window and restart passed")
 
 
 if __name__ == "__main__":
     output = Path(sys.argv[1])
     output.mkdir(parents=True, exist_ok=True)
-    artifacts = subprocess.check_output(
-        ["cargo", "+stable", "test", "--locked", "--bin", "needhound", "--no-run", "--message-format=json"],
-        text=True,
-    )
-    [fixture] = [a["executable"] for a in map(json.loads, artifacts.splitlines()) if a.get("executable")]
     with sync_playwright() as playwright:
-        chromium = os.environ.get("NEEDHOUND_TEST_CHROMIUM") or shutil.which("chromium")
-        browser = playwright.chromium.launch(executable_path=chromium)
-        for size in [(1440, 900), (1024, 768)]:
-            verify(browser, fixture, output, *size)
-            folders(browser, fixture, output, *size)
+        browser = chromium(playwright)
+        for size in SIZES[1:]:
+            folders(browser, output, size)
+            sources(browser, output, size)
         browser.close()

@@ -1,7 +1,7 @@
 use super::*;
 
 mod analysis;
-pub use analysis::{Analysis, Assessment, ConflictingReply, Reply, Reviewed, Selection};
+pub use analysis::{Analysis, Assessment, Candidate, Citation, Reply, Reviewed, Selection};
 
 pub const GITHUB_HOST: &str = "api.github.com";
 pub const ISSUES_PATH: &str = "/search/issues";
@@ -33,7 +33,10 @@ impl PublicScope {
                     .all(|b| b.is_ascii_alphanumeric() || b" -".contains(&b))
                 && topic.trim() == topic
                 && !topic.contains("  "),
-            "Invalid public topic"
+            Refusal::invalid(
+                "topic",
+                "Use up to 64 letters, digits, spaces and hyphens from the English alphabet."
+            )
         );
         Ok(Self {
             topic: topic.into(),
@@ -128,6 +131,29 @@ impl Library {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn topic_list(&self) -> Result<Vec<serde_json::Value>> {
+        let mut list = Vec::new();
+        for topic in self.topics()? {
+            let search = self.search(&topic)?;
+            let analyses: i64 = self.db.query_row(
+                "SELECT count(*) FROM discover_analyses WHERE topic=?1",
+                [&topic],
+                |r| r.get(0),
+            )?;
+            let schedule = self.schedule(&topic)?;
+            let last = search.partial.as_ref().or(search.complete.as_ref());
+            let checked = last.and_then(|c| c.github.as_ref().or(c.ask.as_ref()));
+            list.push(serde_json::json!({
+                "topic":topic, "checked":checked.map(|page| &page.checked),
+                "leads":last.map_or(0, |c| c.leads().len()), "analyses":analyses,
+                "partial":search.partial.is_some(),
+                "scheduled":matches!(schedule.mode, super::schedule::Mode::ReviewFirst { .. }),
+                "pending":schedule.pending
+            }));
+        }
+        Ok(list)
+    }
+
     pub fn search(&self, topic: &str) -> Result<Search> {
         let mut query = self.db.prepare(
             "SELECT revision, partial, complete, unchanged FROM discover WHERE topic = ?1",
@@ -157,10 +183,7 @@ impl Library {
         collection: &Collection,
     ) -> Result<()> {
         let tx = rusqlite::Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
-        ensure!(
-            !self.schedule(topic)?.pending,
-            "Review scheduled reports first"
-        );
+        ensure!(!self.schedule(topic)?.pending, Refusal::PendingReview);
         Self::save_search(&tx, topic, revision, collection)?;
         tx.commit()?;
         Ok(())
@@ -180,7 +203,7 @@ impl Library {
             )
             .optional()?;
         let (current, complete) = previous.unwrap_or_default();
-        ensure!(revision == current, "Search changed");
+        ensure!(revision == current, Refusal::Stale);
         let snapshot = serde_json::to_string(collection)?;
         let (partial, complete, unchanged) =
             if Collection::needs(&collection.ask) || Collection::needs(&collection.github) {

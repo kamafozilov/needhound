@@ -2,7 +2,7 @@ use needhound::GitHubRevision;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha1::{Digest, Sha1};
 
-use crate::summary::{self, LIMIT, SOURCES, Snapshot};
+use crate::summary::{LIMIT, SOURCES, Snapshot};
 
 #[cfg(test)]
 pub mod tests;
@@ -237,9 +237,7 @@ impl Review {
         if !self.accepts(names) {
             return Err(Error::Invalid);
         }
-        let mut used = vec![];
-        let mut facts = vec![];
-        let mut skipped = vec![];
+        let mut snapshot = Snapshot::default();
         for source in &self.sources {
             let name = source.name;
             if !names.iter().any(|n| n == name) {
@@ -248,7 +246,7 @@ impl Review {
                 } else {
                     "not selected"
                 };
-                skipped.push(format!("{name}: {reason}"));
+                snapshot.skipped.push(format!("{name}: {reason}"));
                 continue;
             }
             let path = format!(
@@ -268,9 +266,10 @@ impl Review {
             {
                 return Err(Error::Invalid);
             }
-            facts.push(summary::extract(name, &bytes).ok_or(Error::Invalid)?);
-            used.push(name.to_owned());
+            if !snapshot.add(name, &bytes) {
+                return Err(Error::Invalid);
+            }
         }
-        Ok(Snapshot::new(used, facts, skipped))
+        Ok(snapshot)
     }
 }

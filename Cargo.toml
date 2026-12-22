@@ -21,8 +21,7 @@ unicode-general-category = "1"
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc = "0.2"
 rustix = { version = "1", features = ["event", "fs", "process", "time"] }
-rmcp = { version = "3", default-features = false, features = ["server", "transport-io"] }
-tokio = { version = "1", features = ["io-util", "process", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "process", "sync", "time"] }
 ignore = "0.4"
 jiff = { version = "1", default-features = false, features = ["std"] }
 percent-encoding = "2"
