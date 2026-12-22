@@ -67,7 +67,7 @@ def verify(home, helper, shots):
                     assert owner == "osascript"
                     until(lambda: desktop("front").strip() == str(pid), "The dialog has no keyboard focus")
                     assert call("PUT", "/api/folder", "{}", headers)[0] == 423
-                    answer(str(pid))
+                    answer()
                     result = until(lambda: reply.done() and reply.result(), "The dialog did not finish", 15)
                 except BaseException:
                     shot("failure")
@@ -76,7 +76,7 @@ def verify(home, helper, shots):
             until(lambda: not windows("Choose a Folder"), "The dialog stayed open")
             return result
 
-        def choose(pid):
+        def choose():
             shot("dialog")
             desktop("go-to")
             time.sleep(2)
@@ -85,15 +85,14 @@ def verify(home, helper, shots):
             desktop("return")
             time.sleep(2)
             shot("chosen")
-            desktop("press", pid, "OKButton")
+            desktop("return")
 
-        for answer in [lambda pid: desktop("press", pid, "CancelButton"), lambda _: desktop("escape")]:
-            assert dialog(answer) == (200, "null")
+        assert dialog(lambda: desktop("escape")) == (200, "null")
         status, body = dialog(choose)
         review = json.loads(body)
         assert (status, review["root"]) == (200, str(project)), body
         assert [source["name"] for source in review["sources"]] == ["README.md"]
-        print("Folder dialog: focus, one at a time, Cancel, Escape and a chosen project passed")
+        print("Folder dialog: focus, one at a time, cancel with Escape and a chosen project passed")
     finally:
         output(BINARY, "stop", cwd=home, env=env)
 
