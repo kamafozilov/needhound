@@ -3,7 +3,7 @@
 use std::{
     fs,
     io::{Read, Write},
-    net::TcpStream,
+    net::{TcpListener, TcpStream},
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::Command,
@@ -11,6 +11,7 @@ use std::{
 };
 
 use anyhow::Result;
+use rusqlite::Connection;
 
 struct Desktop(PathBuf);
 
@@ -29,6 +30,16 @@ impl Desktop {
         let output = self.command().args(args).output().unwrap();
         assert!(output.status.success(), "{output:?}");
         String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// What NeedHound says when it does not do what it was asked.
+    fn refusal(&self, args: &[&str]) -> String {
+        let output = self.command().args(args).output().unwrap();
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{output:?}"
+        );
+        String::from_utf8(output.stderr).unwrap()
     }
 }
 
@@ -97,7 +108,8 @@ fn one_background_library_with_no_source_or_agent_access() -> Result<()> {
     fs::create_dir(&home)?;
     opener(&home)?;
     let app = Desktop(home.clone());
-    assert!(app.run(&["status"]).contains("stopped"));
+    assert_eq!(app.run(&["status"]), "NeedHound is not running.\n");
+    assert_eq!(app.run(&["stop"]), "NeedHound is not running.\n");
     assert!(!home.join(".needhound").exists());
     let starts = (0..5)
         .map(|_| {
@@ -123,7 +135,10 @@ fn one_background_library_with_no_source_or_agent_access() -> Result<()> {
             .all(|output| address(std::str::from_utf8(&output.stdout).unwrap()) == url)
     );
     assert!(!home.join("opened").exists());
-    assert_eq!(address(&app.run(&[])), url);
+    assert_eq!(
+        app.run(&[]),
+        format!("NeedHound is already running at\n{url}\n")
+    );
     assert_eq!(address(&app.run(&["start"])), url);
     assert_eq!(
         fs::read_to_string(home.join("opened"))?,
@@ -151,11 +166,18 @@ fn one_background_library_with_no_source_or_agent_access() -> Result<()> {
     let second = Desktop(other.path().canonicalize()?);
     let independent = second.run(&["start", "--no-open"]);
     assert_ne!(url, address(&independent));
-    app.run(&["stop"]);
-    assert!(app.run(&["stop"]).contains("stopped"));
+    assert_eq!(
+        app.run(&["stop"]),
+        "NeedHound has stopped. Your library stays in ~/.needhound.\n"
+    );
+    assert_eq!(app.run(&["stop"]), "NeedHound is not running.\n");
     assert!(!home.join(".needhound/desktop.sock").exists());
     assert_eq!(second.run(&["status"]), independent);
     let reopened = app.run(&["start", "--no-open"]);
+    assert_eq!(
+        reopened,
+        format!("NeedHound is running at\n{url}\nRun needhound stop to stop it.\n")
+    );
     assert!(request(address(&reopened), "/api/library", &token).starts_with("HTTP/1.1 403"));
     Ok(())
 }
@@ -248,6 +270,86 @@ fn refuses_links_and_failed_start_never_opens_the_browser() -> Result<()> {
     fs::hard_link(&target, data.join("needhound.sqlite3"))?;
     fail();
     assert_eq!(fs::read_to_string(&target)?, "untouched");
-    assert!(app.run(&["status"]).contains("stopped"));
+    assert_eq!(app.run(&["status"]), "NeedHound is not running.\n");
+    Ok(())
+}
+
+#[test]
+fn the_address_survives_a_restart_unless_another_program_has_it() -> Result<()> {
+    for everywhere in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let app = Desktop(dir.path().canonicalize()?);
+        let first = app.run(&["start", "--no-open"]);
+        let url = address(&first).to_owned();
+        app.run(&["stop"]);
+        let port = url.trim_end_matches('/').rsplit_once(':').unwrap().1;
+        let host = if everywhere { "0.0.0.0" } else { "127.0.0.1" };
+        let other = TcpListener::bind(format!("{host}:{port}"))?;
+        let moved = app.run(&["start", "--no-open"]);
+        let moved = address(&moved);
+        assert_ne!(moved, url);
+        session(moved);
+        app.run(&["stop"]);
+        drop(other);
+        assert_eq!(address(&app.run(&["start", "--no-open"])), moved);
+    }
+    Ok(())
+}
+
+#[test]
+fn every_refusal_says_what_to_do() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let home = dir.path().canonicalize()?;
+    let app = Desktop(home.clone());
+    let started = app.run(&["start"]);
+    let output = app.command().output()?;
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stderr)?,
+        format!(
+            "Could not open your browser. Open this address on this computer:\n{}\n",
+            address(&started)
+        )
+    );
+    app.run(&["stop"]);
+
+    let data = home.join(".needhound");
+    let library = Connection::open(data.join("needhound.sqlite3"))?;
+    let version: i64 = library.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    library.execute_batch("PRAGMA user_version=99")?;
+    assert_eq!(
+        app.refusal(&[]),
+        "This library was made by a newer NeedHound. Update NeedHound, then try again. Nothing was changed.\n"
+    );
+    library.execute_batch(&format!("PRAGMA user_version={version}"))?;
+    drop(library);
+
+    let lock = fs::File::options()
+        .write(true)
+        .open(data.join("launcher.lock"))?;
+    lock.try_lock()?;
+    assert_eq!(
+        app.refusal(&["status"]),
+        "Another needhound command is starting or stopping NeedHound. Wait a few seconds, then try again.\n"
+    );
+    drop(lock);
+
+    fs::set_permissions(&data, fs::Permissions::from_mode(0o755))?;
+    assert_eq!(
+        app.refusal(&[]),
+        "Other users can open ~/.needhound. Run chmod 700 ~/.needhound, then try again. Nothing was read.\n"
+    );
+    fs::remove_dir_all(&data)?;
+    symlink(&home, &data)?;
+    assert_eq!(
+        app.refusal(&["stop"]),
+        "~/.needhound is a link. NeedHound uses only a real folder. Nothing was read.\n"
+    );
+    fs::remove_file(&data)?;
+    fs::write(&data, "")?;
+    assert_eq!(
+        app.refusal(&["status"]),
+        "~/.needhound is not a folder. Move it away, then try again. Nothing was read.\n"
+    );
     Ok(())
 }

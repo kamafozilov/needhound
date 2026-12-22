@@ -221,9 +221,10 @@ pub(super) fn initialize(db: &mut Connection) -> Result<()> {
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
     } else {
         ensure!(
-            (1..=VERSION).contains(&version),
-            "Unsupported library version: {version}"
+            version <= VERSION,
+            "This library was made by a newer NeedHound. Update NeedHound, then try again. Nothing was changed."
         );
+        ensure!(version > 0, "Unsupported library version: {version}");
         ensure!(app == APPLICATION_ID, "Not a NeedHound library");
         let schema = schema(version);
         let definitions = tx

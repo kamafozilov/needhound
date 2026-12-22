@@ -24,10 +24,6 @@ def history(s):
     return idea["history"]
 
 
-def titles(s):
-    return s.page.locator(".row-title").all_inner_texts()
-
-
 @check("A held letter decides once")
 def held_letter(s):
     s.row()
@@ -48,7 +44,7 @@ def fast_letters(s):
 
 @check("Home, End and Z after the first row is gone")
 def list_keys(s):
-    names = titles(s)
+    names = s.titles()
     s.row()
     s.key("d")
     s.see("8 ideas")
@@ -82,7 +78,7 @@ def stopped(s):
 def search_again(s):
     for _ in range(3):
         s.key("Control+k")
-        expect(s.page.locator(".find[open]")).to_have_count(1)
+        expect(s.page.locator("dialog[open]")).to_have_count(1)
         s.key("Escape")
         s.rest(120)
         s.key("Escape")
@@ -131,6 +127,19 @@ def schedule_order(s):
     s.press("Set the schedule")
     s.see("The schedule is set")
     assert s.hours(s.rivet) == 168
+
+
+@check("The last press of the schedule switch counts", "/schedule")
+def switch_twice(s):
+    s.see("Schedules are off")
+    s.network(delay=400)
+    switch = s.page.get_by_role("switch")
+    switch.click()
+    switch.click()
+    s.rest(3000)
+    s.see("Schedules are off")
+    expect(switch).not_to_be_checked()
+    assert not s.get("/state")["runner"]["active"], "Schedules run after they were turned off"
 
 
 @check("A double click never approves the next step", "/add/github")
@@ -235,11 +244,9 @@ def removed(s):
     assert not s.page.locator("#notices").get_by_text("Try again").count(), "It offers a second try that cannot work"
 
 
-@check("The page says copied only if the text was copied", waits="Slice 9")
+@check("The page says copied only if the text was copied")
 def copied(s):
     s.open("/settings/agents")
-    if s.real:
-        s.press("Check this computer")
     s.press("Add to Codex")
     s.see("Remove from Codex")
     for works in (True, False):
@@ -247,14 +254,15 @@ def copied(s):
         s.go(f"/projects/{s.rivet}?next=read")
         if works:
             s.see("Read Rivet again")
-            s.press("Read", "Choose the text")
+            s.press("Read", "Choose the text", "Select all")
         s.see("Choose what your agent may read")
         s.rest()
         s.press("Review the exact text")
         s.see("Read the exact text")
         s.press("Codex")
         s.page.locator("[data-keep='allow']").click()
-        s.mock("d => { d.auto = false }")
+        if not s.real:
+            s.mock("d => { d.auto = false }")
         s.rest()
         s.press("Share and copy")
         s.see("Start Codex")
@@ -269,7 +277,7 @@ def copied(s):
 @check("Search finds what was reported")
 def search_reports(s):
     s.key("Control+k")
-    s.page.locator(".find[open]").wait_for()
+    s.page.locator("dialog[open]").wait_for()
     s.page.keyboard.type("compare")
     expect(s.page.locator("#found")).to_contain_text("Explain CI cache misses")
     expect(s.page.locator("#found")).not_to_contain_text("Check for broken links")
@@ -279,21 +287,21 @@ def search_reports(s):
 def search_more(s):
     s.state("S06.9")
     s.key("Control+k")
-    s.page.locator(".find[open]").wait_for()
+    s.page.locator("dialog[open]").wait_for()
     s.page.keyboard.type("a")
     s.see("the first 6 of")
 
 
 @check("A click anywhere in a row opens the idea")
 def row_click(s):
-    name = titles(s)[2]
-    s.page.locator(".row-need").nth(2).click()
+    name = s.titles()[2]
+    s.page.get_by_text("The same timeout appears in 14 runs").first.click()
     s.see("The gap that remains")
     assert name in s.text("h1"), s.text("h1")
     s.rest()
     s.press("Save")
     s.open("/library/saved")
-    s.page.locator(".lib-gap").first.click()
+    s.page.get_by_text("History groups by test name only").first.click()
     s.see("Decisions")
 
 
@@ -329,7 +337,7 @@ def block_sharing(s):
 
 @check("Back from a decided idea")
 def back_to_list(s):
-    name = titles(s)[4]
+    name = s.titles()[4]
     s.row(3)
     s.key("Enter")
     s.see("The gap that remains")

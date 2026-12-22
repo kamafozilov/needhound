@@ -4,8 +4,8 @@ import re
 
 from playwright.sync_api import expect
 
-from agent import candidate, ideas
-from stage import CACHE, check, main
+from agent import Agent, idea
+from stage import CACHE, IDEAS, check, main
 
 RIVET_FIRST = "Explain CI cache misses"
 
@@ -32,10 +32,39 @@ def share(s, *steps):
     """From the text on the screen to an open run. Nothing is allowed until the person allows it."""
     s.see("Read the exact text")
     s.calm()
+    if "Connect Claude Code first" in s.text():
+        s.press("Connect Claude Code")
+        s.see("waits while you connect Claude Code")
+        s.press("Check this computer", "Add to Claude Code")
+        s.see("Claude Code knows NeedHound now. Your text")
+        s.press("Back to the text")
+        s.see("Share this text once with Claude Code")
+        s.calm()
     s.press("Allow one result", *steps)
 
 
-@check("Delete everything", "/settings/data", waits="Slice 3")
+def answer(s, name="Claude Code"):
+    """The agent reads the text and returns a result. The mock does it by itself. For the real server, this plays it."""
+    if not s.real:
+        return s.see(f"{name} is working", 15)
+    with Agent(s.home, {"Claude Code": "claude-code", "Codex": "codex-mcp-client"}[name]) as agent:
+        text, review = agent.read()
+        s.see(f"{name} is working", 15)
+        if review["kind"] == "project":
+            ids = [one["id"] for one in review["evidence"]]
+            result = {"kind": "ideas", "ideas": [idea("Explain a failed release", ids[0]), idea("Add a first command", ids[-1])]}
+        else:
+            quote = lambda report, words: {"id": report["id"], "quote": " ".join(report["excerpt"].split()[words])}
+            first, second = review["reports"][:2]
+            result = {"kind": "candidate", "title": "Preview a retry schedule before the first failure",
+                      "need": "Teams cannot see the next attempt.", "proposal": "Show the next attempts first.",
+                      "reports": [quote(first, slice(5)), quote(second, slice(5))], "alternative": "Relaybin",
+                      "comparison": quote(second, slice(5, 9)), "existing_capability": "It sends recorded events again.",
+                      "gap": "Nobody can preview an attempt."}
+        assert agent.submit(review, result) == ('{"accepted":true}', True), review
+
+
+@check("Delete everything", "/settings/data")
 def delete_everything(s):
     wipe(s)
     s.absent("Rivet")
@@ -43,7 +72,6 @@ def delete_everything(s):
 
 @check("First launch to a project idea", empty=True)
 def first_project(s):
-    s.play(lambda review: ideas(review, "Stop a release without notes", "Undo a release"))
     empty(s)
     s.press("Improve a project")
     s.see("Add a project")
@@ -63,21 +91,19 @@ def first_project(s):
     s.press("Select all", "Review the exact text")
     share(s, "Share and open Claude Code")
     s.see("Press Enter in Claude Code")
-    s.see("Claude Code is working", 15)
-    name = "kite" if s.real else "Kite"
-    s.see(f"for {name}", 15)
+    answer(s)
+    s.see("for kite" if s.real else "for Kite", 15)
     s.press("Go to Home")
     s.see("2 ideas")
     s.row()
     s.key("s")
     s.see("Saved")
     s.open("/library/saved")
-    s.see(name)
+    s.see("kite" if s.real else "Kite")
 
 
 @check("First launch to a saved Discover idea", empty=True)
 def first_topic(s):
-    s.play(candidate)
     empty(s)
     s.press("Find something new")
     s.see("Find a need worth")
@@ -94,6 +120,7 @@ def first_topic(s):
     s.see("Ask an agent about these reports")
     s.press("Review the exact text")
     share(s, "Share and open Claude Code")
+    answer(s)
     s.see("One candidate to check", 20)
     s.press("Check the candidate")
     s.see("Then choose what you found")
@@ -108,7 +135,6 @@ def first_topic(s):
 
 @check("Add a public repository", "/add/github")
 def repository(s):
-    s.play(lambda review: ideas(review, "Show the tide for one harbour"))
     assert s.page.evaluate("document.activeElement.matches('input')"), "Typing cannot start at once"
     s.page.keyboard.type("example/tide")
     s.key("Enter")
@@ -122,10 +148,12 @@ def repository(s):
     s.see("Choose what your agent may read")
     s.press("Select all", "Review the exact text")
     share(s, "Share and open Claude Code")
+    answer(s)
     name = "Example/tide" if s.real else "example/tide"
     s.see(f"for {name}", 20)
     s.press("Go to Home")
-    s.control("Show the tide for one harbour").focus() if s.real else s.row()
+    s.see(name)
+    s.page.get_by_role("listitem").filter(has_text=name).get_by_role("link").first.focus()
     s.key("s")
     s.see("Saved")
     s.open("/library/saved")
@@ -175,7 +203,7 @@ def too_old(s):
     s.see("What may NeedHound read")
 
 
-@check("Remove one project", "/projects", waits="Slice 3")
+@check("Remove one project", "/projects")
 def remove_project(s):
     s.press("Folio")
     s.see("Results")
@@ -217,7 +245,7 @@ def keyboard(s):
     s.rest()
     assert s.path() == "/" and s.focused() == RIVET_FIRST, s.focused()
     s.key("Control+k")
-    s.page.locator(".find[open]").wait_for()
+    s.page.locator("dialog[open]").wait_for()
     s.page.keyboard.type("sqlite")
     expect(s.page.locator("#found [aria-selected=true]")).to_contain_text("Use SQLite FTS5")
     s.key("Enter")
@@ -227,7 +255,7 @@ def keyboard(s):
 
 @check("Letters do nothing outside a list")
 def letters(s):
-    s.page.locator(".tab").first.focus()
+    s.page.get_by_role("link", name="Discover").first.focus()
     s.key("d")
     s.rest(200)
     s.see("9 ideas")
@@ -259,23 +287,28 @@ def addresses(s):
     s.see("There is nothing at this address")
 
 
-@check("300 ideas stay quick", mock_only=True, alone=True)
+@check("300 ideas stay quick", many=True, alone=True)
 def quick(s):
-    for name in ("S06.9", "S12.4"):
-        s.state(name)
-        took = s.page.evaluate("""async () => {
+    """The first rows can be used at once. The rest of a long list may follow, but not much later."""
+    limits = (200, 400) if s.engine == "chromium" else (300, 600)
+    places = ["/"] if s.real else ["S06.9", "S12.4"]
+    for place in places:
+        s.open(place) if s.real else s.state(place)
+        first, whole = s.page.evaluate("""async titles => {
             const { go } = await import('/assets/js/router.js'), here = location.pathname + location.search
-            const rest = ms => new Promise(done => setTimeout(done, ms))
+            const rest = ms => new Promise(done => setTimeout(done, ms)), shown = () => document.querySelectorAll(titles).length
             go('/settings'); await rest(300)
             const start = performance.now(); go(here)
-            while (document.querySelectorAll('.row, .entry').length < 50) await rest(1)
+            while (shown() < 15) await rest(1)
             await new Promise(done => requestAnimationFrame(() => setTimeout(done)))
-            return performance.now() - start
-        }""")
-        assert took < 200, f"{name} took {took:.0f} ms"
+            const first = performance.now() - start
+            while (shown() < 300) await rest(1)
+            return [first, performance.now() - start]
+        }""", IDEAS)
+        assert first < limits[0] and whole < limits[1], f"{place} took {first:.0f} ms, all rows {whole:.0f} ms"
 
 
-@check("Connect Codex on the way to sharing, and come back to the same text", "/projects/{rivet}", waits="Slice 9")
+@check("Connect Codex on the way to sharing, and come back to the same text", "/projects/{rivet}")
 def connect_agent(s):
     s.press("Get ideas")
     s.see("Read Rivet again")
@@ -288,6 +321,8 @@ def connect_agent(s):
     s.see("Connect Codex first")
     s.press("Connect Codex")
     s.see("waits while you connect Codex")
+    if s.real:
+        s.press("Check this computer")
     s.press("Add to Codex")
     s.see("Codex knows NeedHound now. Your text")
     s.calm()
@@ -297,14 +332,17 @@ def connect_agent(s):
     assert not s.page.locator("[data-keep='allow']").is_checked(), "The result was allowed by itself"
     share(s, "Share and copy the command")
     s.see("Start Codex")
-    s.see("Codex is working", 15)
-    s.see("for Rivet", 15)
+    answer(s, "Codex")
+    # Rivet has ideas already, so the real server asks the person to compare. The mock returns a finished result.
+    s.see("This looks like an idea you have" if s.real else "for Rivet", 15)
 
 
 @check("Decide on five ideas with the mouse, undo one and find one later")
 def by_mouse(s):
+    names = s.titles()
+
     def act(row, name):
-        line = s.page.locator(".row").nth(row)
+        line = s.line(names[row])
         line.hover(position={"x": 5, "y": 12})
         line.get_by_role("button", name=re.compile("^" + name)).click()
 

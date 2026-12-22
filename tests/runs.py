@@ -11,6 +11,7 @@ from contextlib import suppress
 from playwright.sync_api import expect
 
 from agent import candidate, ideas
+from fake_agents import change, order
 from stage import CACHE, check, main
 
 TOPIC = "/discover/webhook%20retries"
@@ -270,7 +271,7 @@ def nothing_before(s):
     assert text.endswith(seen.removeprefix("{")), "The agent read another text"
 
 
-@check("Agents that NeedHound knows and does not know", real_only=True)
+@check("Agents that NeedHound knows and does not know", real_only=True, empty=True)
 def which_agent(s):
     link(s)
     pick(s, "Releases")
@@ -294,6 +295,22 @@ def which_agent(s):
     s.press("Share without a result")
     s.see("Start Codex")
     s.shot("S52.2")
+
+
+@check("An agent that cannot start NeedHound is not offered", real_only=True)
+def cannot_start(s):
+    link(s)
+    pick(s, "Releases")
+    review(s)
+    s.see("Share this text once with Claude Code")
+    good = order(s.home, "claude")["entry"]
+    for entry, words in [({**good, "command": "/old/needhound"}, "Connect Claude Code first"),
+                         (good, "Share this text once with Claude Code"), (None, "Connect Claude Code first")]:
+        change(s.home, "claude", entry=entry)
+        s.page.evaluate("import('/assets/js/api.js').then(m => m.approve('/agents/check'))")
+        s.page.evaluate("import('/assets/js/state.js').then(m => m.check())")
+        s.see(words)
+    s.absent("Share without a result")
 
 
 @check("Another run is open", real_only=True)
@@ -373,22 +390,21 @@ def source_changed(s):
 
 # S52. Waiting
 
-@check("A run waits for Claude Code", real_only=True)
+OPENED = """{ globalThis.opened = []
+  globalThis.navigation?.addEventListener('navigate', event => { if (event.destination.url.startsWith('claude-cli:')) opened.push(event.destination.url) }) }"""
+
+
+@check("A run waits for Claude Code", real_only=True, init=OPENED)
 def waits(s):
     link(s)
     known(s).process.kill()
     pick(s, "Releases")
     s.go(s.path())
     review(s)
-    opened = []
-    if s.page.context.browser.browser_type.name == "chromium":
-        session = s.page.context.new_cdp_session(s.page)
-        session.send("Page.enable")
-        session.on("Page.frameRequestedNavigation", lambda event: opened.append(event["url"]))
     share(s)
-    if s.page.context.browser.browser_type.name == "chromium":
-        s.rest(300)
-        [url] = opened
+    s.rest(300)
+    if s.page.evaluate("'navigation' in globalThis"):
+        [url] = s.page.evaluate("opened")
         assert url.startswith("claude-cli://open?q=Use%20the%20needhound"), url
     s.see("Press Enter in Claude Code")
     s.see("If no terminal opened, copy this command")
@@ -618,13 +634,16 @@ def compares(s):
     s.see("1 new idea for Rivet")
     s.see("1 more result to compare")
     s.shot("S54.3-mixed")
-    # The person joins the other one to an idea that they already had.
-    [waiting] = s.get("/library")["pending"]
-    old = next(one for one in s.get("/library")["ideas"] if one["id"] == CACHE)
-    assert s.put(f"/library/review/{waiting['snapshot']}", {
-        "action": "same", "advance": False, "gap_version": 0,
-        "target": {"idea_id": CACHE, "revision": 1, "project_id": old["project_id"], "decision_version": 0},
-    }) == {"id": CACHE}
+    s.press("Compare Compare two")
+    s.see("What should happen?")
+    if "Which idea does it look like?" not in s.text():
+        s.press("Choose another idea")
+    s.page.get_by_role("radio", name="Explain CI cache misses").click(force=True)
+    s.rest()
+    if s.page.get_by_role("button", name="Compare", exact=True).count():
+        s.press("Compare")
+    s.press("Link only")
+    s.see("The two are linked")
     s.open(address)
     s.see("2 ideas for Rivet")
     s.see("You joined 1 result to an idea you had.")
@@ -712,24 +731,44 @@ def restarts(s):
         record(s, "NeedHound restarted during this run", [name], words)
 
 
+@check("A new search ends the run", real_only=True)
+def searched(s):
+    agent = known(s)
+    reports(s, 0, 1)
+    review(s)
+    share(s)
+    _, read = agent.read()
+    s.see("Claude Code is working")
+    with s.window(TOPIC) as other:
+        other.press("Search again", "Search once")
+        s.see("This run ended early", 20)
+    record(s, "This run ended early", ["S71-searched"], "The topic was searched again.", "Claude Code had already read the text.", "The records changed")
+    s.absent("You stopped")
+    refuses(agent, read, NOTHING, "No review is open")
+
+
 @check("The project is removed while the agent works", real_only=True)
 def removed(s):
     agent, _ = ready(s)
     _, read = agent.read()
     s.see("Claude Code is working")
-    s.erase("Harbor")
+    [project] = [one["id"] for one in s.get("/projects") if one["name"] == "Harbor"]
+    with s.window(f"/projects/{project}/manage") as other:
+        other.press("Remove project", "Remove project")
+        other.see("Harbor was removed")
+    s.returned()
     s.see("Nothing was saved")
     s.see("The project was removed while the agent worked, so there is no place for the result.")
     s.shot("S54.8")
     refuses(agent, read, NOTHING, "No review is open")
 
 
-@check("Block sharing while a run is open", real_only=True, waits="Slice 6")
+@check("Block sharing while a run is open", real_only=True)
 def block_sharing(s):
     agent, seen = ready(s)
     s.go("/settings/sharing")
     s.see("Claude Code may read this text")
-    s.press("Show the exact text")
+    s.page.get_by_text("Show the exact text").click()
     assert seen in s.page.locator("pre").all_text_contents(), "Settings shows another text"
     s.page.locator("[data-keep='block']").click()
     s.see("A run is open, so sharing is not blocked yet")

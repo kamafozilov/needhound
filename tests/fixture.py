@@ -4,15 +4,18 @@ The fixture runs the real routes and pages. Only what lies outside NeedHound is 
 the folder window and the clock. Change it while it runs by writing files in its folder:
 
   mode      complete (default), offline, updated and the other modes in src/web/tests/sources.rs
+  hold      while this file exists, GitHub, Ask HN and the folder window do not answer. It can name a part of an
+            address, such as askstories, to hold only those requests
   commit    "changed" gives example/tide a new commit
   offset    seconds to add to the clock. Approvals and text in memory get older too
   github    private, limited, offline or odd: GitHub gives no file list. broken: a download fails.
             bare: the repository has none of the four files
   folder    the path that the next folder window returns. Without this file the window is canceled
-  hold      GitHub, Ask HN and the folder window do not answer while this file exists
   broken    the folder window cannot open while this file exists
+  bin       a folder for the programs claude and codex. fake_agents.py makes them. Without it, none is found
 
-It writes one line to requests for each outside request and to dialogs for each folder window.
+It writes one line to requests for each outside request and to dialogs for each folder window. The file pid
+names its process, so that a check can kill it.
 """
 
 import json
@@ -46,9 +49,11 @@ RUNNING = {}
 def launch(home, port=0):
     server = RUNNING[home] = subprocess.Popen(
         [fixture_binary(), "--ignored", "--exact", "web::tests::fixture::serve", "--nocapture"],
-        env={"HOME": str(home), "NEEDHOUND_FIXTURE": str(home), "NEEDHOUND_FIXTURE_PORT": str(port)},
+        env={"HOME": str(home), "NEEDHOUND_FIXTURE": str(home), "NEEDHOUND_FIXTURE_PORT": str(port),
+             "PATH": str(home / "bin")},
         cwd=home, stdout=subprocess.PIPE, text=True,
     )
+    (home / "pid").write_text(str(server.pid))
     for line in server.stdout:
         if match := re.search(r"http://127\.0\.0\.1:\d+", line):
             return match.group()
@@ -73,10 +78,10 @@ def fixture(home, port=0):
 
 
 @contextmanager
-def app(home):
+def app(home, path=None):
     def cli(*args):
         return subprocess.check_output([BINARY, *args], cwd=home, timeout=30, text=True,
-                                       env={"HOME": str(home), "PATH": str(home)})
+                                       env={"HOME": str(home), "PATH": str(path or home)})
 
     try:
         yield re.search(r"http://127\.0\.0\.1:\d+", cli("start", "--no-open")).group()
@@ -85,10 +90,7 @@ def app(home):
 
 
 def chromium(playwright):
-    # A full Chromium asks before it opens Claude Code, and then the page gets no clicks. Use Playwright's own if it is there.
-    path = os.environ.get("NEEDHOUND_TEST_CHROMIUM")
-    if not path and not Path(playwright.chromium.executable_path).exists():
-        path = shutil.which("chromium")
+    path = os.environ.get("NEEDHOUND_TEST_CHROMIUM") or shutil.which("chromium")
     return playwright.chromium.launch(executable_path=path)
 
 
@@ -102,15 +104,13 @@ def tab(browser, url, size=(1440, 900), **options):
     def local(route):
         if route.request.url.startswith(url + "/"):
             return route.continue_()
-        # WebKit also asks here before it opens Claude Code, which is not a request to the network.
-        if not route.request.url.startswith("claude-cli://open?"):
-            errors.append(f"Request to {route.request.url}")
+        errors.append(f"Request to {route.request.url}")
         route.abort()
 
     page.route("**/*", local)
     page.on("pageerror", lambda error: errors.append(str(error)))
-    # Firefox also reports a font that it stopped loading because the page changed.
-    quiet = re.compile("^Failed to load resource|downloadable font: download failed .* status=2152398850 ")
+    # Firefox also reports a font that did not load because the page changed or NeedHound had stopped.
+    quiet = re.compile("^Failed to load resource|downloadable font: download failed .* status=21523988(50|61) ")
     page.on("console", lambda message: errors.append(message.text)
             if message.type == "error" and not quiet.search(message.text) else None)
     try:

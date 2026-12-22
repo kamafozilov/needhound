@@ -26,7 +26,7 @@ export const live = id => { const read = draft.reads.get(id); return read && rea
 
 export const reading = (root, ctx, { leave, backTo, again }) => {
   const show = (...parts) => { put(root, crossing(...parts)); scrollTo(0, 0); root.querySelector('h1')?.focus({ preventScroll: true }) }
-  const top = () => button(backTo, () => leave(), { kind: 'quiet back', glyph: 'left', keep: 'back' })
+  const top = () => button(h('span.clip', backTo), () => leave(), { kind: 'quiet back', glyph: 'left', keep: 'back' })
 
   // GitHub, step 1. The name and the service, before any contact.
   const check = first => {

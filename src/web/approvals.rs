@@ -49,6 +49,12 @@ impl<T> Offer<T> {
 
 pub(super) struct Approvals<T>(Mutex<Vec<Offer<T>>>);
 
+impl<T> Default for Approvals<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl<T> Approvals<T> {
     pub(super) fn new() -> Self {
         Self(Mutex::default())

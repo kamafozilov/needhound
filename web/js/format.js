@@ -43,7 +43,7 @@ const digits = new Intl.NumberFormat('en-GB')
 export const number = value => digits.format(value)
 export const count = (value, one, many = one + 's') => `${number(value)} ${value === 1 ? one : many}`
 export const bytes = value => count(value, 'byte')
-export const size = value => value < 1024 ? bytes(value) : `${(value / 1024).toFixed(value < 10240 ? 1 : 0)} KB`
+export const size = value => { if (value < 1024) return bytes(value); const large = value >= 1048576, amount = value / (large ? 1048576 : 1024); return `${amount.toFixed(amount < 10 ? 1 : 0)} ${large ? 'MB' : 'KB'}` }
 export const weight = text => new TextEncoder().encode(text).length
 export const list = items => new Intl.ListFormat('en-GB', { type: 'conjunction' }).format(items).replace(/, and /, ' and ')
 export const sentence = text => text ? text[0].toUpperCase() + text.slice(1) : text
