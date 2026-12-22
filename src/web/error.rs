@@ -112,7 +112,7 @@ pub(super) const SHARING_BLOCKED: Error = error(
     "sharing_blocked",
     "Sharing is turned off in Settings.",
 );
-const DISK_FULL: Error = error(
+pub(super) const DISK_FULL: Error = error(
     StatusCode::INTERNAL_SERVER_ERROR,
     "disk_full",
     "Your disk is full. Nothing was saved.",

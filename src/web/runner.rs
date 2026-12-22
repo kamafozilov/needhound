@@ -4,7 +4,9 @@ use anyhow::Context;
 use jiff::Timestamp;
 use needhound::{
     discover::Collection,
-    schedule::{ProjectDraft, ProjectScope, ProjectSource},
+    schedule::{
+        Entry, LIMITED, MISSING, ProjectDraft, ProjectScope, ProjectSource, UNREACHABLE, item_marks,
+    },
 };
 use std::time::{Duration, SystemTime};
 
@@ -47,6 +49,40 @@ pub(super) fn suspended() -> Duration {
     boot().saturating_sub(awake())
 }
 
+const LONGEST: Duration = Duration::from_secs(180);
+
+/// What Activity says about a job that ended early. A job that already has its result keeps it.
+fn end_early(
+    db: &Library,
+    entry: &Entry,
+    (claimed, slept): (Duration, Duration),
+    interrupted: bool,
+    now: i64,
+) -> Result<()> {
+    let (outcome, text) = if suspended().abs_diff(slept) > Duration::from_millis(100) {
+        (
+            "interrupted",
+            "The computer went to sleep. Nothing was kept",
+        )
+    } else if boot() - claimed >= LONGEST {
+        (
+            "failed",
+            "It took longer than three minutes. Nothing was kept",
+        )
+    } else if interrupted {
+        (
+            "stopped",
+            "You turned schedules off before this finished. Nothing was kept",
+        )
+    } else {
+        (
+            "stopped",
+            "The schedule changed before this finished. Nothing was kept",
+        )
+    };
+    db.end_entry(entry, outcome, text, now)
+}
+
 pub(super) fn now() -> i64 {
     jiff::Timestamp::now().as_second()
 }
@@ -65,11 +101,11 @@ pub(super) fn topic_tick(
         let Some(job) = db.claim_topic_at(&topic, started, &clock)? else {
             continue;
         };
-        let claimed = boot();
+        let (claimed, slept, entry) = (boot(), suspended(), job.entry());
         let checked = |endpoint, path: &str| {
             if !db.current_job(&job, clock()).unwrap_or(false)
                 || interrupted()
-                || boot() - claimed >= Duration::from_secs(180)
+                || boot() - claimed >= LONGEST
             {
                 return Err(public::Error::Unavailable);
             }
@@ -90,12 +126,10 @@ pub(super) fn topic_tick(
             github: Some(github),
             ask,
         };
-        if interrupted() {
-            break;
-        }
         db.finish_topic_at(job, pages, || {
-            (!interrupted() && boot() - claimed < Duration::from_secs(180)).then(&clock)
+            (!interrupted() && boot() - claimed < LONGEST).then(&clock)
         })?;
+        end_early(db, &entry, (claimed, slept), interrupted(), clock())?;
     }
     Ok(())
 }
@@ -114,10 +148,12 @@ pub(super) fn project_tick(
         let Some(job) = db.claim_project(&id, started, &clock)? else {
             continue;
         };
-        let claimed = boot();
-        let active = || !interrupted() && boot() - claimed < Duration::from_secs(180);
+        let (claimed, slept, entry) = (boot(), suspended(), job.entry());
+        let active = || !interrupted() && boot() - claimed < LONGEST;
         let allowed = || db.current_job(&job, clock()).unwrap_or(false) && active();
+        let end = || end_early(db, &entry, (claimed, slept), interrupted(), clock());
         if !allowed() {
+            end()?;
             continue;
         }
         let result = read(
@@ -127,6 +163,7 @@ pub(super) fn project_tick(
             allowed,
         );
         db.finish_project(job, result, || active().then(&clock))?;
+        end()?;
     }
     Ok(())
 }
@@ -144,11 +181,16 @@ fn read(
             identity,
             rules,
         } => {
-            let changed =
-                "The folder, approved files or ignore rules changed. Review the folder again";
-            let review = local::Review::prepare(root).map_err(|_| changed)?;
+            let changed = "The folder, approved files or ignore rules changed";
+            let review = local::Review::prepare(root).map_err(|error| {
+                match error.downcast_ref::<local::Refused>() {
+                    Some(local::Refused::NotFound) => MISSING,
+                    Some(local::Refused::Changing) => "Files in this folder kept changing",
+                    _ => changed,
+                }
+            })?;
             if &review.root != root || &review.identity != identity {
-                return Err("This is not the approved folder. Review the folder again");
+                return Err("Another folder is at this path now");
             }
             let snapshot = review
                 .read_checked(&scope.files, Some(rules), allowed)
@@ -160,7 +202,8 @@ fn read(
             repository_id,
             branch,
         } => {
-            let remote = target(repository).map_err(|_| "Invalid repository")?;
+            let remote =
+                target(repository).map_err(|_| "NeedHound cannot use this repository name")?;
             let review = remote
                 .check_with(Some((*repository_id, branch)), &allowed)
                 .map_err(failure)?;
@@ -171,15 +214,17 @@ fn read(
         }
     };
     if snapshot.used != scope.files {
-        return Err("Selected files are ignored or invalid");
+        return Err("An approved file is now ignored, empty or not usable");
     }
     let key = summary::earlier_key(id, &snapshot.facts, commit.is_some())
-        .map_err(|_| "Invalid observations")?;
+        .map_err(|_| "NeedHound could not compare the files")?;
     Ok((
         ProjectDraft {
             scope: scope.clone(),
             started,
             commit,
+            items: item_marks(&snapshot.items),
+            changed: None,
             facts: snapshot.facts,
         },
         key,
@@ -188,9 +233,9 @@ fn read(
 
 fn failure(error: github::Error) -> &'static str {
     match error {
-        github::Error::NotPublic => "Public repository or object unavailable",
-        github::Error::Limited => "GitHub rate limited or denied the read",
-        github::Error::Unavailable => "GitHub unavailable",
-        github::Error::Invalid => "Check repository identity, branch and files",
+        github::Error::NotPublic => "GitHub no longer shows this repository or its files",
+        github::Error::Limited => LIMITED,
+        github::Error::Unavailable => UNREACHABLE,
+        github::Error::Invalid => "The repository, its branch or its files changed",
     }
 }

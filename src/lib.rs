@@ -6,7 +6,7 @@ pub use library::discover;
 pub use library::schedule;
 pub use library::{
     Change, Counts, EvidenceNote, GapCheck, GitHubRevision, Idea, IdeaReview, IdeaTarget, Library,
-    LocalResult, Outcome, Placement, Project, ProjectInput, ReadSource, Recorded, Refusal, Review,
-    Scope, Settings, Source, Theme, check_field, check_line, validate_text,
+    LocalResult, Outcome, Place, Placement, Project, ProjectInput, ReadSource, Recorded, Refusal,
+    Review, Scope, Settings, Source, Theme, check_field, check_line, validate_text,
 };
 pub use packet::{Recommendation, Record, Summary};
