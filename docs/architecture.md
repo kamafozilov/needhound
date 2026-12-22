@@ -12,7 +12,7 @@ Keep one Rust package. Run one process on demand and bind it to loopback only. N
 
 Loopback is not authentication. Check the exact Host and port. Require an unpredictable per-launch token for browser API calls. Check Origin on writes and protect against cross-site requests. Reject foreign origins, including other localhost ports. No permissive CORS, state-changing GETs or arbitrary file routes. Serve a restrictive content security policy. Render evidence and agent output as untrusted text, never HTML or instructions.
 
-The service binds `127.0.0.1` on a port chosen by the OS. The page passes a random session value to the API in a request header, not in a URL or cookie. These checks keep other websites out. They do not protect against untrusted programs running on the same computer.
+The service binds `127.0.0.1` on a port that the OS chooses at the first start. The library keeps that port for the next start, so open tabs and bookmarks still work. If another program has taken it, the OS chooses a new one. The page passes a random session value to the API in a request header, not in a URL or cookie. These checks keep other websites out. They do not protect against untrusted programs running on the same computer.
 
 The [launcher](../src/launcher.rs) starts one background library per private `~/.needhound` on Linux and in the experimental macOS source build. One file lock serializes commands. The child starts a new session and holds a separate lock until shutdown. A relative Unix socket inside the private directory avoids platform path length limits. Both ends check the peer user ID and match parent and child PIDs on startup. Only a live control connection can report the port. That connection and an authenticated `POST /api/quit` can request shutdown. No PID files, saved tokens or login service. A stale socket is removed only with the service lock and a refused connection.
 
@@ -86,6 +86,15 @@ Version 4 adds `github_links` and migrates results in a transaction. Repository 
 3. Bind each agent grant to an approved project identity, host and allowed actions. Check on every call, including after revocation. A folder name or model-supplied project ID is not proof of access. Reject ambiguous copies and cross-project requests. A client with independent filesystem rights is outside this boundary.
 4. Validate structured results against the approved evidence. Reject unknown or repeated citations. Resolve links from stored records, never generated URLs. A valid ID alone does not prove a claim. Store insufficient evidence as an outcome, not a recommendation. Verify any approval to change a decision outside the model, for the current idea and revision.
 
+### Agent setup
+
+[agents.rs](../src/web/agents.rs) connects Claude Code and Codex through their own commands. NeedHound never edits their settings files.
+
+- **Only after a click:** opening the page starts no program and shows the last check. **Check this computer** runs the version, sign-in and settings commands of each program. They may contact their provider.
+- **How a program runs:** by its full path, without a shell and without input, in `/`, so no project settings apply. It gets 10 seconds, and then its whole process group ends. One check or change runs at a time. A change that has started runs to its end, also when the page closes.
+- **Another entry is never changed:** NeedHound reads the entry `needhound` before each change, because Codex replaces an entry without a question. An entry is ours only if it is in the user settings and starts a program named `needhound` with the one argument `mcp`. The request must repeat the command that the page showed.
+- **What is kept:** whether the program was found, its version, signed in or not, the kind of sign-in and the path in our entry. Never an account, an organisation or a key. The words of a program that failed are shown once and not saved.
+
 ## Discover collection
 
 [Discover](../src/web/discover.rs) has no access to projects. `GET /api/public/discover` lists local topics. `PUT` prepares a one-use review for a typed topic or a missing-source retry. Only a matching `POST` starts that manual collection. The [anonymous reader](../src/public.rs) uses fixed HTTPS hosts, no proxies, cookies, credentials or redirects and a ten-second timeout per request.
@@ -151,6 +160,9 @@ cargo +stable build --locked
 uv run --with playwright==1.66.0 tests/shell.py target/screenshots
 uv run --with playwright==1.66.0 tests/design.py check
 uv run --with playwright==1.66.0 tests/desktop.py
+uv run --with playwright==1.66.0 tests/settings.py target/screenshots
+uv run --with playwright==1.66.0 tests/agents.py target/screenshots
+uv run --with playwright==1.66.0 tests/clients.py
 uv run --with playwright==1.66.0 tests/folder_reviews.py target/screenshots
 uv run --with playwright==1.66.0 tests/public_reviews.py target/screenshots
 uv run --with playwright==1.66.0 tests/schedules.py target/screenshots
@@ -158,7 +170,7 @@ uv run --with playwright==1.66.0 tests/breaks.py
 uv run --with playwright==1.66.0 tests/flows.py
 ```
 
-[shell.py](../tests/shell.py) opens every address at five sizes and checks that opening one writes and contacts nothing. It also stops and restarts the service under an open page. [desktop.py](../tests/desktop.py) uses the built program with a recording opener. [folder_reviews.py](../tests/folder_reviews.py), [public_reviews.py](../tests/public_reviews.py) and [schedules.py](../tests/schedules.py) go through the consent steps on synthetic sources.
+[shell.py](../tests/shell.py) opens every address at five sizes and checks that opening one writes and contacts nothing. It also stops and restarts the service under an open page. [desktop.py](../tests/desktop.py) uses the built program with a recording opener. [settings.py](../tests/settings.py) goes from the first start through the example and Settings, quits and starts again. [agents.py](../tests/agents.py) reaches every state of the agent setup with [stand-in programs](../tests/fake_agents.py). [clients.py](../tests/clients.py) installs the real Claude Code and Codex with npm in a temporary folder and connects them, signed out, in an empty home folder. [folder_reviews.py](../tests/folder_reviews.py), [public_reviews.py](../tests/public_reviews.py) and [schedules.py](../tests/schedules.py) go through the consent steps on synthetic sources.
 
 [breaks.py](../tests/breaks.py) tries to break the pages with double clicks, held keys, late clicks and slow or failed answers. **The protections it checks are part of consent.** [flows.py](../tests/flows.py) goes through the main paths. Both run the same steps against the JavaScript server and the real routes. [stage.py](../tests/stage.py) explains the options, and how a check says that it waits for an unfinished part.
 

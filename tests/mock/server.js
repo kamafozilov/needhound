@@ -8,8 +8,8 @@ export const fresh = () => ({
   ideas: data.ideas(), pending: [], topics: data.topics(), topicOrder: ['webhook retries', 'api changelogs', 'email previews', 'csv exports'],
   results: baseResults(), runs: [], run: null, collecting: [], events: baseEvents(), offers: {}, reads: {}, shared: ['README.md#4', 'README.md#7'],
   agents: [
-    { agent: 'claude', found: true, version: '2.1.354', signed_in: true, method: 'plan', added: true, command_matches: true, seen: { at: data.at(0, 12, 3), name: 'claude-code', version: '2.1.354' }, checked: data.at(-4, 9, 30) },
-    { agent: 'codex', found: true, version: '0.179.0', signed_in: true, method: 'plan', added: false, command_matches: null, seen: null, checked: data.at(-4, 9, 30) }],
+    { agent: 'claude', found: true, version: '2.1.354', signed_in: true, method: 'account', added: true, command_matches: true, seen: { at: data.at(0, 12, 3), name: 'claude-code', version: '2.1.354' }, checked: data.at(-4, 9, 30) },
+    { agent: 'codex', found: true, version: '0.179.0', signed_in: true, method: 'account', added: false, command_matches: null, seen: null, checked: data.at(-4, 9, 30) }],
   folders: { next: 'kite', dialog: 1 }, port: 47600, faults: [], auto: true, speed: 1
 })
 const baseResults = () => {
@@ -289,9 +289,9 @@ on('POST', '/public/schedule/pending', (_, { kind, target, nonce: id, keep }) =>
 on('DELETE', '/public/schedule/pending', (_, body) => { delete db.offers[body.nonce]; return null })
 
 on('GET', '/agents', () => db.agents.map(agent => ({ ...agent, commands: commands(agent) })))
-const SERVER = '/home/dana/.local/bin/needhound mcp'
-const commands = ({ agent }) => agent === 'claude' ? { add: 'claude mcp add --scope user needhound -- /home/dana/.local/bin/needhound mcp', remove: 'claude mcp remove --scope user needhound', server: SERVER } : { add: 'codex mcp add needhound -- /home/dana/.local/bin/needhound mcp', remove: 'codex mcp remove needhound', server: SERVER }
-on('POST', '/agents/check', async () => { await wait(1400); for (const agent of db.agents) { if (agent.found === null) Object.assign(agent, db.found?.[agent.agent] ?? { found: true, version: agent.agent === 'claude' ? '2.1.354' : '0.179.0', signed_in: true, method: 'plan', added: false, command_matches: null }); agent.checked = now() } touch(); return db.agents.map(agent => ({ ...agent, commands: commands(agent) })) })
+const PROGRAM = '/home/dana/.local/bin/needhound', SERVER = `${PROGRAM} mcp`
+const commands = ({ agent }) => agent === 'claude' ? { add: 'claude mcp add --scope user needhound -- /home/dana/.local/bin/needhound mcp', remove: 'claude mcp remove --scope user needhound', server: SERVER, program: PROGRAM } : { add: 'codex mcp add needhound -- /home/dana/.local/bin/needhound mcp', remove: 'codex mcp remove needhound', server: SERVER, program: PROGRAM }
+on('POST', '/agents/check', async () => { await wait(1400); for (const agent of db.agents) { if (agent.found === null) Object.assign(agent, db.found?.[agent.agent] ?? { found: true, version: agent.agent === 'claude' ? '2.1.354' : '0.179.0', signed_in: true, method: 'account', added: false, command_matches: null }); agent.checked = now() } touch(); return db.agents.map(agent => ({ ...agent, commands: commands(agent) })) })
 on('POST', '/agents/{name}/add', async ({ name }) => { await wait(700); const agent = db.agents.find(one => one.agent === name); if (db.addFails) fail(422, 'invalid', 'claude: error: unknown option \'--scope\'. Did you mean --server?'); Object.assign(agent, { added: true, command_matches: true }); touch(); return db.agents.map(one => ({ ...one, commands: commands(one) })) })
 on('POST', '/agents/{name}/remove', async ({ name }) => { await wait(500); Object.assign(db.agents.find(one => one.agent === name), { added: false, command_matches: null, seen: null }); touch(); return db.agents.map(one => ({ ...one, commands: commands(one) })) })
 

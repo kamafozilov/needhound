@@ -78,3 +78,21 @@ def audit(page):
     page.evaluate(axe())
     found += page.evaluate(RULES)
     assert not found, page.url + "".join(f"\n    {rule}: {what} {more}" for rule, what, more in found[:20])
+
+
+LOOKS = [((1440, 900), "light"), ((1440, 900), "dark"), ((1024, 768), "light"), ((1024, 768), "dark"),
+         ((720, 900), "light"), ((720, 900), "dark")]
+
+
+def looks(page, output, name):
+    """Audit the open screen, and take its picture, at three sizes in both themes."""
+    for (width, height), theme in LOOKS:
+        page.set_viewport_size({"width": width, "height": height})
+        page.emulate_media(color_scheme=theme, reduced_motion="reduce")
+        page.wait_for_timeout(200)
+        audit(page)
+        if output:
+            # To hide the text cursor, Playwright adds a style in WebKit, which the page policy refuses.
+            page.screenshot(path=output / f"{name}-{width}-{theme}.png", caret="initial")
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.emulate_media(color_scheme="light", reduced_motion="reduce")

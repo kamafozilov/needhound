@@ -4,7 +4,7 @@
 
 NeedHound is a local-first assistant for developers. Each idea should show who has the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-> **This branch is being rebuilt.** All of NeedHound now lives in one web app behind the bare `needhound` command. Sharing with an agent, the activity log, the example, removing a project and agent setup are drawn but not connected yet. Those screens say so. No new idea from your own files can be created on this branch until agent runs are back.
+> **This branch is being rebuilt.** All of NeedHound now lives in one web app behind the bare `needhound` command. Sharing with an agent, the activity log and removing a project are drawn but not connected yet. Those screens say so. No new idea from your own files can be created on this branch until agent runs are back.
 
 ## Open NeedHound
 
@@ -14,7 +14,7 @@ NeedHound runs on Linux and macOS. The Linux version has a [local package](docs/
 cargo run --locked
 ```
 
-After the first build, `target/debug/needhound` works offline. It starts NeedHound in the background, prints its address and opens your browser. Run it again to open the same app. If the browser does not open, use the printed `http://127.0.0.1:…/` address on this computer. Never forward that port.
+After the first build, `target/debug/needhound` works offline. It starts NeedHound in the background, prints its address and opens your browser. Run it again to open the same app. If the browser does not open, use the printed `http://127.0.0.1:…/` address on this computer. Never forward that port. The address stays the same after a restart, unless another program has taken it.
 
 - `needhound status` shows the address without starting anything.
 - `needhound start --no-open` skips the browser.

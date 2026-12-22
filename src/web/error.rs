@@ -148,9 +148,9 @@ impl Error {
         &self.message
     }
 
-    pub(super) fn because(self, message: &'static str) -> Self {
+    pub(super) fn because(self, message: impl Into<Cow<'static, str>>) -> Self {
         Self {
-            message: Cow::Borrowed(message),
+            message: message.into(),
             ..self
         }
     }

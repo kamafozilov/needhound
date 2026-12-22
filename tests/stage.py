@@ -32,6 +32,7 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 import design
+from fake_agents import change, install
 from fixture import chromium, fixture, fixture_binary, tab
 
 # The app drops a second press in the same place within 500 ms. A person who means the second press waits longer.
@@ -234,24 +235,32 @@ def folders(home, data):
         (folder / "package.json").write_text(json.dumps({"name": name.lower(), "scripts": {"test": "jest"}}))
 
 
-def read(url, folder, files):
-    """Link or read a folder through the routes, as the page does."""
+def programs(home):
+    """Claude Code and Codex as the mock has them: only Claude Code knows NeedHound."""
+    install(home)
+    change(home, "claude", entry={"command": fixture_binary(), "args": ["mcp"]})
+
+
+def send(url, method, path, body):
     with urllib.request.urlopen(url) as page:
         session = re.search(r'needhound-session" content="([^"]+)', page.read().decode()).group(1)
+    request = urllib.request.Request(url + "/api" + path, json.dumps(body).encode(), method=method, headers={
+        "Content-Type": "application/json", "Origin": url, "X-NeedHound-Session": session})
+    with urllib.request.urlopen(request) as answer:
+        return json.load(answer)
 
-    def send(method, body):
-        request = urllib.request.Request(url + "/api/folder", json.dumps(body).encode(), method=method, headers={
-            "Content-Type": "application/json", "Origin": url, "X-NeedHound-Session": session})
-        with urllib.request.urlopen(request) as answer:
-            return json.load(answer)
 
-    nonce = send("PUT", {"path": str(folder)})["nonce"]
-    return send("POST", {"nonce": nonce, "files": files})["project_id"]
+def read(url, folder, files):
+    """Link or read a folder through the routes, as the page does."""
+    nonce = send(url, "PUT", "/folder", {"path": str(folder)})["nonce"]
+    return send(url, "POST", "/folder", {"nonce": nonce, "files": files})["project_id"]
 
 
 def fill(home, data):
     folders(home, data)
+    programs(home)
     with fixture(home) as url:
+        send(url, "POST", "/agents/check", {})
         known = {name: read(url, home / "code" / name, ["README.md", "package.json"]) for name in ("Rivet", "Folio")}
     tide = next(one for one in data["projects"] if one["source"] == "github")
     ids = {one["id"]: known.get(one["name"], one["id"]) for one in data["projects"]}
@@ -292,6 +301,7 @@ def app(home, empty):
         (home / name).unlink(missing_ok=True)
     if not empty:
         shutil.copytree(home / "library", library)
+    programs(home)
     with fixture(home) as url:
         if not empty:
             read(url, home / "code/Rivet", ["README.md", "package.json"])

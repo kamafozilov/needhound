@@ -15,9 +15,18 @@ export const load = async ({ params }) => {
   const page = params.page ?? 'general'
   if (!['general', 'sharing', 'data', 'about'].includes(page)) throw Object.assign(new Error(), { status: 404 })
   await need('projects', 'schedule')
-  if (page === 'sharing') { const [run, log] = await Promise.all([store.state.run ? get(`/runs/${store.state.run.id}`) : null, get('/activity')]); return { page, run, runs: log.events.filter(one => one.kind === 'run' && one.ended).slice(0, 6) } }
+  if (page === 'sharing') { const [run, runs] = await Promise.all([store.state.run ? get(`/runs/${store.state.run.id}`) : null, lastRuns()]); return { page, run, runs } }
   if (page === 'data') return { page, data: await get('/data') }
   return { page }
+}
+// Runs are a part of the activity, which comes in pages.
+const lastRuns = async () => {
+  const runs = []
+  for (let before = 0; before != null && runs.length < 6;) {
+    const page = await get(`/activity${before ? `?before=${before}` : ''}`).catch(error => { if (error.code === 'not_built') return { events: [], more: null }; throw error })
+    runs.push(...page.events.filter(one => one.kind === 'run' && one.ended)); before = page.more
+  }
+  return runs.slice(0, 6)
 }
 export const render = (data, ctx) => ({ general, sharing, data: yours, about })[data.page](data, ctx)
 
@@ -37,7 +46,7 @@ export const quit = () => {
   const { run, runner } = store.state, plans = store.schedule?.targets.filter(one => one.schedule.mode === 'review_first').length ?? 0
   dialog('Quit NeedHound?', close => [
     run && h('p', h('span.strong', 'A run is open. '), run.read_at ? `${AGENTS[run.agent]} has read the text for ${run.target.name}. A result cannot arrive after you quit.` : `Nobody has read the text for ${run.target.name} yet. It will not be shared.`),
-    runner.active && h('p', h('span.strong', 'Schedules are running. '), `${count(plans, 'schedule')} will stop. They stay off after the next start until you turn them on.`),
+    runner.active && h('p', h('span.strong', 'Schedules are running. '), plans ? `${count(plans, 'schedule')} will stop. After the next start, schedules stay off until you turn them on.` : 'None is set, so nothing stops.'),
     !run && !runner.active && h('p', 'Nothing is running. Your library stays on this computer.'), h('p.soft', 'To open it again, run ', h('span.mono', 'needhound'), ' in a terminal.'),
     h('div.row-btns', button('Quit', async () => { try { await approve('/quit'); close(); trouble.dispatchEvent(new Event('quit')) } catch (error) { notice(`NeedHound did not stop. ${error.message}`, { kind: 'alert' }) } }, { kind: 'main' }), button('Cancel', () => close(), { kind: 'quiet' }))])
 }
@@ -58,7 +67,7 @@ const sharing = ({ run, runs }, ctx) => {
 }
 
 const yours = ({ data }, ctx) => {
-  const topics = store.schedule.targets.filter(one => one.kind === 'discover'), projects = store.projects, none = !projects.length && !topics.length
+  const topics = store.schedule.targets.filter(one => one.kind === 'discover'), projects = store.projects, none = !Object.values(data.counts).some(Boolean)
   const gone = name => () => { ctx.reload(); notice(`${name} was removed.`) }
   const point = (glyph, text) => h('li', icon(glyph, 18), h('span', text))
   return frame('/settings/data', h('h1', { tabindex: -1 }, 'Your data'), h('p.lead', 'Everything NeedHound knows is in one folder on this computer.'),

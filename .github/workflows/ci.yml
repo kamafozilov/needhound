@@ -67,6 +67,12 @@ jobs:
         run: python tests/shell.py "$RUNNER_TEMP/screens"
       - name: Check the background app
         run: python tests/desktop.py
+      - name: Check the first run, the example, settings and agent setup
+        run: |
+          python tests/settings.py "$RUNNER_TEMP/screens"
+          python tests/agents.py "$RUNNER_TEMP/screens"
+      - name: Set up the real Claude Code and Codex, signed out
+        run: python tests/clients.py
       - name: Check consent, network use and staleness
         run: |
           python tests/folder_reviews.py "$RUNNER_TEMP/screens"

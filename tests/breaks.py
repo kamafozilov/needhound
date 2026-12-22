@@ -220,11 +220,9 @@ def removed(s):
     assert not s.page.locator("#notices").get_by_text("Try again").count(), "It offers a second try that cannot work"
 
 
-@check("The page says copied only if the text was copied", waits="Slice 9")
+@check("The page says copied only if the text was copied", waits="Slice 8")
 def copied(s):
     s.open("/settings/agents")
-    if s.real:
-        s.press("Check this computer")
     s.press("Add to Codex")
     s.see("Remove from Codex")
     for works in (True, False):
