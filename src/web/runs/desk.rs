@@ -339,6 +339,13 @@ impl Runs {
         }
     }
 
+    /// The text of the open run, for the person. It is in memory only and goes away when the run ends.
+    pub(super) fn text(&self, app: &App, id: &str) -> Option<Arc<str>> {
+        let mut gate = self.timed(app);
+        let open = gate.active().filter(|open| open.run.id == id)?;
+        Some(open.text.clone())
+    }
+
     pub(super) fn begin(&self, app: &App, gate: &mut Gate, open: Open) -> Run {
         gate.closed = None;
         gate.open = Some(open);

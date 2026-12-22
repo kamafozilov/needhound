@@ -168,7 +168,9 @@ impl Fixture {
     fn ends(&self, run: &Value, state: &str) -> Value {
         soon(state, || self.run(run)["state"] == state);
         assert_eq!(self.open_run(), Value::Null);
-        self.run(run)
+        let run = self.run(run);
+        assert_eq!(run["text"], Value::Null, "The text outlived its run");
+        run
     }
 }
 
@@ -217,7 +219,12 @@ fn the_agent_reads_exactly_the_text_that_the_person_saw_and_returns_one_result()
         percent_encoding::percent_decode_str(encoded).decode_utf8()?,
         prompt
     );
-    assert_eq!(app.open_run(), app.run(&run));
+    // The person can read the text again while the run is open.
+    let mut shown = app.run(&run);
+    assert_eq!(shown["text"].take(), offer["text"]);
+    let mut open = app.open_run();
+    open["text"] = Value::Null;
+    assert_eq!(open, shown);
 
     app.clock.store(START + 60, Ordering::SeqCst);
     let first = read(&early);

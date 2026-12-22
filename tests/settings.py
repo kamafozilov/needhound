@@ -16,6 +16,7 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 import home_records
+from agent import App, Agent
 from audit import audit, looks
 from fixture import BINARY, app, chromium, tab
 
@@ -155,15 +156,18 @@ def data(page, url, home, output):
     looks(page, output, "S62.1")
 
 
-def open_run(home):
-    now = int(time.time())
-    with library(home) as db, db:
-        db.execute("""INSERT INTO agent_runs (id, kind, target, project_id, agent, allow_result, state, started, expires,
-            read_at, bytes, items) VALUES ('open', 'project', 'long0', 'long0', 'claude', 1, 'working', ?, ?, ?, 624, '[]')""",
-                   (now - 60, now + 800, now - 30))
+def open_run(home, question):
+    """Share a folder with a long name with Claude Code, as the page does. Answers the run and its size."""
+    folder = home / "code" / LONG[0]
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "README.md").write_text("Releases wait for one person.")
+    app = App(home)
+    app.start()
+    offer = app.prepare(app.read(folder), question)
+    return app.share(offer), offer["bytes"]
 
 
-def sharing(page, url, home, output):
+def sharing(page, url, home, output, agent):
     page.goto(url + "/settings/sharing")
     switch = page.get_by_role("switch", name="Block all sharing")
     expect(page.get_by_text("No agent can read anything now.")).to_be_visible()
@@ -172,10 +176,15 @@ def sharing(page, url, home, output):
     switch.click()
     expect(page.locator(".say.is-alert")).to_contain_text("Not saved.")
     expect(switch).not_to_be_checked()
-    open_run(home)
+    _, size = open_run(home, "What holds releases back?")
     page.goto(url + "/settings/sharing")
+    expect(page.get_by_text("Claude Code may read this text")).to_be_visible()
+    agent.read()
+    page.evaluate("dispatchEvent(new Event('focus'))")
     expect(page.get_by_text("Claude Code read this text")).to_be_visible()
-    expect(page.locator(".panel .facts")).to_contain_text("624 bytes")
+    expect(page.locator(".panel .facts")).to_contain_text(f"{size:,} bytes")
+    page.get_by_text("Show the exact text").click()
+    expect(page.locator("pre.exact")).to_contain_text("Releases wait for one person.")
     looks(page, output, "S61.2")
     switch.click()
     expect(page.locator(".say.is-alert")).to_contain_text("A run is open, so sharing is not blocked yet.")
@@ -185,7 +194,7 @@ def sharing(page, url, home, output):
     page.goto(url + "/settings")
     page.get_by_role("button", name="Quit", exact=True).click()
     quit = page.get_by_role("dialog", name="Quit NeedHound?")
-    expect(quit).to_contain_text(f"A run is open. Claude Code has read the text for {LONG[0]} 0.")
+    expect(quit).to_contain_text(f"A run is open. Claude Code has read the text for {LONG[0]}.")
     looks(page, output, "S60.3")
     page.wait_for_timeout(520)
     fail_once(page, "POST", "/quit")
@@ -212,8 +221,15 @@ def restarted(browser, page, url, home, output):
     with library(home) as db:
         assert db.execute("SELECT state FROM agent_runs").fetchall() == [("interrupted",)]
     switch = page.get_by_role("switch", name="Block all sharing")
+    run, _ = open_run(home, "Who waits?")
     switch.click()
+    expect(page.locator(".say.is-alert")).to_contain_text("A run is open, so sharing is not blocked yet.")
+    page.wait_for_timeout(520)
+    page.get_by_role("button", name="Stop the run and block sharing").click()
     expect(page.get_by_text("The block stays on after a restart.")).to_be_visible()
+    expect(switch).to_be_checked()
+    with library(home) as db:
+        assert db.execute("SELECT state, read_at FROM agent_runs WHERE id=?", (run["id"],)).fetchone() == ("stopped", None)
     looks(page, output, "S61.3")
     page.goto(url + "/settings/data")
     expect(page.locator(".counts dd")).to_have_count(4)
@@ -235,8 +251,9 @@ def verify(browser, output):
                 general(browser, page, url, output)
                 fill(home)
                 data(page, url, home, output)
-                sharing(page, url, home, output)
-            stopped(home)
+                with Agent(home) as agent:
+                    sharing(page, url, home, output, agent)
+                    stopped(home)
         with app(home) as second, tab(browser, second, reduced_motion="reduce") as page:
             assert second == url, "The address changed after a restart"
             restarted(browser, page, url, home, output)
