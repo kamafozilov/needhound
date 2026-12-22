@@ -181,6 +181,19 @@ fn v7_notes_are_scoped_append_only_and_independent_of_decisions() -> Result<()> 
         })
         .is_err()
     );
+    for (source, observation) in [
+        ("", "Tests passed"),
+        ("Test run", ""),
+        ("Test run", "Two\nlines"),
+        ("Test run", &"x".repeat(1025)),
+        (&"x".repeat(161), "Tests passed"),
+    ] {
+        let wrong = EvidenceNote {
+            source: source.into(),
+            observation: observation.into(),
+        };
+        assert!(db.receive_note(&review, 14, &wrong, || Ok(())).is_err());
+    }
     assert_eq!(db.personal()?, original);
     assert!(db.receive_note(&review, 14, &note, || Ok(()))?);
     db.db

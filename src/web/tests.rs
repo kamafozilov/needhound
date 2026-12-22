@@ -331,6 +331,7 @@ fn personal_decisions_require_a_fresh_version() -> Result<()> {
         serde_json::to_string(&recommendation()?)?.replace('\'', "''")
     ))?;
     let project = db.link_folder("folder", &dir.path().join("private-name"), &["README.md"])?;
+    let second = db.link_folder("second", &dir.path().join("second"), &["README.md"])?;
     for key in [1, 2] {
         let recommendation = Box::new(recommendation()?);
         let outcome = Outcome::Recommendation { recommendation };
@@ -388,6 +389,8 @@ fn personal_decisions_require_a_fresh_version() -> Result<()> {
     assert_eq!(results.as_array().unwrap().len(), 2);
     let one = app.get(&format!("/api/projects/{project}/results/{reference}"));
     assert_eq!(one, results[1]);
+    let elsewhere = format!("/api/projects/{second}/results/{reference}");
+    app.refuse("GET", &elsewhere, Value::Null, "not_found");
     assert_eq!(one["ideas"], json!([id]));
     assert_eq!(
         (&one["reason"], &one["agent"]),
@@ -395,7 +398,7 @@ fn personal_decisions_require_a_fresh_version() -> Result<()> {
     );
     app.refuse("GET", "/api/projects/old/results", Value::Null, "not_found");
     assert_eq!(app.get("/api/state")["counts"]["home"], 1);
-    assert_eq!(app.get("/api/projects").as_array().unwrap().len(), 1);
+    assert_eq!(app.get("/api/projects").as_array().unwrap().len(), 2);
     Ok(())
 }
 

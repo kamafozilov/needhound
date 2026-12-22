@@ -41,7 +41,13 @@ Then run `needhound`. The [README](https://github.com/kamafozilov/needhound#star
 
 ## If macOS blocks it
 
-GATEKEEPER
+The package is not signed, and Apple has not checked it. macOS marks files that come from a browser, a message or AirDrop, and the mark stays when you extract and install them. macOS may then refuse to open NeedHound. If you trust where the package came from:
+
+1. Run `needhound` once, so that macOS notices it. Close the message without moving the program to the Trash.
+2. Within an hour, open **System Settings**, then **Privacy & Security**. Under **Security**, choose **Open Anyway** for NeedHound and confirm.
+3. Run `needhound` again.
+
+These steps follow [Apple's guide](https://support.apple.com/en-us/102445), which shows the messages. Do not turn this protection off for your whole Mac. A program that the [install command](https://github.com/kamafozilov/needhound#install) builds on your Mac does not get the mark.
 
 ## Update
 
