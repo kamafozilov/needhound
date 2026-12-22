@@ -138,9 +138,48 @@ mod tests {
         let (server, _) = listener.accept().await?;
         drop(listener);
         assert!(!dir.try_exists()?);
-        for socket in [client, server] {
-            assert_eq!(local_peer(&socket)?, std::process::id() as i32);
+        for socket in [&client, &server] {
+            assert_eq!(local_peer(socket)?, std::process::id() as i32);
         }
+        drop(client);
+        #[cfg(target_os = "macos")]
+        assert!(local_peer(&server).is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs passwordless sudo for a second account"]
+    async fn another_account_cannot_reach_or_pass_the_peer_check() -> Result<()> {
+        use std::process::{Command, Stdio};
+        let channel = getrandom::u64()?;
+        let listener = bind(channel)?;
+        let client = |program: &str, args: &[&str]| {
+            Command::new(program)
+                .args(args)
+                .args([
+                    "-MIO::Socket::UNIX",
+                    "-e",
+                    "$s = IO::Socket::UNIX->new(Peer => $ARGV[0]) or exit 3; <STDIN>",
+                ])
+                .arg(&listener.path)
+                .stdin(Stdio::piped())
+                .spawn()
+        };
+        let mut own = client("/usr/bin/perl", &[])?;
+        let (socket, _) = listener.accept().await?;
+        assert_eq!(local_peer(&socket)?, own.id() as i32);
+        drop(own.stdin.take());
+        own.wait()?;
+        let mut other = client("sudo", &["-n", "-u", "nobody", "/usr/bin/perl"])?;
+        assert_eq!(other.wait()?.code(), Some(3));
+        let mut root = client("sudo", &["-n", "/usr/bin/perl"])?;
+        let (socket, _) = listener.accept().await?;
+        assert_eq!(
+            local_peer(&socket).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        drop(root.stdin.take());
+        root.wait()?;
         Ok(())
     }
 

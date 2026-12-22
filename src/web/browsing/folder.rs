@@ -13,7 +13,13 @@ pub(crate) fn dialog() -> Command {
         let mut command = Command::new("/usr/bin/osascript");
         command.args([
             "-e",
-            r#"try
+            r#"use framework "AppKit"
+use scripting additions
+set picker to current application's NSApplication's sharedApplication()
+picker's setActivationPolicy:1
+picker's finishLaunching()
+picker's activateIgnoringOtherApps:true
+try
     return POSIX path of (choose folder with prompt "Choose a project to review in NeedHound")
 on error number -128
     return ""

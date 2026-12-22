@@ -8,6 +8,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -1131,11 +1132,10 @@ def verify_discover(browser, output, width, height, fixture, fixtures):
             page.goto(url)
             review()
             page.locator("#approve").click()
-            page.wait_for_function("""async () => {
-              const headers = {'X-NeedHound-Session': document.querySelector('meta[name=needhound-session]').content};
-              const response = await fetch('/api/discover/webhook%20retries', {headers});
-              return !!(await response.json()).partial?.github;
-            }""")
+            deadline = time.monotonic() + 10
+            while not log.read_text().endswith("/v0/askstories.json\n"):
+                assert time.monotonic() < deadline, "Did not reach Ask HN after the GitHub checkpoint"
+                time.sleep(0.02)
         calls = log.read_text()
         with app(*args, "--library") as (page, url):
             page.goto(url)
