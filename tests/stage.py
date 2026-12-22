@@ -291,7 +291,7 @@ def app(home, empty):
     for name in ("offset", "requests"):
         (home / name).unlink(missing_ok=True)
     if not empty:
-        shutil.copytree(home / "library", library)
+        shutil.copytree(home / "library", library, ignore=shutil.ignore_patterns("agent.sock"))
     with fixture(home) as url:
         if not empty:
             read(url, home / "code/Rivet", ["README.md", "package.json"])

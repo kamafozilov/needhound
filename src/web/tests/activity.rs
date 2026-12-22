@@ -106,7 +106,11 @@ fn a_scheduled_read_counts_changed_items_and_never_stores_their_text() -> Result
     assert_eq!(stored.items.len(), 1);
     assert!(!serde_json::to_string(&stored)?.contains("marker"));
     for file in fs::read_dir(data.path())? {
-        let bytes = fs::read(file?.path())?;
+        let path = file?.path();
+        if !path.is_file() {
+            continue;
+        }
+        let bytes = fs::read(path)?;
         assert!(!bytes.windows(13).any(|w| w == b"second-marker"));
     }
 

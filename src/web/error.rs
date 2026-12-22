@@ -106,7 +106,6 @@ pub(super) const RUN_OPEN: Error = error(
     "run_open",
     "An agent run is open. Stop it first.",
 );
-#[allow(dead_code, reason = "Runs refuse with this while sharing is blocked")]
 pub(super) const SHARING_BLOCKED: Error = error(
     StatusCode::LOCKED,
     "sharing_blocked",
@@ -146,6 +145,13 @@ pub(super) fn invalid(field: &'static str, message: impl Into<Cow<'static, str>>
 impl Error {
     pub(super) fn message(&self) -> &str {
         &self.message
+    }
+
+    pub(super) fn on(self, field: &'static str) -> Self {
+        Self {
+            field: Some(field),
+            ..self
+        }
     }
 
     pub(super) fn because(self, message: &'static str) -> Self {

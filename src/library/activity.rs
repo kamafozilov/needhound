@@ -114,6 +114,7 @@ fn ending(run: &Run) -> String {
         (RunState::Disconnected, _) => "The agent closed before it returned a result".into(),
         (RunState::Interrupted, _) if read => "NeedHound restarted after the text was read".into(),
         (RunState::Interrupted, _) => "NeedHound restarted. Nothing was read".into(),
+        (RunState::Removed, _) => "Its project or topic was removed".into(),
     }
 }
 
