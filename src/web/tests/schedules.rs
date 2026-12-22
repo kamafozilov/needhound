@@ -188,9 +188,13 @@ fn an_earlier_result_skips_a_prompt_and_only_one_launch_uses_a_pending_read() ->
     project_tick(&db, due - 1, |_| panic!(), || due, || false)?;
     let status = db.project_schedule(&id)?.status;
     assert_eq!(status.as_deref(), Some("No new observations"));
-    let body = json!({"nonce":app.choose(&root)["nonce"], "files":FILES});
-    let read = app.call("POST", "/api/folder", body, StatusCode::OK);
-    assert_eq!(read["recorded"], json!(reference));
+    // The text was first read a minute ago, and the result came half a minute later.
+    app.preview(&root, &FILES);
+    rusqlite::Connection::open(data.path().join("needhound.sqlite3"))?.execute_batch(
+        "UPDATE project_state SET items=json_set(items,'$[0]',unixepoch()-60);
+         UPDATE local_results SET recorded_at=datetime('now','-30 seconds')",
+    )?;
+    assert_eq!(app.preview(&root, &FILES)["recorded"], json!(reference));
     fs::write(root.join("README.md"), "Deployment")?;
     project_tick(&db, due - 1, |_| panic!(), || due + SLOT, || false)?;
     let state = db.project_schedule(&id)?;

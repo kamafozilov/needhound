@@ -13,10 +13,13 @@ use tower::ServiceExt;
 use super::*;
 use fixture::Fixture;
 
+mod activity;
 mod background;
 mod browsing;
 mod discover;
 mod fixture;
+mod projects;
+mod removal;
 mod runs;
 mod schedules;
 mod sources;
@@ -278,24 +281,32 @@ fn settings_change_one_at_a_time_and_survive_a_restart() -> Result<()> {
 }
 
 #[test]
-fn parts_that_later_slices_build_say_so() -> Result<()> {
+fn unknown_things_are_not_found_and_unchecked_agents_say_so() -> Result<()> {
     let dir = tempdir()?;
     let app = Fixture::new(Library::open(dir.path())?)?;
-    for (method, path) in [
-        ("GET", "/api/activity"),
-        ("GET", "/api/example"),
-        ("POST", "/api/agents/check"),
-        ("PUT", "/api/removal"),
-        ("PUT", "/api/projects/x/read"),
-        ("POST", "/api/public/discover/x/stop"),
-    ] {
-        app.refuse(method, path, json!({}), "not_built");
-    }
     app.refuse("GET", "/api/runs/x", Value::Null, "not_found");
     app.refuse("GET", "/api/projects/x/results", Value::Null, "not_found");
     let agents = app.get("/api/agents");
     assert_eq!(agents[0]["found"], Value::Null);
     assert_eq!(agents[1]["agent"], "codex");
+    Ok(())
+}
+
+#[test]
+fn the_example_comes_from_the_program_and_is_never_in_the_library() -> Result<()> {
+    let dir = tempdir()?;
+    let app = Fixture::new(Library::open(dir.path())?)?;
+    let before = app.get("/api/state");
+    let example = app.get("/api/example");
+    assert_eq!(example["example"], true);
+    let found = &example["recommendation"];
+    assert_eq!(found["type"], "improvement");
+    assert_eq!(found["summary"]["gap_line"], "Two keys cannot be compared");
+    assert_eq!(found["reports"].as_array().unwrap().len(), 2);
+    assert_eq!(app.get("/api/state"), before);
+    assert_eq!(app.get("/api/library")["ideas"], json!([]));
+    let action = json!({"revision":1, "version":0, "action":"save"});
+    app.refuse("PUT", "/api/library/example", action, "not_found");
     Ok(())
 }
 

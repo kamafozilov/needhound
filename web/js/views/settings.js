@@ -24,7 +24,7 @@ export const load = async ({ params }) => {
 const lastRuns = async () => {
   const runs = []
   for (let before = 0; before != null && runs.length < 6;) {
-    const page = await get(`/activity${before ? `?before=${before}` : ''}`).catch(error => { if (error.code === 'not_built') return { events: [], more: null }; throw error })
+    const page = await get(`/activity${before ? `?before=${before}` : ''}`)
     runs.push(...page.events.filter(one => one.kind === 'run' && one.ended)); before = page.more
   }
   return runs.slice(0, 6)
@@ -72,7 +72,7 @@ const sharing = ({ run, runs }, ctx) => {
 }
 
 const yours = ({ data }, ctx) => {
-  const topics = store.schedule.targets.filter(one => one.kind === 'discover'), projects = store.projects, none = !projects.length && !topics.length, empty = none && !data.counts.ideas && !data.counts.runs
+  const topics = store.schedule.targets.filter(one => one.kind === 'discover'), projects = store.projects, none = !projects.length && !topics.length, empty = !Object.values(data.counts).some(Boolean)
   const gone = name => () => { ctx.reload(); notice(`${name} was removed.`) }
   const point = (glyph, text) => h('li', icon(glyph, 18), h('span', text))
   const entry = (kind, mark, id, name, note) => h('li', h('div.entry-name', badge(mark, true), h('div', h('p.strong', name), h('p.small.faint', note))), button(`Remove ${kind}`, () => removal(kind, id, name, gone(name)), { kind: 'slim', name: `Remove ${kind} ${name}`, title: null }))

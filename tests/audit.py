@@ -42,7 +42,7 @@ LAYOUT = r"""() => {
     .filter(node => seen(node) && box(node).top < innerHeight && box(node).bottom > 0 && !node.closest('.notices, .menu, svg') && (front !== document || !node.closest('dialog')))
     .map(node => {
       const range = document.createRange(); range.selectNodeContents(node)
-      const whole = node.matches('button, input, textarea, .badge, .btn, .tab, .is-cut, .lead-cut, .row-title') || node.querySelector('.sr') || style(node).overflow !== 'visible'
+      const whole = node.matches('button, input, textarea, .badge, .btn, .tab, .is-cut, .lead-cut, .row-title') || node.querySelector('.sr, .clip') || style(node).overflow !== 'visible'
       return { node, place: (whole ? node : range).getBoundingClientRect(), pin: above(node, up => /sticky|fixed/.test(up.position)),
         frame: above(node.parentElement, up => /auto|scroll|hidden|clip/.test(up.overflowY)) }
     })

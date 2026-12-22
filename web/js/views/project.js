@@ -44,7 +44,7 @@ const page = ({ project, results, agents, next, tab }, ctx) => {
       lost && !folder && say('It may be private, renamed or deleted. Your ideas are safe.', { kind: 'alert', title: 'GitHub did not show this repository', actions: button('Check again', start) }),
       !off && plan.pending && say('Review it before you start a new read.', { title: 'A scheduled read is waiting', actions: go('Review', `/schedule/project/${project.id}`, { kind: 'main' }) }),
       run && say(run.state === 'working' ? 'Your agent is working on this project now.' : 'It waits for your agent to start.', { title: 'A run is open', actions: go('Open the run', `/runs/${run.id}`, { kind: 'main' }) }),
-      !agents.some(one => one.added) && !off && say('Reading works without one. To get ideas, connect Claude Code or Codex.', { title: 'No agent is connected yet', actions: go('Connect an agent', '/settings/agents') })].filter(Boolean)
+      !agents.some(one => one.added) && !off && !run && say('Reading works without one. To get ideas, connect Claude Code or Codex.', { title: 'No agent is connected yet', actions: go('Connect an agent', '/settings/agents') })].filter(Boolean)
     const acts = [!off && !lost && go(plan.mode === 'review_first' ? 'Change the schedule' : 'Set a schedule', `/schedule/project/${project.id}?set=1`, { glyph: 'calendar' }), !blocked && button('Get ideas', start, { kind: 'main', glyph: 'agent' })]
     const fact = (name, ...value) => h('div', h('dt', name), h('dd', value)), newest = results[0]
     const state = h('dl.strip',

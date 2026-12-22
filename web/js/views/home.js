@@ -12,7 +12,7 @@ export const section = 'home'
 export const title = () => 'Home'
 const NEWEST = 8, SOME = 5
 export const load = async () => {
-  const [log] = await Promise.all([get('/activity').catch(error => { if (error.code === 'not_built') return null; throw error }), need('library', 'projects', 'schedule')])
+  const [log] = await Promise.all([get('/activity'), need('library', 'projects', 'schedule')])
   return { log }
 }
 const ideas = () => store.library.ideas.map(raw => idea(raw, store.library.projects))

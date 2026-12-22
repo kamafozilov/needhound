@@ -36,7 +36,9 @@ pub(super) fn tide(dir: &Path) -> Result<PathBuf> {
 }
 
 pub(super) struct Fixture {
+    pub(super) service: Arc<App>,
     pub(super) app: Router,
+    pub(super) live: Arc<crate::web::state::Live>,
     pub(super) session: String,
     pub(super) clock: Arc<AtomicI64>,
     pub(super) updated: Arc<AtomicBool>,
@@ -94,12 +96,14 @@ impl Fixture {
             picker,
             clock: Box::new(move || time.load(Ordering::SeqCst)),
         };
-        let directory = db.directory().canonicalize()?;
-        let app = open(PORT, db, outside)?.0;
+        let service = start(PORT, db, outside)?;
+        let app = router(&service);
         Ok(Self {
-            directory,
+            directory: service.directory.clone(),
             session: token(&app),
             app,
+            live: service.live.clone(),
+            service,
             clock,
             updated,
             remote,
@@ -136,7 +140,6 @@ impl Fixture {
             "too_large" => 413,
             "busy" | "dialog_open" | "pending_review" | "sharing_blocked" | "disconnected" => 423,
             "github_limit" => 429,
-            "not_built" => 501,
             "github_unavailable" | "github_invalid" => 502,
             "no_dialog" => 503,
             "local" | "disk_full" => 500,
@@ -313,7 +316,9 @@ fn serve() -> Result<()> {
                 .open(home.join("requests"))
                 .unwrap();
             writeln!(file, "{request}").unwrap();
-            while home.join("hold").exists() {
+            while fs::read_to_string(home.join("hold"))
+                .is_ok_and(|part| request.contains(part.trim()))
+            {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         }
@@ -346,13 +351,16 @@ fn serve() -> Result<()> {
         fetch,
         picker: Box::new(move || {
             let mut picker = tokio::process::Command::new("/bin/sh");
-            picker.current_dir(&home).args([
-                "-c",
-                r#"echo opened >> dialogs
+            picker
+                .current_dir(&home)
+                .env("PATH", "/usr/bin:/bin")
+                .args([
+                    "-c",
+                    r#"echo opened >> dialogs
 while test -f hold; do sleep 0.05; done
 if test -f broken; then exit 3; fi
 if test -f folder; then cat folder; else echo; fi"#,
-            ]);
+                ]);
             picker
         }),
         clock: Box::new(move || {
@@ -370,6 +378,7 @@ if test -f folder; then cat folder; else echo; fi"#,
         .build()?
         .block_on(async {
             let listener = tokio::net::TcpListener::from_std(socket)?;
+            let _serving = live.serving();
             tokio::select! {
                 result = axum::serve(listener, app).into_future() => Ok(result?),
                 () = live.quit() => Ok(()),

@@ -1,4 +1,9 @@
 use super::*;
+use crate::packet::Item;
+
+pub const MISSING: &str = "The folder was not found";
+pub const LIMITED: &str = "GitHub refused more requests for now";
+pub const UNREACHABLE: &str = "GitHub could not be reached";
 
 pub(crate) const PROJECT_REVIEWS: &str = "CREATE TABLE project_reviews (
         project_id TEXT PRIMARY KEY REFERENCES projects(id),
@@ -60,6 +65,22 @@ pub struct ProjectDraft {
     pub started: std::time::SystemTime,
     pub commit: Option<String>,
     pub facts: Vec<String>,
+    #[serde(default)]
+    pub items: Vec<String>,
+    #[serde(default)]
+    pub changed: Option<usize>,
+}
+
+/// One fingerprint for each item that a person could share. Its text cannot be read back.
+pub fn item_marks(items: &[Item]) -> Vec<String> {
+    let mut marks: Vec<_> = items
+        .iter()
+        .filter_map(Item::fingerprint)
+        .map(|print| print.iter().map(|b| format!("{b:02x}")).collect::<String>())
+        .collect();
+    marks.sort();
+    marks.dedup();
+    marks
 }
 
 fn fingerprint(facts: &[String]) -> Result<String> {
@@ -84,6 +105,7 @@ impl ProjectScope {
         };
         Ok(db.query_row(
             "SELECT EXISTS(SELECT 1 FROM project_reviews r JOIN projects p ON p.id=r.project_id
+             JOIN project_state s ON s.project_id=p.id AND s.state<>'disconnected'
              LEFT JOIN local_links l ON l.project_id=p.id LEFT JOIN github_links g ON g.project_id=p.id
              WHERE p.scope='personal' AND p.id=?1 AND r.binding=?2 AND
              ((l.identity=?3 AND l.root=?4 AND l.files=?5 AND g.project_id IS NULL)
@@ -152,11 +174,19 @@ pub(crate) fn record(
 fn pause(db: &Connection, id: &str) -> Result<()> {
     db.execute(
         "UPDATE schedules SET hours=NULL,due=NULL,scope=NULL,version=version+1,
-         updated=unixepoch(),status='Paused. Project or read scope changed'
+         updated=unixepoch(),status='Paused. What NeedHound may read here has changed'
          WHERE kind='project' AND hours IS NOT NULL AND target=?1",
         [id],
     )?;
     Ok(())
+}
+
+fn seen(db: &Connection, id: &str, list: &[String]) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM project_reviews,json_each(seen) WHERE project_id=?1 AND value=?2)",
+        params![id, fingerprint(list)?],
+        |r| r.get(0),
+    )?)
 }
 
 fn remember(db: &Connection, id: &str, facts: &[String]) -> Result<()> {
@@ -171,6 +201,16 @@ fn remember(db: &Connection, id: &str, facts: &[String]) -> Result<()> {
 impl Library {
     pub fn project_schedule(&self, id: &str) -> Result<Schedule> {
         self.state("project", id).map(|(s, _)| s)
+    }
+
+    /// The number of changed items, or None if an earlier version of NeedHound made the last approved read.
+    pub fn changed_since(&self, id: &str, items: &[Item]) -> Result<Option<usize>> {
+        let known: bool = self.db.query_row(
+            "SELECT items IS NOT NULL FROM project_state WHERE project_id=?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        known.then(|| self.changed_items(id, items)).transpose()
     }
 
     pub fn reviewed_schedule(&self, project: &ReviewedProject) -> Result<Schedule> {
@@ -260,35 +300,60 @@ impl Library {
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let Some(now) = clock() else { return Ok(()) };
         if !self.current_job(&job, now)? {
+            self.refuse_late(&job, now)?;
+            tx.commit()?;
             return Ok(());
         }
         let scope = job.project.as_ref().context("Expected project")?;
         let mut pending = None;
-        let status = match result {
+        let (status, outcome, text) = match result {
             Err(reason) => {
                 self.stop_project(&job.target, job.version)?;
-                if matches!(scope.source, ProjectSource::Folder { .. }) {
+                if ![LIMITED, UNREACHABLE].contains(&reason) {
                     tx.execute(
                         "UPDATE project_reviews SET revision=revision+1 WHERE project_id=?1",
                         [&job.target],
                     )?;
                 }
-                format!("Paused. {reason}")
+                if reason == MISSING {
+                    tx.execute(
+                        "UPDATE project_state SET state='not_found', changed=?2
+                         WHERE project_id=?1 AND state='linked'",
+                        params![job.target, now],
+                    )?;
+                }
+                (
+                    format!("Paused. {reason}"),
+                    "failed",
+                    format!("{reason}. The schedule is paused"),
+                )
             }
             Ok((draft, key)) => {
                 ensure!(
                     &draft.scope == scope && draft.facts.len() == scope.files.len(),
                     "Incomplete summary"
                 );
-                let seen: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM project_reviews,json_each(seen) WHERE project_id=?1 AND value=?2)",
-                    params![job.target,fingerprint(&draft.facts)?], |r| r.get(0)
-                )?;
-                if seen || self.recorded(&job.target, &key)?.is_some() {
-                    "No new observations".to_owned()
+                let nothing = match draft.changed {
+                    Some(0) => true,
+                    Some(_) => seen(&tx, &job.target, &draft.items)?,
+                    None => seen(&tx, &job.target, &draft.facts)?,
+                };
+                if nothing || self.recorded(&job.target, &key)?.is_some() {
+                    (
+                        "No new observations".into(),
+                        "nothing",
+                        "Nothing new".into(),
+                    )
                 } else {
                     pending = Some(serde_json::to_string(&draft)?);
-                    "Ready to review".to_owned()
+                    let text = match draft.changed {
+                        Some(1) => "1 item is new or changed. It waits for your review".into(),
+                        Some(n) => {
+                            format!("{n} items are new or changed. They wait for your review")
+                        }
+                        None => "Something changed. It waits for your review".into(),
+                    };
+                    ("Ready to review".into(), "done", text)
                 }
             }
         };
@@ -297,6 +362,7 @@ impl Library {
             WHERE kind='project' AND target=?1",
             params![job.target, pending, status, now],
         )?;
+        self.end_entry(&job.entry(), outcome, &text, now)?;
         tx.commit()?;
         Ok(())
     }
@@ -321,6 +387,9 @@ impl Library {
         let draft = self.project_draft(id, version)?;
         ensure!(!keep || draft.scope.matches(&tx, id)?, Refusal::Stale);
         remember(&tx, id, &draft.facts)?;
+        if !keep {
+            remember(&tx, id, &draft.items)?;
+        }
         let due = match self.project_schedule(id)?.mode {
             Mode::Manual => None,
             Mode::ReviewFirst { hours, due } => Some(next(due, hours, now)),
@@ -339,6 +408,12 @@ impl Library {
                 now
             ],
         )?;
+        let text = if keep {
+            "You chose to read the changed files"
+        } else {
+            "You discarded what the schedule found"
+        };
+        self.record_check((TargetKind::Project, id), text, now)?;
         tx.commit()?;
         Ok(draft)
     }
