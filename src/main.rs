@@ -4,6 +4,7 @@ use clap::Parser;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!("NeedHound runs on Linux and macOS");
 
+mod agent;
 mod discover;
 mod github;
 mod launcher;
@@ -19,13 +20,21 @@ mod web;
 )]
 struct Cli {
     #[command(subcommand)]
-    action: Option<launcher::Action>,
+    command: Option<Command>,
+}
+
+#[derive(clap::Subcommand)]
+enum Command {
+    #[command(flatten)]
+    App(launcher::Action),
+    /// Connect an agent such as Claude Code or Codex. The agent starts this, not you
+    Mcp,
 }
 
 fn main() -> Result<()> {
-    launcher::run(
-        Cli::parse()
-            .action
-            .unwrap_or(launcher::Action::Start { no_open: false }),
-    )
+    match Cli::parse().command {
+        Some(Command::Mcp) => agent::run(),
+        Some(Command::App(action)) => launcher::run(action),
+        None => launcher::run(launcher::Action::Start { no_open: false }),
+    }
 }

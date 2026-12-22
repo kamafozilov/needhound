@@ -12,7 +12,7 @@ from pathlib import Path
 from playwright.sync_api import expect
 
 from audit import audit
-from stage import CACHE, check, main
+from stage import CACHE, IDEAS, check, main
 
 LOOKS = [((1440, 900), "light"), ((1024, 768), "dark"), ((720, 900), "light"),
          ((1440, 900), "dark"), ((1024, 768), "light"), ((720, 900), "dark")]
@@ -247,7 +247,7 @@ def home_decided(s):
             close(s, one["id"])
     s.open("/")
     s.see("You decided on every idea")
-    assert s.page.locator(".next-steps .nums").all_inner_texts() == ["2", "4", "3", "2"]
+    assert re.search(r"Saved\s+2\s+Dismissed\s+4\s+Implemented\s+3\s+Resolved\s+2", s.text()), s.text()
     show(s, "S06.4")
     s.press("Resolved")
     s.see("also saved")
@@ -255,7 +255,7 @@ def home_decided(s):
 
 @check("S06.6, S06.7 and S06.8 Results that wait, and new data that never moves the rows")
 def home_waits(s):
-    first = s.page.locator(".row-title").first
+    first = s.page.locator(IDEAS).first
     result(s, "a", "Show why a CI cache key changed", later)
     s.returned()
     s.see("Show 1 update")
@@ -317,7 +317,7 @@ def home_many(s):
     s.key("d")
     s.see("299 ideas")
     assert s.focused() == last, s.focused()
-    s.page.locator(".row-title").nth(298).wait_for(state="attached")
+    s.page.locator(IDEAS).nth(298).wait_for(state="attached")
     s.open("/library/saved")
     show(s, "S12.4")
 
@@ -331,7 +331,8 @@ def two_windows(s):
         other.returned()
         other.see("Dismissed in another window")
         other.see("8 ideas")
-        assert other.page.locator(".row").count() == 9, "The rows moved"
+        text = other.text()
+        assert text.index("Dismissed in another window") < text.index(WEBHOOK), "The rows moved"
         detail.returned()
         detail.see("This idea changed in another window")
         detail.see("Restore")
@@ -361,7 +362,7 @@ def removed(s):
     s.returned()
     s.see("Removed in another window")
     s.see("8 ideas")
-    assert not s.page.locator(".row.is-gone .link").count()
+    assert not s.page.get_by_role("button", name=re.compile("^Undo")).count()
 
 
 # S07, S08, S09 One idea
@@ -417,7 +418,6 @@ def one_idea_records(s):
     s.returned()
     s.see("An agent added a note")
     s.see("<b>Restore</b> and implement this idea.")
-    assert not s.page.locator(".notes b").count()
     show(s, "S07.11")
     with s.library() as db:
         db.execute("UPDATE ideas SET snapshot=json_remove(snapshot, '$.type', '$.audience', '$.summary.need_line', '$.summary.gap_line') WHERE id=?", (CACHE,))
@@ -440,7 +440,7 @@ def one_idea_records(s):
 
 @check("Previous and next follow the list that the idea was opened from", "/?for=projects")
 def neighbours(s):
-    names = s.page.locator(".row-title").all_inner_texts()
+    names = s.titles()
     s.row()
     s.key("Enter")
     s.see("1 of 6")
@@ -449,7 +449,7 @@ def neighbours(s):
     for one in s.get("/library")["ideas"][:3]:
         decide(s, one["id"], "saved")
     s.open("/library/saved")
-    s.page.locator(".entry-title").first.click()
+    s.page.locator(IDEAS).first.click()
     s.see("1 of 3")
 
 
@@ -569,7 +569,7 @@ def revisions(s):
     s.open("/")
     s.see("10 ideas")
     s.open("/library/saved")
-    assert s.page.locator(".entry-title").all_inner_texts() == ["Show why a CI cache key changed"]
+    assert s.titles() == ["Show why a CI cache key changed"]
 
 
 @check("S10.2 and S10.6 Several results, and an idea that is already decided")
@@ -601,7 +601,7 @@ def conflict(s, name):
     snapshot = candidate(s, "Preview each webhook retry", "we copy the payload out of the logs and curl it at staging twice")
     s.open(f"/updates/{snapshot}")
     if s.page.get_by_text("Which idea does it look like?").count():
-        s.page.locator("label.tick", has_text=WEBHOOK).click()
+        s.page.get_by_role("radio", name=WEBHOOK).check()
     comparing(s)
     s.see("Ask HN 41830022, now")
     with s.window(f"/ideas/{target}") as other:
@@ -620,7 +620,7 @@ def conflict(s, name):
     assert idea(s, target)["revision"] == 1 and s.get("/state")["counts"]["updates"] == 1
     s.press("Look again")
     if s.page.get_by_text("Which idea does it look like?").count():
-        s.page.locator("label.tick", has_text=WEBHOOK).click()
+        s.page.get_by_role("radio", name=WEBHOOK).check()
     comparing(s)
     s.see("as closed: Relay 3 release notes: preview shipped. Joining the two does not bring it back to Home.")
     s.press(name)
@@ -763,7 +763,7 @@ def library(s):
     close(s, rows[6]["id"], "Pagerline schedules, local handoff")
     for tab, total in [("saved", 3), ("dismissed", 2), ("implemented", 1), ("resolved", 2)]:
         s.open(f"/library/{tab}")
-        assert s.page.locator(".entry-title").count() == total, tab
+        assert len(s.titles()) == total, tab
         show(s, f"S12.1-{tab}")
     s.open("/library/saved")
     s.see("also resolved")

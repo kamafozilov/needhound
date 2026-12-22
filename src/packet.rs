@@ -83,6 +83,24 @@ pub enum Agent {
     Other,
 }
 
+impl Agent {
+    /// The name that the program gives itself. Any other program is `Other`.
+    pub fn client(self) -> Option<&'static str> {
+        match self {
+            Self::Claude => Some("claude-code"),
+            Self::Codex => Some("codex-mcp-client"),
+            Self::Other => None,
+        }
+    }
+
+    pub fn named(client: &str) -> Self {
+        [Self::Claude, Self::Codex]
+            .into_iter()
+            .find(|agent| agent.client() == Some(client))
+            .unwrap_or(Self::Other)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
@@ -94,6 +112,8 @@ pub enum RunState {
     Stopped,
     Disconnected,
     Interrupted,
+    /// Its project or topic was removed meanwhile, so no record of it is kept.
+    Removed,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

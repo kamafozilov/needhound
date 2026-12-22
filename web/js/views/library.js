@@ -36,7 +36,7 @@ export const render = ({ tab }, ctx) => {
   }
   const row = item => {
     const { text, final } = done.get(item.id) ?? {}, also = tab === 'resolved' ? { saved: 'also saved', dismissed: 'also dismissed', implemented: 'also implemented' }[item.decision] : item.resolved && 'also resolved'
-    return h('li.entry', { 'data-id': item.id, class: text && 'is-gone' }, h('div.entry-name', badge(item.from), h('div', h('a.entry-title.sign', { href: `/ideas/${encodeURIComponent(item.id)}`, 'data-keep': item.id }, item.title), h('p.small.faint', [kindOf(item) ?? 'Type not recorded', item.from.name, also].filter(Boolean).join(', ')))),
+    return h('li.entry', { 'data-id': item.id, class: text && 'is-gone' }, h('div.entry-name', badge(item.from), h('div', h('a.entry-title.sign', { href: `/ideas/${encodeURIComponent(item.id)}`, 'data-keep': `row-${item.id}` }, item.title), h('p.small.faint', [kindOf(item) ?? 'Type not recorded', item.from.name, also].filter(Boolean).join(', ')))),
       h('p.lib-gap', tab === 'resolved' && item.resolved ? ['Closed by ', h('span.strong', item.checks[0].source)] : item.gapLine), h('p.lib-date.faint', here.when(item) ? time(here.when(item), day) : 'Not recorded'),
       h('div.entry-act', text ? [h('span.strong', text), !final && act('Undo', () => run(item, 'undo'), { 'aria-label': `Undo ${text.toLowerCase()} for ${item.title}` })] : here.act ? button(here.act[1], () => run(item, here.act[0]), { kind: 'slim', name: `${here.act[1]}: ${item.title}`, title: null, keep: `act-${item.id}` }) : go('Open', `/ideas/${encodeURIComponent(item.id)}`, { kind: 'slim', 'aria-label': `Open ${item.title}`, keep: `open-${item.id}` })))
   }

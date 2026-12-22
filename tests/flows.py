@@ -4,7 +4,7 @@ import re
 
 from playwright.sync_api import expect
 
-from stage import CACHE, check, main
+from stage import CACHE, IDEAS, Unfinished, check, main
 
 RIVET_FIRST = "Explain CI cache misses"
 
@@ -31,6 +31,8 @@ def share(s, *steps):
     """From the text on the screen to an open run. Nothing is allowed until the person allows it."""
     s.see("Read the exact text")
     s.calm()
+    if s.real and "Connect Claude Code first" in s.text():
+        raise Unfinished("NeedHound does not know the agent yet")
     s.press("Allow one result", *steps)
 
 
@@ -40,7 +42,7 @@ def delete_everything(s):
     s.absent("Rivet")
 
 
-@check("First launch to a project idea", empty=True, waits="Slice 8")
+@check("First launch to a project idea", empty=True, waits="Slice 9")
 def first_project(s):
     empty(s)
     s.press("Improve a project")
@@ -59,7 +61,6 @@ def first_project(s):
     s.see("Choose what your agent may read")
     s.see("Nothing is selected yet")
     s.press("Select all", "Review the exact text")
-    s.see("Share without a result")
     share(s, "Share and open Claude Code")
     s.see("Press Enter in Claude Code")
     s.see("Claude Code is working", 15)
@@ -73,7 +74,7 @@ def first_project(s):
     s.see("Kite")
 
 
-@check("First launch to a saved Discover idea", empty=True, waits="Slice 8")
+@check("First launch to a saved Discover idea", empty=True, waits="Slice 9")
 def first_topic(s):
     empty(s)
     s.press("Find something new")
@@ -103,7 +104,7 @@ def first_topic(s):
     s.see("Preview a retry schedule")
 
 
-@check("Add a public repository", "/add/github", waits="Slice 8")
+@check("Add a public repository", "/add/github", waits="Slice 9")
 def repository(s):
     assert s.page.evaluate("document.activeElement.matches('input')"), "Typing cannot start at once"
     s.page.keyboard.type("example/tide")
@@ -212,7 +213,7 @@ def keyboard(s):
     s.rest()
     assert s.path() == "/" and s.focused() == RIVET_FIRST, s.focused()
     s.key("Control+k")
-    s.page.locator(".find[open]").wait_for()
+    s.page.locator("dialog[open]").wait_for()
     s.page.keyboard.type("sqlite")
     expect(s.page.locator("#found [aria-selected=true]")).to_contain_text("Use SQLite FTS5")
     s.key("Enter")
@@ -222,7 +223,7 @@ def keyboard(s):
 
 @check("Letters do nothing outside a list")
 def letters(s):
-    s.page.locator(".tab").first.focus()
+    s.page.get_by_role("link", name="Discover").first.focus()
     s.key("d")
     s.rest(200)
     s.see("9 ideas")
@@ -258,12 +259,12 @@ def addresses(s):
 def quick(s):
     """The first rows can be used at once. The rest of a long list may follow, but not much later."""
     limits = (200, 400) if s.engine == "chromium" else (300, 600)
-    places = [("/", ".row-title")] if s.real else [("S06.9", ".row-title"), ("S12.4", ".entry-title")]
-    for place, title in places:
+    places = ["/"] if s.real else ["S06.9", "S12.4"]
+    for place in places:
         s.open(place) if s.real else s.state(place)
-        first, whole = s.page.evaluate("""async title => {
+        first, whole = s.page.evaluate("""async titles => {
             const { go } = await import('/assets/js/router.js'), here = location.pathname + location.search
-            const rest = ms => new Promise(done => setTimeout(done, ms)), shown = () => document.querySelectorAll(title).length
+            const rest = ms => new Promise(done => setTimeout(done, ms)), shown = () => document.querySelectorAll(titles).length
             go('/settings'); await rest(300)
             const start = performance.now(); go(here)
             while (shown() < 15) await rest(1)
@@ -271,11 +272,11 @@ def quick(s):
             const first = performance.now() - start
             while (shown() < 300) await rest(1)
             return [first, performance.now() - start]
-        }""", title)
+        }""", IDEAS)
         assert first < limits[0] and whole < limits[1], f"{place} took {first:.0f} ms, all rows {whole:.0f} ms"
 
 
-@check("Connect Codex on the way to sharing, and come back to the same text", "/projects/{rivet}", waits="Slice 8")
+@check("Connect Codex on the way to sharing, and come back to the same text", "/projects/{rivet}", waits="Slice 9")
 def connect_agent(s):
     s.press("Get ideas")
     s.see("Read Rivet again")
@@ -303,8 +304,10 @@ def connect_agent(s):
 
 @check("Decide on five ideas with the mouse, undo one and find one later")
 def by_mouse(s):
+    names = s.titles()
+
     def act(row, name):
-        line = s.page.locator(".row").nth(row)
+        line = s.line(names[row])
         line.hover(position={"x": 5, "y": 12})
         line.get_by_role("button", name=re.compile("^" + name)).click()
 

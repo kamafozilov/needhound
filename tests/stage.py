@@ -38,6 +38,8 @@ from fixture import chromium, fixture, fixture_binary, tab
 MEANT = 520
 WAIT = 10
 SCREEN = "#top, #main, #notices, dialog[open]"
+# The title of an idea in any list, which opens the idea.
+IDEAS = "main [data-keep^='row-']"
 CACHE = "3a7bcc4f8c2fa376c6b5291233a1d699"
 
 # Slow, failed and missing answers, the same way for both servers.
@@ -177,7 +179,14 @@ class Stage:
 
     def row(self, index=0):
         """Put the focus on one idea in the list."""
-        self.page.locator(".row-title").nth(index).focus()
+        self.page.locator(IDEAS).nth(index).focus()
+
+    def line(self, title):
+        """The entry of one idea in a list, by the title that it shows."""
+        return self.page.locator("main").locator("li, tr").filter(has_text=title).first
+
+    def titles(self):
+        return self.page.locator(IDEAS).all_inner_texts()
 
     # What NeedHound knows, from the routes that both servers have
 
@@ -339,7 +348,7 @@ def app(home, name):
     for left in ("offset", "requests"):
         (home / left).unlink(missing_ok=True)
     if name:
-        shutil.copytree(home / name, library)
+        shutil.copytree(home / name, library, ignore=shutil.ignore_patterns("agent.sock"))
     with fixture(home) as url:
         if name == "library":
             read(url, home / "code/Rivet", ["README.md", "package.json"])
