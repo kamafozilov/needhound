@@ -387,6 +387,7 @@ fn a_changed_folder_pauses_and_needs_a_new_review() -> Result<()> {
         if change == "rules" {
             assert_eq!(app.folder(&root, &["README.md"]), id);
             app.enable(&app.offer("project", &id, version));
+            assert!(app.listed(&id)["schedule"]["status"].is_null());
         }
     }
     Ok(())

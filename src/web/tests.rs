@@ -394,3 +394,21 @@ fn a_library_that_cannot_be_read_is_a_local_error() -> Result<()> {
     send(&app.app, get("/"), "", StatusCode::OK);
     Ok(())
 }
+
+#[test]
+fn reject_public_directories_and_linked_libraries() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let home = tempdir()?;
+    let directory = home.path().join(".needhound");
+    fs::create_dir(&directory)?;
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o755))?;
+    assert!(private_library(&directory).is_err());
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+    drop(private_library(&directory)?);
+    fs::hard_link(
+        directory.join("needhound.sqlite3"),
+        home.path().join("alias"),
+    )?;
+    assert!(private_library(&directory).is_err());
+    Ok(())
+}

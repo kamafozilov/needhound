@@ -12,8 +12,9 @@ mkdir "$home" "$tmp/run"
     export HOME="$home"
     (cd "$(dirname "$archive")" && sha256sum -c "$name.tar.gz.sha256")
     tar -xzf "$archive"
-    test "$(find . -type f | wc -l)" -eq 7
-    for file in needhound LICENSE INSTALL.md inter-license.txt third-party.txt COPYRIGHT-library.html manage.sh; do
+    test "$(find . -type f | wc -l)" -eq 10
+    for file in needhound LICENSE INSTALL.md national-park-OFL.txt onest-OFL.txt \
+        atkinson-mono-OFL.txt jetbrains-mono-OFL.txt third-party.txt COPYRIGHT-library.html manage.sh; do
         test -s "$name/$file"
     done
     test -z "$(find . -type l)"
@@ -21,7 +22,6 @@ mkdir "$home" "$tmp/run"
     test ! -e "$HOME/.needhound"
     env -i HOME="$HOME" PATH="$bin" needhound --help >/dev/null
     env -i HOME="$HOME" PATH="$bin" needhound --version
-    env -i HOME="$HOME" PATH="$bin" needhound init --demo
     mkdir -m 700 "$HOME/.needhound"
     echo retain >"$HOME/.needhound/keep"
     touch "$bin/other"
@@ -29,7 +29,6 @@ mkdir "$home" "$tmp/run"
     sh "$name/manage.sh" uninstall
     test ! -e "$bin/needhound"
     test -f "$bin/other"
-    test -f .needhound-demo/library.sqlite3
     test "$(cat "$HOME/.needhound/keep")" = retain
     for kind in file link; do
         if [ "$kind" = file ]; then
@@ -53,5 +52,5 @@ mkdir "$home" "$tmp/run"
     cmp "$name/needhound" "$bin/needhound"
 )
 export NEEDHOUND_TEST_BIN="$bin/needhound"
-uv run --with playwright==1.66.0 python -B tests/browser.py target/screenshots
+uv run --with playwright==1.66.0 python -B tests/desktop.py
 uv run --with playwright==1.66.0 python -B tests/home_quality.py

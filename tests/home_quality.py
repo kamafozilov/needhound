@@ -1,27 +1,26 @@
 """Measure Home's first five rendered rows, not a sort of the reference set."""
 
 import json
-import shutil
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import sync_playwright
 
 import home_records
-from browser import app
+from fixture import app, chromium, tab
 from home_reference import ABSENT, CREDIT, NEEDS, REJECT
 
 
 def home(browser, directory, db):
-    with app(browser, directory, 1440, 900, "--library") as (page, url):
-        with page.expect_response(url + "api/library") as response:
+    with app(directory) as url, tab(browser, url) as page:
+        with page.expect_response(url + "/api/library") as response:
             page.goto(url)
         data = response.value.json()
-        expect(page.locator("#tabs")).to_contain_text("All ideas")
-        rows = page.locator("#ideas .idea").evaluate_all(
-            "rows => rows.map(r => [r.dataset.id, r.querySelector('strong').textContent])"
+        page.locator("#main[data-ready]").wait_for()
+        rows = page.locator(".row[data-id]").evaluate_all(
+            "rows => rows.map(r => [r.dataset.id, r.querySelector('.row-title').textContent])"
         )
         ideas = {i["id"]: i for i in data["ideas"]}
         for key, title in rows:
@@ -65,9 +64,8 @@ def score(case, rows):
 
 def check(browser, seed, order, expected_hits):
     with TemporaryDirectory() as directory:
-        with app(browser, directory, 1440, 900, "--sample") as (page, url):
-            page.goto(url)
-            expect(page.locator(".idea")).to_have_count(1)
+        with app(directory):
+            pass
         path = Path(directory) / ".needhound" / "needhound.sqlite3"
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("PRAGMA foreign_keys=ON")
@@ -89,7 +87,7 @@ def check(browser, seed, order, expected_hits):
 
 if __name__ == "__main__":
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
+        browser = chromium(playwright)
         results = [
             check(browser, home_records.quiet, [], set()),
             check(browser, home_records.short, ["remote", "cache", "export"], {"test", "stream"}),

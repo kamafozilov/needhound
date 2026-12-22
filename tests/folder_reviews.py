@@ -1,10 +1,6 @@
-"""Review synthetic folders through the personal router and a recording picker."""
+"""Link folders in the app through a recording folder window. Prove what is asked, read and kept."""
 
-import json
-import os
-import shutil
 import sqlite3
-import subprocess
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -12,118 +8,101 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
-from browser import app
+from fixture import SIZES, chromium, fits, fixture, tab
 
 
-def other_origin(browser, url):
-    other = browser.new_page()
-    try:
-        other.route("http://127.0.0.1:9000/", lambda route: route.fulfill(
-            content_type="text/html", body="<title>Another local site</title>"
-        ))
-        other.goto("http://127.0.0.1:9000/")
-        assert other.evaluate("""async url => {
-            const requests = ["PUT", "POST", "DELETE"].map(method =>
-                fetch(url + "api/folder", { method, headers: {
-                    "Content-Type": "application/json", "X-NeedHound-Session": "unknown"
-                }, body: "{}" })
-            );
-            requests.push(fetch(url + "folder"));
-            return (await Promise.allSettled(requests)).every(r => r.status === "rejected");
-        }""", url)
-    finally:
-        other.close()
-
-
-def verify(browser, fixture, output, width, height):
-    with TemporaryDirectory() as home:
-        base = Path(home).resolve()
-        project = base / "Demo project"
-        log = base / "dialogs"
-
-        def launch():
-            return app(browser, home, width, height, fixture=fixture, personal=True)
+def verify(browser, output, size):
+    with TemporaryDirectory() as directory:
+        home = Path(directory).resolve()
+        project = home / "Demo project"
+        log = home / "dialogs"
 
         def links():
-            with closing(sqlite3.connect(base / ".needhound" / "needhound.sqlite3")) as db:
+            with closing(sqlite3.connect(home / ".needhound" / "needhound.sqlite3")) as db:
                 return db.execute("SELECT root, files FROM local_links").fetchall()
 
-        def shot(name):
-            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-            page.screenshot(path=output / f"{name}-{width}.png")
+        with fixture(home) as url, tab(browser, url, size) as page:
+            button = lambda name: page.get_by_role("button", name=name, exact=True)
+            title = lambda name: page.get_by_role("heading", level=1, name=name)
+            asked = []
+            page.on("request", lambda r: asked.append(r.url)
+                    if any(part in r.url for part in ("/api/runs", "/api/public/github", "/api/public/discover")) else None)
 
-        with launch() as (page, url):
-            unexpected = []
-            page.on("request", lambda request: unexpected.append(request.method)
-                    if any(s in request.url for s in ("/agent", "/share", "/schedule", "/api/public")) else None)
-            page.goto(url)
-            page.get_by_role("button", name="Review folder").click()
-            expect(page.locator("#pick-folder")).to_be_visible()
-            expect(page.locator('input:not([type="checkbox"]):visible')).to_have_count(0)
-            other_origin(browser, url)
+            def shot(name):
+                fits(page)
+                page.screenshot(path=output / f"{name}-{size[0]}.png")
+
+            page.goto(url + "/add")
+            expect(button("Choose a folder")).to_be_visible()
             assert not log.exists()
-            shot("choose")
-            page.locator("#pick-folder").click()
-            expect(page.locator("#status")).to_contain_text("Canceled")
+            button("Choose a folder").click()
+            expect(page.get_by_text("You closed the folder window. Nothing was read.")).to_be_visible()
             assert log.read_text().splitlines() == ["opened"] and not links()
+
             project.mkdir()
             (project / "README.md").write_text("Testing private-marker")
             (project / "package.json").write_text('{"scripts":{"test":"touch ran"}}')
             (project / ".gitignore").write_text("package.json\n")
             (project / ".env").write_text("private-marker")
             (project / "Cargo.toml").symlink_to(project / ".env")
-            page.locator("#pick-folder").click()
-            expect(page.locator("#root")).to_have_text(str(project))
-            expect(page.locator("#approve")).to_be_disabled()
-            expect(page.locator('input[value="Cargo.toml"]')).to_be_disabled()
-            expect(page.locator("#rule-names")).to_have_text(".gitignore")
-            page.locator("#cancel").click()
-            expect(page.locator("#pick-folder")).to_be_visible()
-            assert not links()
-            page.locator("#pick-folder").click()
-            page.locator('input[value="README.md"]').check()
-            (project / "README.md").write_text("Testing Usage private-marker")
-            page.locator("#approve").click()
-            expect(page.locator("#status")).to_contain_text("choose it again")
-            assert not links()
-            page.locator("#public-folder").click()
-            page.locator("#pick-folder").click()
+            (home / "folder").write_text(f"{project}\n")
+            button("Choose a folder").click()
+            expect(title("What may NeedHound read in Demo project?")).to_be_visible()
+            expect(page.locator("main")).to_contain_text(str(project))
+            expect(page.locator("main")).to_contain_text(".gitignore")
+            expect(page.get_by_label("Cargo.toml")).to_be_disabled()
             for name in ("README.md", "package.json"):
-                page.locator(f'input[value="{name}"]').check()
-            shot("scope")
-            page.locator("#approve").click()
-            expect(page.locator("#facts")).to_contain_text("Usage, Testing")
-            expect(page.locator("#skipped")).to_contain_text("package.json: ignored")
-            expect(page.locator("#draft")).not_to_be_editable()
-            expect(page.locator("#codex, #settings")).to_have_count(0)
-            expect(page.locator("#project-schedule")).to_have_text("Set up Review first")
+                expect(page.get_by_label(name)).not_to_be_checked()
+            # The button explains what is missing, so it takes a click although it is aria-disabled.
+            button("Link and read").click(force=True)
+            expect(page.get_by_text("Select at least one file.")).to_be_visible()
+            button("Cancel").click()
+            expect(title("Add a project")).to_be_visible()
+            assert not links()
+
+            button("Choose a folder").click()
+            page.get_by_label("README.md").check()
+            (project / "README.md").write_text("Testing Usage private-marker")
+            button("Link and read").click()
+            expect(page.get_by_text("The files changed")).to_be_visible()
+            assert not links()
+            button("Look again").click()
+            expect(page.get_by_label("README.md")).not_to_be_checked()
+            for name in ("README.md", "package.json"):
+                page.get_by_label(name).check()
+            shot("folder-scope")
+            button("Link and read").click()
+            expect(title("found in Demo project")).to_be_visible()
+            expect(page.locator("main")).to_contain_text("package.json: ignored")
             assert "private-marker" not in page.locator("body").inner_text()
-            assert not (project / "ran").exists() and not (base / "ran").exists()
+            assert not (project / "ran").exists() and not (home / "ran").exists()
             assert links() == [(str(project), '["README.md"]')]
-            shot("summary")
-            page.locator("#return-home").click()
-            page.locator("#projects").click()
-            expect(page.locator("#ideas")).to_contain_text("Demo project")
-            assert not unexpected
-        with launch() as (page, url):
-            page.goto(url + "folder")
-            expect(page.locator("#pick-folder")).to_be_visible()
-            expect(page.locator("#workspace")).to_be_hidden()
-            assert len(log.read_text().splitlines()) == 4 and not (base / "requests").exists()
-        print(f"{width}x{height}: trusted selection, cancel, changed scope, summary and restart passed")
+            shot("folder-found")
+
+            page.goto(url + "/add/folder")
+            page.get_by_label("Or type its full path").fill(str(project / "missing"))
+            button("Use this path").click()
+            expect(page.get_by_text("There is no folder at this path.")).to_be_visible()
+            page.get_by_label("Or type its full path").fill(str(project))
+            button("Use this path").click()
+            expect(title("Read Demo project again")).to_be_visible()
+            expect(page.get_by_label("README.md")).to_be_checked()
+            expect(page.get_by_label("package.json")).not_to_be_checked()
+            page.goto(url + "/projects")
+            expect(page.get_by_role("link", name="Demo project")).to_be_visible()
+            assert not asked, asked
+        with fixture(home) as url, tab(browser, url, size) as page:
+            page.goto(url + "/projects")
+            expect(page.get_by_role("link", name="Demo project")).to_be_visible()
+            assert len(log.read_text().splitlines()) == 3 and not (home / "requests").exists()
+    print(f"{size[0]}x{size[1]}: folder window, typed path, cancel, changed file, read and restart passed")
 
 
 if __name__ == "__main__":
     output = Path(sys.argv[1])
     output.mkdir(parents=True, exist_ok=True)
-    artifacts = subprocess.check_output(
-        ["cargo", "+stable", "test", "--locked", "--bin", "needhound", "--no-run", "--message-format=json"],
-        text=True,
-    )
-    [fixture] = [a["executable"] for a in map(json.loads, artifacts.splitlines()) if a.get("executable")]
     with sync_playwright() as playwright:
-        chromium = os.environ.get("NEEDHOUND_TEST_CHROMIUM") or shutil.which("chromium")
-        browser = playwright.chromium.launch(executable_path=chromium)
-        for size in [(1440, 900), (1024, 768)]:
-            verify(browser, fixture, output, *size)
+        browser = chromium(playwright)
+        for size in SIZES[1:]:
+            verify(browser, output, size)
         browser.close()

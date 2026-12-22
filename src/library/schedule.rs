@@ -196,7 +196,11 @@ impl Library {
              VALUES(?5,?1,1,?2,?3,?4)
              ON CONFLICT(kind,target) DO UPDATE SET version=version+1,hours=excluded.hours,
              due=excluded.due,scope=excluded.scope,
-             status=CASE WHEN status='Unfinished' THEN 'Stopped' ELSE status END",
+             updated=CASE WHEN status LIKE 'Paused%' OR status LIKE 'Scope changed%'
+                          THEN NULL ELSE updated END,
+             status=CASE WHEN status='Unfinished' THEN 'Stopped'
+                         WHEN status LIKE 'Paused%' OR status LIKE 'Scope changed%'
+                         THEN NULL ELSE status END",
             params![target, hours, first, serde_json::to_string(scope)?, kind],
         )?;
         Ok(())

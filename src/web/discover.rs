@@ -22,6 +22,7 @@ struct Discover {
 #[serde(deny_unknown_fields)]
 struct Request {
     topic: String,
+    #[serde(default)]
     retry: bool,
 }
 

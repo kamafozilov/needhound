@@ -1,6 +1,6 @@
 # NeedHound product spec
 
-This is the plan, not a list of shipped features. The [sample library](../README.md#open-the-sample-library) and [offline demo](../README.md#try-the-offline-demo) use fixed examples. Linux previews for folders and [public GitHub repositories](../README.md#preview-a-public-github-repository) support optional read-only sharing and a [separately approved result](../README.md#allow-one-result). Live recommendation quality is unverified.
+This is the plan, not a list of shipped features. The [README](../README.md) says what works today. Live recommendation quality is unverified.
 
 NeedHound helps a developer decide **what is worth building and why**. It runs on their computer and opens a desktop web app on localhost. Opening the app reads the local library. It does not scan projects, contact outside services or require an account with NeedHound.
 
@@ -18,7 +18,7 @@ For a **public GitHub repository**, replace the first two steps with a read-only
 
 ## Discover ideas without a project
 
-The [Linux preview](../README.md#discover-public-reports) collects and reopens leads. A separate [agent review](../README.md#review-a-possible-idea) can return a candidate or explain why the evidence falls short. The user checks independence, the shared need and the alternative before recording a supported idea for [Home](../README.md#open-your-ideas-offline). Live quality evaluation is still planned.
+[Discover](../README.md#search-public-reports) collects and reopens leads. A separate agent review can return a candidate or explain why the evidence falls short. The user checks independence, the shared need and the alternative before recording a supported idea for Home. Live quality evaluation is still planned.
 
 Start with recent Ask HN discussions and public GitHub issues. Show the selected services and any outgoing public query before searching. No repository or sign-in is required. Never derive a query from private context or reuse project credentials.
 
@@ -42,7 +42,7 @@ Home combines active ideas, newest meaningful update first. Each project shows i
 | Undo or restore | Undo returns to the prior state. Restore makes an eligible idea active and unsaved. |
 | Add evidence | Explain what changed. Repeated evidence changes neither rank nor date. Never reopen a dismissed or implemented idea automatically. |
 
-If an upstream fix closes the gap, stop recommending the idea and label the gap resolved. Keep the history and user decision. An agent may [add a dated note or test result with permission](../README.md#share-one-idea-or-add-a-note). A passing test or patch never closes an idea. Changing the decision requires explicit user approval.
+If an upstream fix closes the gap, stop recommending the idea and label the gap resolved. Keep the history and user decision. An agent may add a dated note or test result with permission. A passing test or patch never closes an idea. Changing the decision requires explicit user approval.
 
 ## Runs and recovery
 
@@ -54,7 +54,7 @@ Each run targets one project or one Discover search. Keep the last attempt separ
 
 ## Scheduling and permissions
 
-The Linux preview supports Manual and Review first for [individual Discover topics](../README.md#schedule-a-public-topic) and [linked folders and public repositories](../README.md#schedule-a-project). On Linux and macOS the background browser session sets up topics, linked folders and public repositories and runs them only while its [runner is on](../README.md#schedule-reviews-in-the-same-window). The runner is off on every launch. On Linux, the separate foreground command still collects: `run-schedules` for Discover or `run-schedules --projects` for projects, including folders. Automatic is not available.
+NeedHound supports Manual and Review first for [topics, folders and public repositories](../README.md#repeat-a-read-on-a-schedule). The switch that runs schedules is off on every launch. Automatic is not available.
 
 Read, share, schedule and spend are separate permissions. Each project and Discover has its own mode:
 
@@ -73,4 +73,4 @@ Use fixed synthetic or sanitized cases, the same settings and comparable hardwar
 - **Quality:** Check the top five against the original evidence and alternatives. Count supported, distinct, still unsolved suggestions and missed opportunities in the reference set.
 - **Speed:** Compare first and unchanged runs. Measure time to first ranked result and total time, separating local work, network waits and model time. Report model calls and cost when known. Unchanged completed inputs should need no new analysis.
 
-See the [implementation order and acceptance checks](architecture.md#implementation-order).
+See [how to run the checks](architecture.md#run-and-check).

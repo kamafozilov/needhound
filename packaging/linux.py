@@ -58,7 +58,7 @@ files = {
     "manage.sh": Path("packaging/manage.sh").read_bytes(),
     "INSTALL.md": Path("docs/linux.md").read_bytes(),
     "LICENSE": Path("LICENSE").read_bytes(),
-    "inter-license.txt": Path("web/inter-license.txt").read_bytes(),
+    **{path.name: path.read_bytes() for path in sorted(Path("web/fonts").glob("*-OFL.txt"))},
     "third-party.txt": "\n\n".join(notices(metadata["packages"])).encode(),
     "COPYRIGHT-library.html": (rust / "COPYRIGHT-library.html").read_bytes(),
 }
