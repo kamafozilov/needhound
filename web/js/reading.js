@@ -4,11 +4,10 @@ import { h, put, button, go, act, icon, say, facts, focus, redraw, waiting, time
 import { prepare, approve, cancel } from './api.js'
 import { refresh, store } from './state.js'
 import { draft } from './draft.js'
-import { gate, crossing } from './gates.js'
+import { gate, crossing, RETURN } from './gates.js'
 import { size, count, at, now, list } from './format.js'
 
 const SHARE = () => gate('later', 'Share the text you choose', h('p', 'You see the exact text first.'))
-const RETURN = () => gate('later', 'Allow one result back', null, { back: true })
 const last = name => name.split('/').filter(Boolean).pop()
 export const live = id => { const read = draft.reads.get(id); return read && read.expires > now() ? read : null }
 
@@ -68,7 +67,7 @@ export const reading = (root, ctx, { leave, backTo, again }) => {
     }
     const draw = first => {
       const row = one => { const off = Boolean(one.unavailable); return h('li', h('label.tick', { class: off && 'is-off' }, h('input.box', { type: 'checkbox', checked: picked.has(one.name), disabled: off || working, 'data-keep': one.name, onchange: event => { event.target.checked ? picked.add(one.name) : picked.delete(one.name); trouble = null; draw() } }), h('span.strong.mono', one.name), h('span.aside', off ? one.unavailable === true ? 'Unavailable' : one.unavailable : one.size ? size(one.size) : null))) }
-      const page = [[top(), h('div.side-head', h('h1', { tabindex: -1 }, usable.length ? known ? `${known.state === 'disconnected' ? 'Reconnect' : 'Read'} ${name}${known.state === 'disconnected' ? '' : ' again'}` : `What may NeedHound read in ${last(name)}?` : `Nothing to read in ${last(name)}`), h('p.lead', usable.length ? `${known ? 'Nothing is read until you agree.' : 'Nothing has been read yet.'} NeedHound can read only these four files, and only the ones you select.` : 'NeedHound reads README.md, Cargo.toml, package.json and pyproject.toml. This project has none of them.')),
+      const page = [[top(), h('div.side-head', h('h1', { tabindex: -1 }, usable.length ? known ? `${known.state === 'disconnected' ? 'Reconnect' : 'Read'} ${name}${known.state === 'disconnected' ? '' : ' again'}` : `What may NeedHound read in ${last(name)}?` : `Nothing to read in ${last(name)}`), h('p.lead', usable.length ? `${known ? 'Nothing is read until you agree.' : 'Nothing has been read yet.'} NeedHound can read only these four files, and only the ones you select.` : `NeedHound reads README.md, Cargo.toml, package.json and pyproject.toml. This ${folder ? 'folder' : 'repository'} has none of them.`)),
         trouble && !trouble.soft && say(trouble.text, { kind: 'alert', title: trouble.title, actions: trouble.to ? go('Review it', trouble.to) : button('Look again', () => again(offer)) }),
         offer.renamed && say(`It was called ${offer.renamed} when you linked it. The repository ID is the same, so your ideas stay.`, { title: 'This repository has a new name' }),
         twin && !known && say(`You already linked ${twin.name} ${twin.source === 'github' ? 'from GitHub' : 'as a folder'}. A folder and its GitHub repository stay separate projects.`, { title: 'Same name, different place' }),
@@ -94,7 +93,7 @@ export const reading = (root, ctx, { leave, backTo, again }) => {
       [gate('open', known ? 'You allowed one read' : 'You linked and read it', h('p.soft', `${list(used)}, just now.`)),
         answer.recorded ? gate('now', 'You have a result for this text', [h('p', 'Nothing changed since your agent last looked at it.'), h('div.row-btns', go('Open that result', `/projects/${id}/results/${answer.recorded}`, { kind: 'main' }), go('Choose other items', `/runs/new?project=${id}`))])
           : gate('now', 'Choose what your agent may read', [h('p', agent === false ? 'No agent is connected yet. You can choose the text now and connect one before you share.' : 'You pick single paragraphs and names, not whole files.'), h('div.row-btns', go('Choose the text', `/runs/new?project=${id}`, { kind: 'main' }), go('Done for now', `/projects/${id}`))]),
-        gate('later', 'Repeat this read on a schedule', h('p', go('Set a schedule', `/schedule/project/${id}?set=1`, { kind: 'slim' }))), SHARE(), RETURN()])
+        SHARE(), RETURN(), gate('later', 'Repeat this read on a schedule', [h('p', 'Only if you want it. You can do this at any time.'), h('div.row-btns', go('Set a schedule', `/schedule/project/${id}?set=1`, { kind: 'slim' }))])])
   }
   return { check, choose, found }
 }

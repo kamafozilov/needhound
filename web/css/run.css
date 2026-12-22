@@ -12,7 +12,7 @@
 .stages .is-stop:not(:last-child)::after { background: none; }
 .stages li:has(+ .is-never)::after { right: 8px; left: 28px; height: 8px; top: 8px; background: radial-gradient(circle at 50% 50%, var(--grey) 2.5px, transparent 3.1px) 0 0 / 16px 8px round; }
 .stages .is-never { color: var(--faint); }
-.stages .is-never::before { background: none; border: 2px dashed var(--grey); }
+.stages .is-never::before { background: none; border: 2px solid var(--grey); -webkit-mask: var(--dashes); mask: var(--dashes); }
 .stages:has(.is-stop:last-child) li:nth-last-child(2)::after { right: -6px; }
 .stages li { align-content: start; }
 .run-top > .back { margin-bottom: var(--s1); } .run-top > .head { margin-bottom: 0; }

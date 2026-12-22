@@ -2,7 +2,7 @@
 const routes = []
 export const route = (pattern, view) => routes.push([new RegExp('^' + pattern.replace(/\{(\w+)\}/g, '(?<$1>[^/]+)') + '/?$'), view])
 export const match = path => {
-  for (const [pattern, view] of routes) { const found = pattern.exec(path); if (found) return { view, params: Object.fromEntries(Object.entries(found.groups ?? {}).map(([key, value]) => [key, decodeURIComponent(value)])) } }
+  try { for (const [pattern, view] of routes) { const found = pattern.exec(path); if (found) return { view, params: Object.fromEntries(Object.entries(found.groups ?? {}).map(([key, value]) => [key, decodeURIComponent(value)])) } } } catch {}
   return null
 }
 // The app uses real paths. A page that carries `data-router="hash"` keeps them after a #.

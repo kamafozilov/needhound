@@ -28,13 +28,13 @@ export const search = async ctx => {
   const find = text => {
     const words = plain(text).split(/\s+/).filter(Boolean)
     const rank = (...fields) => { const all = fields.map(plain); if (!words.every(word => all.some(field => field.includes(word)))) return 0; return all[0].startsWith(words[0]) ? 3 : words.every(word => all[0].includes(word)) ? 2 : 1 }
-    const pick = (rows, limit) => rows.filter(row => row.rank).sort((a, b) => b.rank - a.rank).slice(0, limit)
+    const pick = rows => rows.filter(row => row.rank).sort((a, b) => b.rank - a.rank)
     const commands = [...COMMANDS.map(([name, href, glyph, also]) => ({ name, href, glyph, rank: rank(name, also) })), dark() ? { name: 'Use the light theme', glyph: 'settings', run: theme('light'), rank: rank('Use the light theme', 'switch dark appearance') } : { name: 'Use the dark theme', glyph: 'settings', run: theme('dark'), rank: rank('Use the dark theme', 'switch light appearance') }]
     return [
-      ['Ideas', pick(data.ideas.map(item => ({ name: item.title, sub: item.gapLine, from: item.from, aside: STATE(item), href: `/ideas/${encodeURIComponent(item.id)}`, rank: rank(item.title, item.audience, item.gap, item.gapLine) })), 6)],
-      ['Projects', pick(data.projects.map(one => ({ name: one.name, sub: one.root ?? 'GitHub', from: one, href: `/projects/${one.id}`, rank: rank(one.name, one.root) })), 5)],
-      ['Topics', pick(data.topics.map(one => ({ name: one.name, sub: 'Public reports', from: {}, href: `/discover/${encodeURIComponent(one.name)}`, rank: rank(one.name) })), 5)],
-      ['Places and commands', pick([...PLACES.map(([name, href, glyph]) => ({ name, href, glyph, rank: rank(name) })), ...commands], 5)]].filter(([, rows]) => rows.length)
+      ['Ideas', data.ideas.map(item => ({ name: item.title, sub: item.gapLine, from: item.from, aside: STATE(item), href: `/ideas/${encodeURIComponent(item.id)}`, rank: rank(item.title, item.needLine, item.need, item.audience, item.gap, item.gapLine, item.proposal, item.alternative.name, item.from.topic ?? item.from.name) })), 6],
+      ['Projects', data.projects.map(one => ({ name: one.name, sub: one.root ?? 'GitHub', from: one, href: `/projects/${one.id}`, rank: rank(one.name, one.root) })), 5],
+      ['Topics', data.topics.map(one => ({ name: one.name, sub: 'Public reports', from: {}, href: `/discover/${encodeURIComponent(one.name)}`, rank: rank(one.name) })), 5],
+      ['Places and commands', [...PLACES.map(([name, href, glyph]) => ({ name, href, glyph, rank: rank(name) })), ...commands], 5]].map(([name, rows, limit]) => { const all = pick(rows); return [name, all.slice(0, limit), all.length] }).filter(([, rows]) => rows.length)
   }
   const draw = () => {
     options = []; list.setAttribute('role', data && !failed ? 'listbox' : 'group')
@@ -45,11 +45,11 @@ export const search = async ctx => {
     const topic = text.replace(/[^A-Za-z0-9 -]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 64)
     if (text && !groups.length) groups.push(['Nothing in your library matches', [topic ? { name: `Search public reports for “${topic}”`, sub: 'Fills in the topic. Nothing is sent yet.', glyph: 'topic', href: `/discover?topic=${encodeURIComponent(topic)}` } : { name: 'Search public reports', sub: 'The public search accepts English letters only.', glyph: 'topic', href: '/discover' }]])
     at = 0
-    put(list, groups.map(([name, rows]) => h('div', { role: 'group', 'aria-label': name }, h('p.label', { 'aria-hidden': 'true' }, name), rows.map(one => {
+    put(list, groups.map(([name, rows, all]) => h('div', { role: 'group', 'aria-label': name }, h('p.label', { 'aria-hidden': 'true' }, name, all > rows.length && `, the first ${rows.length} of ${number(all)}. Type more words to find the rest`), rows.map(one => {
       const place = options.length, item = h('div.hit', { role: 'option', id: `hit-${place}`, 'aria-selected': 'false', onclick: () => open(one), onmousemove: () => mark(place) }, one.from ? badge(one.from) : h('span.hit-mark', icon(one.glyph, 20)), h('span.hit-text', h('span.strong.clip', one.name), one.sub && h('span.small.faint.clip', one.sub)), one.aside && h('span.tag', one.aside))
       options.push({ ...one, item }); return item
     }))))
-    status.textContent = text ? `${number(options.length)} results` : ''
+    status.textContent = text ? groups.map(([name, rows, all]) => `${name}: ${number(all ?? rows.length)}`).join('. ') : ''
     mark(0)
   }
   const mark = place => { options[at]?.item.setAttribute('aria-selected', 'false'); at = place; const one = options[at]; if (!one) return input.removeAttribute('aria-activedescendant'); one.item.setAttribute('aria-selected', 'true'); input.setAttribute('aria-activedescendant', one.item.id); one.item.scrollIntoView({ block: 'nearest' }) }
@@ -62,6 +62,7 @@ export const search = async ctx => {
     else if (event.key === 'Enter' && event.target === input && options[at]) { event.preventDefault(); open(options[at]) }
   })
   node.addEventListener('cancel', event => { event.preventDefault(); close() })
+  node.addEventListener('close', () => shown === node && close())
   node.addEventListener('click', event => { if (event.target === node) close() })
   document.body.append(node); shown = node; node.showModal(); input.focus()
   await load()

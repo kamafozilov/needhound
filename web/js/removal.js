@@ -11,8 +11,8 @@ export const removal = async (kind, target, name, done, { disconnect } = {}) => 
   const ask = async () => { offer = await prepare('/removal', target ? { kind, target } : { kind }) }
   try { await ask() } catch (error) { return notice(error.message, { kind: 'alert' }) }
   const all = kind === 'everything'
-  const node = dialog(all ? 'Delete all local data?' : `Remove ${name}?`, (close, draw) => {
-    if (working) return [waiting(all ? 'Deleting everything' : `Removing ${name}`), h('p.soft', 'NeedHound first stops related work, then deletes in one step.')]
+  const node = dialog(all ? 'Delete all data?' : `Remove ${name}?`, (close, draw) => {
+    if (working) return [waiting(all ? 'Deleting all data' : `Removing ${name}`), h('p.soft', 'NeedHound first stops related work, then deletes in one step.')]
     const c = offer.counts, input = all && h('input.input', { type: 'text', autocomplete: 'off', spellcheck: 'false', 'data-keep': 'confirm', oninput: event => { typed = event.target.value } })
     if (input) input.value = typed
     const confirm = input && field('Type delete to confirm', input)
@@ -24,6 +24,7 @@ export const removal = async (kind, target, name, done, { disconnect } = {}) => 
       catch (error) {
         working = false
         if (error.code === 'stale' || error.code === 'expired') { changed = error.code; try { await ask() } catch {} } else trouble = error.message
+        if (!node.isConnected) return notice(trouble ? `Nothing was deleted. ${trouble}` : 'Nothing was deleted, because something changed.', { kind: 'alert' })
         draw(); focus(node.querySelector('.say.is-alert'))
       }
     }
@@ -35,6 +36,6 @@ export const removal = async (kind, target, name, done, { disconnect } = {}) => 
       h('p', KEEPS[kind], ' ', h('span.strong', 'This cannot be undone.'), ' It also cannot recall text that an agent already read.'),
       all && h('p', h('a.link', { href: '/settings/agents' }, 'Remove NeedHound from your agents first')),
       disconnect && say('To stop reads and keep the ideas, disconnect the project instead.', { actions: button('Disconnect instead', () => { close(); disconnect() }) }),
-      confirm, h('div.row-btns', button(all ? 'Delete everything' : kind === 'topic' ? 'Remove topic' : 'Remove project', run, { kind: 'danger main', keep: 'remove' }), button('Cancel', () => close(), { kind: 'quiet' }))]
+      confirm, h('div.row-btns', button(all ? 'Delete all data' : kind === 'topic' ? 'Remove topic' : 'Remove project', run, { kind: 'danger main', keep: 'remove' }), button('Cancel', () => close(), { kind: 'quiet' }))]
   }, { onclose: value => { if (!value && offer) cancel('/removal', { nonce: offer.nonce }).catch(() => {}) } })
 }

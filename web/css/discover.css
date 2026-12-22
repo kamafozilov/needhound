@@ -17,7 +17,7 @@
 .discover .row-near .trail { padding: 0; }
 .discover .row:has(.is-short) .row-near { margin-right: 0; }
 .discover .rows { padding-bottom: var(--s6); }
-.row-title.is-flat { font-size: var(--t3); } .row-title.is-flat::after { content: none; } .row-title.is-flat:hover { background: var(--sign-soft); }
+.row-title.is-flat { font-size: var(--t3); } .row-title.is-flat:hover { background: var(--sign-soft); }
 .no-idea { padding: 9px 0 0 16px; color: var(--faint); }
 .query { display: block; margin-bottom: 4px; color: var(--ink); }
 .sheet.is-short { flex: none; min-height: 0; max-height: none; }

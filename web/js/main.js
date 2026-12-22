@@ -1,5 +1,5 @@
 // Start, addresses, keyboard and focus. Each view exports { title, section, load, render, leave }.
-import { h, put, button, go as goButton, link, icon, badge, waiting, notice, quietNotice, focus, say, copy, command } from './ui.js'
+import { h, put, button, go as goButton, link, icon, badge, waiting, notice, quietNotice, focus, say, copy, command, MAC } from './ui.js'
 import { hound } from './icons.js'
 import { route, match, here, onMove, go } from './router.js'
 import { trouble, answers } from './api.js'
@@ -64,7 +64,7 @@ const drawTop = () => {
       h('li', tab('Activity', '/activity', 'activity')))),
     h('div.push',
       active && h('a.run-pill', { href: `/runs/${active.id}`, 'data-keep': 'top-run' }, icon('terminal', 18), h('span.who', active.state === 'working' ? `${agent} is working` : `Waiting for ${agent}`), h('span.nums', { 'data-until': active.expires, 'aria-label': 'Time left' }, left(active.expires - now()))),
-      h('button.finder', { type: 'button', onclick: () => search(ctx), 'aria-keyshortcuts': 'Control+K Meta+K', 'data-keep': 'top-search' }, icon('search', 18), h('span', 'Search'), h('kbd', { 'aria-hidden': 'true' }, navigator.platform.startsWith('Mac') ? '⌘ K' : 'Ctrl K')),
+      h('button.finder', { type: 'button', onclick: () => search(ctx), 'aria-keyshortcuts': 'Control+K Meta+K', 'data-keep': 'top-search' }, icon('search', 18), h('span', 'Search'), h('kbd', { 'aria-hidden': 'true' }, MAC ? '⌘ K' : 'Ctrl K')),
       h('a.btn.icon', { href: '/settings', 'aria-label': 'Settings', title: 'Settings', 'aria-current': section === 'settings' ? 'page' : null, 'data-keep': 'top-settings' }, icon('settings', 22))))
   if (keep) [...top.querySelectorAll('[data-keep]')].find(node => node.dataset.keep === keep)?.focus()
 }
@@ -93,7 +93,7 @@ const swap = (paint, moves) => {
 }
 const lost = what => ({ section: '', title: () => 'Not found', render: () => h('div.plain', h('div.empty', h('p.sign.is-off', 'The trail ends here'), h('h1', what ? `This ${what} is not in your library` : 'There is nothing at this address'), h('p.lead', what ? `It was removed, or the address is wrong. Removed records cannot be restored.` : 'Check the address, or start again from Home.'), h('div.row-btns', goButton('Go to Home', '/', { kind: 'main' }), what === 'project' && goButton('All projects', '/projects'), what === 'topic' && goButton('Discover', '/discover')))) })
 const later = error => ({ section: view?.section, title: () => 'Not ready yet', render: () => h('div.plain', h('div.empty', h('p.sign.is-off', 'Not ready yet'), h('h1', 'This screen is not connected yet'), h('p.lead', error.message), h('div.row-btns', goButton('Go to Home', '/', { kind: 'main' })))) })
-const broken = (error, again) => error.code === 'not_built' ? later(error) : ({ section: view?.section, title: () => 'Could not open', render: () => h('div.plain', h('div.empty', h('h1', 'This screen could not open'), say(error.message, { kind: 'alert', title: error.code === 'disk_full' ? 'Your disk is full' : 'NeedHound could not read its library' }), h('p.soft', 'Nothing was changed. The library is in ', h('span.mono', '~/.needhound'), '. The terminal where you started NeedHound may show more.'), h('div.row-btns', button('Try again', again, { kind: 'main' })))) })
+const broken = (error, again) => error.code === 'not_built' ? later(error) : ({ section: view?.section, title: () => 'Could not open', render: () => h('div.plain', h('div.empty', h('h1', 'This screen could not open'), say(error.message, { kind: 'alert', title: error.code === 'disk_full' ? 'Your disk is full' : null }), h('p.soft', 'Nothing was changed. The library is in ', h('span.mono', '~/.needhound'), '. The terminal where you started NeedHound may show more.'), h('div.row-btns', button('Try again', again, { kind: 'main' })))) })
 
 export const move = async (detail = {}) => {
   const id = ++turn, address = here(), old = OLD[address.pathname]
@@ -138,6 +138,26 @@ export const move = async (detail = {}) => {
 }
 onMove(move)
 
+// A question is answered by a press that was meant for it. The second click of a double click, and Enter that is still
+// held down, never reach a control that was not there for the first press.
+let press = null
+addEventListener('click', event => {
+  if (!event.detail) return
+  const near = event.target.closest?.('a, button, input, textarea, select, summary, label, dialog'), node = near?.control ?? near, time = performance.now()
+  const same = press && (press.node === node || (press.keep && press.keep === node?.dataset.keep))
+  if (node && press && !same && time - press.time < 500 && Math.hypot(event.clientX - press.x, event.clientY - press.y) < 8) { press.time = time; event.preventDefault(); event.stopImmediatePropagation(); return }
+  press = node && { node, keep: node.dataset.keep, time, x: event.clientX, y: event.clientY }
+}, true)
+addEventListener('keydown', event => { if (event.repeat && event.key === 'Enter' && !event.target.matches?.('textarea')) { event.preventDefault(); event.stopImmediatePropagation() } }, true)
+
+// A click anywhere in an idea row opens the idea, unless it was on another control or it selected text.
+document.addEventListener('click', event => {
+  const row = event.target.closest?.('.row, .library .entry'), title = row?.querySelector('.row-title:not(.is-flat), .entry-title')
+  if (!title || event.defaultPrevented || event.target.closest('a, button') || String(getSelection())) return
+  const { ctrlKey, metaKey, shiftKey } = event
+  title.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey, metaKey, shiftKey }))
+})
+
 document.addEventListener('keydown', event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); return search(ctx) }
   if (event.key === 'Escape') {
@@ -149,11 +169,15 @@ document.addEventListener('keydown', event => {
 // NeedHound stopped or restarted. The page under the message keeps what the user typed.
 const typed = () => [...main.querySelectorAll('textarea, input[type="text"]')].map(node => node.value.trim()).filter(Boolean).join('\n\n')
 let cover
-const uncover = () => { cover?.close(); cover?.remove(); cover = null }
+const uncover = () => { const node = cover; cover = null; node?.close(); node?.remove() }
 const over = (title, ...parts) => {
   uncover()
   cover = h('dialog', { 'aria-labelledby': 'cover-title' }, h('div.dialog', h('h2', { id: 'cover-title', tabindex: -1 }, title), parts))
-  cover.addEventListener('cancel', event => event.preventDefault())
+  // This message stays until NeedHound answers. Some browsers close a dialog on the second Escape, so it opens again.
+  const node = cover
+  node.addEventListener('keydown', event => { if (event.key === 'Escape') event.preventDefault() })
+  node.addEventListener('cancel', event => event.preventDefault())
+  node.addEventListener('close', () => { if (cover === node && node.isConnected) node.showModal() })
   document.body.append(cover); cover.showModal(); cover.querySelector('h2').focus()
 }
 let quiet = false

@@ -16,7 +16,7 @@ export const load = async () => { await need('library', 'projects', 'schedule');
 export const river = () => h('div.river', { 'aria-hidden': 'true' })
 const keys = pairs => pairs.map(([key, text]) => h('span.key', key.split(' ').map(one => h('kbd', one)), text))
 
-const starts = () => h('div.row-btns', go('Improve a project', '/add', { kind: 'main' }), go('Find something new', '/discover', { kind: 'main' }))
+const starts = () => h('div.row-btns', go('Add a project', '/add', { kind: 'main' }), go('Search public reports', '/discover', { kind: 'main' }))
 const blank = ({ near, water, far }) => h('div.blank', h('div.blank-near.near', near), h('div.blank-water.water', water), h('div.blank-far.far', far))
 
 export const render = ({ ideas }, ctx) => {
@@ -33,7 +33,7 @@ export const render = ({ ideas }, ctx) => {
     let parts
     if (decided) {
       const total = state => ideas.filter(item => state === 'resolved' ? item.resolved : item.decision === state && !(state === 'saved' && item.resolved)).length
-      parts = { near: [h('h1', 'You decided on every idea'), h('p.lead', 'New ideas appear here after you run an analysis or a search.'), starts()],
+      parts = { near: [h('h1', 'You decided on every idea'), h('p.lead', 'New ideas appear here after your agent looks at a project or at public reports.'), starts()],
         far: [h('p.sign.is-off', 'Nothing left to decide'), h('ul.after.next-steps', [['saved', 'Saved'], ['dismissed', 'Dismissed'], ['implemented', 'Implemented'], ['resolved', 'Resolved']].map(([key, name]) => h('li', h('div', link(name, `/library/${key}`)), h('span.nums.strong', String(total(key))))))] }
     } else if (linked) {
       parts = { near: [h('h1', 'No ideas yet'), h('p.lead', 'Your projects are linked. Choose what your agent may read to get the first ideas.'),
@@ -66,5 +66,5 @@ export const render = ({ ideas }, ctx) => {
 
   const head = h('div.cols.map-head', h('p', 'What was reported'), h('p', 'The gap'), heading)
   const none = h('div.blank', h('div'), h('div'), h('div.blank-far.far', h('p.sign.is-off', filter === 'new' ? 'No new project ideas' : 'No ideas for your projects'), h('p.soft', filter === 'new' ? 'Search public reports to find an unmet need.' : 'Link a project and choose what your agent may read.'), h('p.after', filter === 'new' ? go('Search public reports', '/discover') : go('Add a project', '/add'))))
-  return put(root, river(), bar, strip, head, list ?? none, h('div.map-foot', h('span.key.guide', h('span.node'), 'Public report'), h('span.key.guide', h('span.node.is-file'), 'Note from your files'), h('span.key.guide', h('span.stones', { 'aria-hidden': 'true' }), 'Proposed, not built'), list && h('div.push', keys([['↑ ↓', 'Move'], ['Enter', 'Open'], ['S', 'Save'], ['I', 'Implemented'], ['D', 'Dismiss'], ['Z', 'Undo']]))))
+  return put(root, river(), bar, strip, head, list ?? none, h('div.map-foot', h('span.key.guide', h('span.node'), 'Public report'), h('span.key.guide', h('span.node.is-file'), 'Note from your files'), h('span.key.guide', h('span.stones', { 'aria-hidden': 'true' }), 'Proposed, not built'), list && h('div.push', keys([['↑ ↓', 'Move'], ['Enter', 'Open'], ['S', 'Save'], ['D', 'Dismiss'], ['I', 'Implemented'], ['Z', 'Undo']]))))
 }

@@ -19,14 +19,25 @@ export const h = (tag, props, ...children) => {
 }
 export const put = (node, ...children) => { node.replaceChildren(...children.flat(9).filter(child => child != null && child !== false && child !== '')); return node }
 
+// While an action is still being saved, pressing the same button again does nothing.
+const once = action => { let busy = false; return action && (event => {
+  if (busy) return
+  const node = event.currentTarget, work = action(event)
+  if (!work?.then) return
+  busy = true; node.setAttribute('aria-busy', 'true')
+  const end = () => { busy = false; node.removeAttribute('aria-busy') }
+  return work.then(end, error => { end(); throw error })
+}) }
+export const MAC = /^Mac/.test(navigator.platform)
+
 // Buttons. `keep` names the control so focus survives a new drawing of the same view.
 export const button = (text, onclick, { kind = '', name, glyph, key, keep, ...rest } = {}) =>
-  h('button.btn', { type: 'button', class: kind, onclick, 'aria-label': name, title: name && !text ? name : null, 'data-keep': keep ?? name ?? text, ...rest }, glyph && icon(glyph), text, key && h('kbd', { 'aria-hidden': 'true' }, key))
+  h('button.btn', { type: 'button', class: kind, onclick: once(onclick), 'aria-label': name, title: name && !text ? name : null, 'data-keep': keep ?? name ?? text, ...rest }, glyph && icon(glyph), text, key && h('kbd', { 'aria-hidden': 'true' }, key))
 export const go = (text, href, { kind = '', glyph, keep, ...rest } = {}) => h('a.btn', { href, class: kind, 'data-keep': keep ?? href, ...rest }, glyph && icon(glyph), text)
 export const link = (text, href, props = {}) => h('a.link', { href, 'data-keep': href, ...props }, text)
 export const outside = (text, href) => h('a.link', { href, target: '_blank', rel: 'noopener noreferrer', 'data-keep': href }, text, icon('out', 15), h('span.sr', ' (opens in a new tab)'))
-export const act = (text, onclick, props = {}) => h('button.link', { type: 'button', onclick, 'data-keep': text, ...props }, text)
-export const back = (text, href) => go(text, href, { kind: 'quiet back', glyph: 'left', keep: 'back' })
+export const act = (text, onclick, props = {}) => h('button.link', { type: 'button', onclick: once(onclick), 'data-keep': text, ...props }, text)
+export const back = (text, href) => go(h('span.clip', text), href, { kind: 'quiet back', glyph: 'left', keep: 'back' })
 
 export const time = (value, style = f.when) => value == null ? h('span.faint', 'Never') : h('time', { datetime: f.iso(value), title: f.full(value) }, style(value))
 export const badge = (from, big) => h('span.badge', { class: [from.mark == null ? 'cd' : `c${from.mark % COLOURS}`, big && 'big', from.off && 'is-off'].filter(Boolean).join(' '), 'aria-hidden': 'true' }, shape(from.mark))
@@ -72,7 +83,7 @@ export const focus = node => { if (!node) return; if (!node.matches('a, button, 
 // Messages. One notice at a time. A notice with an action stays until it is used or closed.
 export const announce = text => { const live = document.getElementById('live'); live.textContent = ''; setTimeout(() => { live.textContent = text }, 40) }
 let hide
-export const notice = (text, { kind = '', glyph = kind ? 'alert' : 'check', action, keep = Boolean(action) || Boolean(kind) } = {}) => {
+export const notice = (text, { kind = '', glyph = kind ? 'alert' : 'check', action, keep = Boolean(action || kind) } = {}) => {
   clearTimeout(hide)
   const root = document.getElementById('notices'), close = () => put(root)
   put(root, h('div.notice', { class: kind && `is-${kind}` }, icon(glyph), h('p', text), action && button(action[0], () => { close(); action[1]() }), button('', close, { kind: 'icon', glyph: 'close', name: 'Close message' })))
@@ -91,7 +102,7 @@ export const copy = async (text, trigger, source) => {
   } catch {
     const target = source ?? await copyByHand(text)
     if (target) { getSelection().selectAllChildren(target); target.focus?.() }
-    notice('Your browser blocked copying. The text is selected. Press Ctrl+C or Cmd+C.', { kind: 'alert' })
+    notice(`Your browser blocked copying. The text is selected. Press ${MAC ? 'Command+C' : 'Ctrl+C'}.`, { kind: 'alert' })
   }
 }
 const copyByHand = text => new Promise(done => {
@@ -103,12 +114,14 @@ const copyByHand = text => new Promise(done => {
 // Dialogs. Focus goes to the title, never to the button that agrees.
 export const dialog = (title, build, { onclose, wide } = {}) => {
   const opener = document.activeElement, node = h('dialog', { 'aria-labelledby': 'dialog-title', class: wide && 'is-wide' })
-  const close = value => { node.close(); node.remove(); onclose?.(value); if (opener?.isConnected) opener.focus({ preventScroll: true }) }
+  let open = true
+  const close = value => { if (!open) return; open = false; node.close(); node.remove(); onclose?.(value); if (opener?.isConnected) opener.focus({ preventScroll: true }) }
   const heading = h('h2', { id: 'dialog-title', tabindex: -1 }, title), body = h('div.dialog')
   const draw = () => put(body, heading, build(close, draw))
   draw()
   node.append(body)
   node.addEventListener('cancel', event => { event.preventDefault(); close() })
+  node.addEventListener('close', () => close())
   node.addEventListener('click', event => { if (event.target === node) close() })
   document.body.append(node)
   node.showModal()

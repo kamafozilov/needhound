@@ -3,7 +3,7 @@ const NS = 'http://www.w3.org/2000/svg'
 const PATHS = {
   check: 'M4.5 12.5 10 18 19.5 7', close: 'M6 6l12 12M18 6 6 18', left: 'M19 12H5M11 6l-6 6 6 6', right: 'M5 12h14M13 6l6 6-6 6',
   up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', more: 'M6 9.5l6 6 6-6', plus: 'M12 5v14M5 12h14',
-  bookmark: 'M7 4h10v16l-5-4-5 4z', search: 'M10.5 4a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0-13M15.5 15.5 20 20',
+  built: 'M12 3.5l7.5 4.2v8.6L12 20.5l-7.5-4.2V7.7zM4.5 7.7 12 12l7.5-4.3M12 12v8.5', bookmark: 'M7 4h10v16l-5-4-5 4z', search: 'M10.5 4a6.5 6.5 0 1 1 0 13a6.5 6.5 0 1 1 0-13M15.5 15.5 20 20',
   settings: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 4.5a2.5 2.5 0 1 1 0 5a2.5 2.5 0 1 1 0-5M8 14.5a2.5 2.5 0 1 1 0 5a2.5 2.5 0 1 1 0-5',
   copy: 'M9 9h11v11H9zM15 9V4H4v11h5', out: 'M8 5H5v14h14v-3M12 4h8v8M20 4l-9 9', undo: 'M4 9h10a5.5 5.5 0 0 1 0 11H8M8 5 4 9l4 4',
   clock: 'M12 4a8 8 0 1 1 0 16a8 8 0 1 1 0-16M12 8v4.5l3 2', stop: 'M7 7h10v10H7z', alert: 'M12 4 21 19.5H3zM12 10v4M12 16.8v.2',

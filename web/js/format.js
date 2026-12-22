@@ -12,7 +12,9 @@ export const seconds = value => {
   return Number.isNaN(parsed) ? null : parsed / 1000
 }
 
-const show = (date, options) => new Intl.DateTimeFormat('en-GB', options).format(date)
+// Making a formatter is slow, so each one is made once for the time zone of the computer.
+const made = new Map()
+const show = (date, options) => { const key = JSON.stringify(options) + date.getTimezoneOffset(); if (!made.has(key)) made.set(key, new Intl.DateTimeFormat('en-GB', options)); return made.get(key).format(date) }
 const dayNumber = date => Math.floor((date.getTime() / 60000 - date.getTimezoneOffset()) / 1440)
 const clock = date => show(date, { hour: '2-digit', minute: '2-digit' })
 
@@ -37,7 +39,8 @@ export const left = value => {
   return `${Math.floor(rest / 60)}:${String(rest % 60).padStart(2, '0')}`
 }
 
-export const number = value => new Intl.NumberFormat('en-GB').format(value)
+const digits = new Intl.NumberFormat('en-GB')
+export const number = value => digits.format(value)
 export const count = (value, one, many = one + 's') => `${number(value)} ${value === 1 ? one : many}`
 export const bytes = value => count(value, 'byte')
 export const size = value => value < 1024 ? bytes(value) : `${(value / 1024).toFixed(value < 10240 ? 1 : 0)} KB`

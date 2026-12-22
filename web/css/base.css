@@ -23,6 +23,8 @@
   --t1: 13px; --t2: 15px; --t3: 18px; --t4: 22px; --t5: 28px; --t6: 38px;
   --sans: "National Park", system-ui, sans-serif;
   --mono: "Trail Mono", ui-monospace, monospace;
+  /* A dashed ring. Safari draws a dashed border on a small circle with gaps in the wrong places. */
+  --dashes: repeating-conic-gradient(from -14deg, #000 0 28deg, transparent 0 45deg);
   --quick: 140ms; --move: 240ms; --ease: cubic-bezier(.3, .7, .2, 1);
 }
 :root[data-theme="dark"] {
@@ -57,7 +59,7 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 html { background: var(--far); -webkit-text-size-adjust: 100%; }
-body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--far); color: var(--ink); font: 400 var(--t2)/1.5 var(--sans); font-kerning: normal; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--far); color: var(--ink); font: 400 var(--t2)/1.5 var(--sans); font-kerning: normal; text-wrap: pretty; }
 main { flex: 1; display: flex; flex-direction: column; min-width: 0; outline: 0; }
 h1, h2, h3, h4, p, ul, ol, dl, dd, figure, fieldset, blockquote { margin: 0; padding: 0; border: 0; min-width: 0; }
 ul, ol { list-style: none; }
@@ -107,7 +109,7 @@ mark { background: var(--mark); color: var(--ink); border-radius: 2px; box-decor
 .btn[aria-disabled="true"], .btn:disabled { background: transparent; border-color: var(--line); color: var(--faint); cursor: not-allowed; }
 .btn.main[aria-disabled="true"], .btn.main:disabled { background: var(--line); border-color: var(--line); color: var(--faint); }
 .btn.icon:disabled { border-color: transparent; opacity: .55; }
-.btn.is-busy { cursor: progress; }
+.btn[aria-busy="true"] { cursor: progress; opacity: .6; transition: opacity var(--quick) 200ms; }
 .row-btns { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .flush { margin-left: -12px; }
 .link { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: inherit; cursor: pointer; text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px; text-align: start; }
@@ -225,8 +227,8 @@ textarea.input { resize: vertical; min-height: 88px; }
 .day { padding: var(--s5) 0 10px; font-size: var(--t2); }
 .head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s4) var(--s5); margin-bottom: var(--s5); }
 .head > .push { margin-left: auto; }
-.head .lead { flex-basis: 100%; margin-top: calc(var(--s3) * -1); max-width: 68ch; }
-.back { margin-left: -12px; }
+.head .lead { flex-basis: 100%; margin-top: calc(var(--s3) * -1); max-width: none; padding-right: max(0px, 100% - 68ch); }
+.back { margin-left: -12px; max-width: min(100%, 420px); }
 .panel { border: 1.5px solid var(--line); border-radius: 12px; background: var(--paper); padding: var(--s5); }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px var(--s5); }
 .facts dt { color: var(--faint); }
@@ -310,6 +312,7 @@ dialog::backdrop { background: rgb(9 18 14 / .5); }
 @media (forced-colors: active) { .btn, .seg, .box, .switch { forced-color-adjust: auto; border: 1px solid; } .tab[aria-current]::after { background: Highlight; } }
 .exact { margin: 0; padding: var(--s4); border: 1.5px solid var(--edge); border-radius: 10px; background: var(--paper); color: var(--ink); font: 400 14px/1.65 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
 .exact.is-line { display: flex; align-items: center; min-height: var(--control); padding: 7px 14px; max-height: none; flex: 1; min-width: 0; border-radius: var(--radius); }
+.dialog > .exact { margin-top: var(--s4); }
 .command { display: flex; align-items: flex-start; gap: var(--s2); }
 .command + details { margin-top: var(--s3); }
 .row-btns + p.small { margin-top: var(--s2); }

@@ -1,7 +1,8 @@
-import { h, button, act, say, time, command, notice, waiting, copy, redraw, focus } from '../ui.js'
+import { h, button, go, act, say, time, command, notice, waiting, copy, redraw, focus } from '../ui.js'
 import { get, approve } from '../api.js'
 import { need } from '../state.js'
 import { AGENTS } from '../gates.js'
+import { draft } from '../draft.js'
 import { frame } from './settings.js'
 import { at } from '../format.js'
 
@@ -9,7 +10,8 @@ export const section = 'settings'
 export const title = () => 'Agents'
 export const load = async () => { await need(); return { agents: await get('/agents') } }
 export const render = ({ agents }, ctx) => {
-  const root = h('div.fill'); let checking = false, working = null, failed = {}
+  const root = h('div.fill'), waits = ctx.query.get('back') === 'text' && draft.back; let checking = false, working = null, failed = {}
+  const ready = () => agents.some(one => one.agent === waits.agent && one.added)
   const never = () => agents.every(one => one.found == null), checked = () => Math.max(0, ...agents.map(one => one.checked ?? 0))
   const check = async () => { checking = true; draw(); try { agents = await approve('/agents/check'); failed = {} } catch (error) { notice(`The check did not finish. ${error.message}`, { kind: 'alert' }) } checking = false; if (ctx.active()) draw() }
   const change = async (one, verb, ...before) => {
@@ -22,7 +24,7 @@ export const render = ({ agents }, ctx) => {
   const card = one => {
     const name = AGENTS[one.agent], start = one.agent, known = one.found != null, out = one.found && one.signed_in === false, old = one.added && one.command_matches === false && !one.taken
     const stages = h('ol.stages', { 'aria-label': `${name} setup` },
-      stage(!known ? 'never' : one.found ? 'done' : 'stop', 'Found', !known ? 'Not checked' : one.found ? `Version ${one.version}` : 'Not found by NeedHound'),
+      stage(!known ? 'never' : one.found ? 'done' : 'stop', 'Installed', !known ? 'Not checked' : one.found ? `Version ${one.version}` : 'Not found by NeedHound'),
       stage(!one.found || one.signed_in == null ? 'never' : one.signed_in ? 'done' : 'stop', 'Signed in', !one.found ? 'Not checked' : one.signed_in == null ? 'Unknown' : one.signed_in ? (one.method === 'api_key' ? 'With an API key' : 'With an account') : 'Signed out'),
       stage(!one.found ? 'never' : one.taken || old ? 'stop' : one.added ? 'done' : 'never', 'Added to its settings', !one.found ? 'Not checked' : one.taken ? 'The name is taken' : old ? 'With an old path' : one.added ? 'Yes' : 'Not yet'),
       stage(one.seen && one.added ? 'done' : 'never', 'Connected to NeedHound', one.seen && one.added ? ['Last ', time(one.seen.at, at)] : one.added && !old ? 'At the first run' : 'Not yet'))
@@ -40,6 +42,7 @@ export const render = ({ agents }, ctx) => {
   const draw = () => redraw(root, frame('/settings/agents', h('div.head', h('h1', { tabindex: -1 }, 'Agents'), h('div.push', checking ? waiting('Checking this computer') : button('Check this computer', check, { glyph: 'again', kind: never() ? 'main' : '' }))),
     h('p.lead', 'Your own Claude Code or Codex does the thinking. You start it, and NeedHound hands it only the text you approve.'),
     h('p.small.faint', checked() ? ['Last checked ', time(checked(), at), '. '] : 'Not checked yet. ', 'The check runs each program’s version, sign-in and settings commands. They may contact their provider.'),
+    waits && h('div.waits', say(ready() ? `${AGENTS[waits.agent]} knows NeedHound now. Your text for ${waits.name} is not shared yet.` : `Your text for ${waits.name} waits while you connect ${AGENTS[waits.agent]}. Nothing is shared.`, { actions: go('Back to the text', waits.href, { kind: ready() ? 'main' : '', keep: 'back-to-text' }) })),
     h('div.agents', agents.map(card)),
     h('section.part', h('h2', 'Another MCP client'), h('p.soft', 'Any client that starts a local MCP server works. Add this command:'), command(agents[0].commands.server), h('details', h('summary.link', 'Show it as settings text'), h('pre.exact', { tabindex: 0 }, JSON.stringify({ mcpServers: { needhound: { command: agents[0].commands.server.replace(/ mcp$/, ''), args: ['mcp'] } } }, null, 2))))))
   draw()

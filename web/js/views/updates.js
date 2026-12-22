@@ -31,16 +31,16 @@ const alike = (one, two) => { const a = words(`${one.title} ${one.gap}`), b = wo
 const compare = (one, ctx) => {
   const root = h('div.fill')
   const all = () => store.library.ideas.map(raw => idea(raw, store.library.projects)).filter(item => one.kind === 'project' ? item.from.id === one.from.id : item.kind === 'discover').sort((a, b) => alike(one, b) - alike(one, a))
-  let list = all(), target = list.length === 1 || (list[0] && alike(one, list[0]) > 1 && alike(one, list[0]) > (list[1] ? alike(one, list[1]) : 0)) ? list[0] : null, found = null, trouble = null, working = false, open = !target
+  let list = all(), target = list.length === 1 || (list[0] && alike(one, list[0]) > 1 && alike(one, list[0]) > (list[1] ? alike(one, list[1]) : 0)) ? list[0] : null, found = null, trouble = null, working = false, open = !target, turn = 0
   const send = body => prepare(`/library/review/${one.snapshot}`, body)
   const about = () => ({ target: target.id, gap_version: target.checks[0]?.version ?? 0 })
-  const look = async () => { found = null; try { found = await send({ action: 'compare', ...about() }); trouble = null } catch (error) { trouble = error.code === 'stale' ? 'This result or idea changed in another window. Nothing was saved.' : error.message } draw() }
+  const look = async () => { const mine = ++turn; found = null; try { const next = await send({ action: 'compare', ...about() }); if (mine !== turn) return; found = next; trouble = null } catch (error) { if (mine !== turn) return; trouble = error.code === 'stale' ? 'This result or idea changed in another window. Nothing was saved.' : error.message } draw() }
   const settle = async (body, text) => {
     working = true; draw()
     try { const { id } = await send(body); await refresh('state', 'library'); ctx.go(`/ideas/${id}`); notice(text) }
     catch (error) { working = false; trouble = error.code === 'stale' ? 'This result or idea changed in another window. Nothing was saved.' : `Nothing was saved. ${error.message}`; draw(); focus(root.querySelector('.say.is-alert')) }
   }
-  const choice = item => h('li', h('label.tick', h('input.box', { type: 'radio', name: 'target', checked: target?.id === item.id, 'data-keep': item.id, onchange: () => { target = item; open = false; look() } }), h('span.strong', item.title), h('span.aside', { active: '', saved: 'Saved', dismissed: 'Dismissed', implemented: 'Implemented' }[item.decision]), h('span.more-text', item.gapLine)))
+  const choice = item => h('li', h('label.tick', h('input.box', { type: 'radio', name: 'target', checked: target?.id === item.id, 'data-keep': item.id, onchange: () => { target = item; open = false; look(); draw() } }), h('span.strong', item.title), h('span.aside', { active: '', saved: 'Saved', dismissed: 'Dismissed', implemented: 'Implemented' }[item.decision]), h('span.more-text', item.gapLine)))
   const option = (name, text, control) => h('li', h('div', h('p.strong', name), h('p.soft', text)), control)
   const draw = () => {
     const only = found && !found.can_advance, off = working || !found

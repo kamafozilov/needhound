@@ -4,8 +4,8 @@ import { need, refresh, store } from '../state.js'
 import { idea, open, kindOf, DECIDED } from '../model.js'
 import { decide, fresh } from '../decide.js'
 import { river, remember } from './home.js'
-import { rowNear, rowWater } from '../rows.js'
-import { when, at as on, weight } from '../format.js'
+import { rowNear, rowWater, gone } from '../rows.js'
+import { when, at as on, weight, mid } from '../format.js'
 import { origin } from '../draft.js'
 
 export const section = 'home'
@@ -32,7 +32,7 @@ const cut = (text, quote) => {
 }
 const commit = github => github && h('span.mono', github.commit.slice(0, 7))
 export const evidenceStop = (source, item) => h('li.stop-at', h('span.pin', { class: source.kind !== 'report' && 'is-file', 'aria-hidden': 'true' }),
-  h('h3', source.label), h('p.small.faint', source.where, source.date && [', ', time(source.date, value => when(value).split(',')[0])]), cut(source.text, source.quote),
+  h('h3', source.label), h('p.small.faint', source.where, source.date && [', ', time(source.date, value => mid(when(value).split(',')[0]))]), cut(source.text, source.quote),
   source.url ? h('p.src', outside(source.kind === 'report' ? 'Open the report' : 'Open the file', source.url)) : null, said(item.example ? 'report' : source.kind))
 
 export const sign = (item, props = {}) => {
@@ -42,7 +42,7 @@ export const sign = (item, props = {}) => {
 // The map of one idea. A Discover candidate and the example use it as well.
 export const trail = (item, { signClass, body, below, mine }) => h('div.idea-grid', { class: tone(item.from) },
   h('section.idea-far.far', { 'aria-label': 'Idea' }, sign(item, { class: signClass }), h('div.idea-body', body)),
-  h('section.idea-water.water', { 'aria-label': 'Gap' }, h('div.stones', { 'aria-hidden': 'true' }), h('h2.label', item.resolved ? 'The gap was here' : 'The gap that remains'), h('p.idea-gap', { class: weight(item.gap) > 220 && 'is-long' }, item.gap), mine),
+  h('section.idea-water.water', { 'aria-label': 'Gap' }, h('div.stones', { 'aria-hidden': 'true' }), h('h2.label', item.resolved ? 'The gap was here' : item.check?.kind === 'solved' ? 'The gap it named' : 'The gap that remains'), h('p.idea-gap', { class: weight(item.gap) > 220 && 'is-long' }, item.gap), mine),
   h('div.idea-near.near',
     h('ol.evidence', { 'aria-label': 'Evidence' }, item.evidence.map(source => evidenceStop(source, item))),
     h('div.second',
@@ -54,13 +54,15 @@ const near = (item, list) => {
   const place = list.findIndex(one => one.id === item.id), next = list.slice(place + 1, place + 3)
   return place >= 0 && next.length ? h('section.nearby', h('h2.label', 'Next on the map'), h('ul.rows', next.map(one => h('li.row.cols', rowNear(one), rowWater(one), h('div.row-idea.far', h('div.row-main', h('a.row-title.sign', { href: at(one.id), 'data-keep': `next-${one.id}` }, h('span', one.title)))))))) : null
 }
-const STATUS = { saved: ['bookmark!', 'Saved'], dismissed: ['close', 'Dismissed'], implemented: ['check', 'Implemented'] }
+const STATUS = { saved: ['bookmark!', 'Saved'], dismissed: ['close', 'Dismissed'], implemented: ['built', 'Implemented'] }
 const agentName = agent => ({ claude: 'Claude Code', codex: 'Codex', other: 'Another MCP client' })[agent?.name ?? agent] ?? agent?.name ?? agent
 
 export const render = (data, ctx) => {
   if (data.move) { ctx.go(data.move, { replace: true }); return h('div') }
   let { item, list, page } = data, just = null
-  remember(item.id)
+  // Back on Home, the row beside a decided idea is the current one.
+  const place = () => { const index = list.findIndex(one => one.id === item.id); remember(gone(item) ? (list[index + 1] ?? list[index - 1])?.id : item.id) }
+  place()
   const root = h('div.map.idea')
   const toolbar = () => {
     const place = list.findIndex(one => one.id === item.id), before = list[place - 1], after = list[place + 1]
@@ -70,8 +72,9 @@ export const render = (data, ctx) => {
       h('div.push', place >= 0 && [h('span.soft.nums', `${place + 1} of ${list.length}`), step('up', 'Previous idea', before), step('down', 'Next idea', after)]))
   }
   const run = async action => {
-    const { item: next, error } = await decide(item, action)
+    const { item: next, error } = await decide(item, action, () => root.isConnected && run(action))
     if (next) item = next
+    place()
     just = error ? null : action === 'undo' ? null : action
     draw()
     const target = root.querySelector('.decide button, .decided button'); target?.focus({ preventScroll: true })
@@ -80,8 +83,9 @@ export const render = (data, ctx) => {
   const decision = () => {
     const state = STATUS[item.decision], receipt = (just || state) && h('p.decided', { role: 'status' }, icon(state?.[0] ?? 'check'), h('span', h('b', just ? DECIDED[just] : state[1]), just ? null : [' ', time(item.decided, on)]), just ? act('Undo', () => run('undo')) : item.decision === 'saved' && act('Remove from Saved', () => run('unsave')))
     const buttons = item.decision === 'dismissed' || item.decision === 'implemented' ? [button('Restore', () => run('restore'))]
-      : [item.decision !== 'saved' && button('Save', () => run('save'), { kind: 'main', glyph: 'bookmark' }), button('Dismiss', () => run('dismiss'), { glyph: 'close' }), button('Mark as implemented', () => run('implement'), { glyph: 'check' })]
-    return [receipt, h('div.decide', buttons)]
+      : [item.decision !== 'saved' && button('Save', () => run('save'), { kind: 'main', glyph: 'bookmark' }), button('Dismiss', () => run('dismiss'), { glyph: 'close' }), button('Mark as implemented', () => run('implement'), { glyph: 'built' })]
+    const closed = item.resolved && h('p.decided', icon('check'), h('span', h('b', 'Resolved'), ' ', time(item.checks[0].checked, on)))
+    return [closed, receipt, h('div.decide', buttons)]
   }
   const draw = () => {
     const pageView = page === 'changes' ? changes(item) : page === 'history' ? history(item, () => run('undo')) : null
@@ -91,7 +95,7 @@ export const render = (data, ctx) => {
     put(root, river(), toolbar(), trail(item, {
       signClass: item.resolved || item.decision === 'dismissed' || item.decision === 'implemented' ? 'is-off' : 'is-on',
       mine: item.resolved ? h('div.mine', said('you'), h('p', `Closed by: ${item.checks[0].source}`), h('p.small', time(item.checks[0].checked)), act('Reopen the gap', () => upstream(true)))
-        : item.check?.kind === 'supported' ? h('div.mine', said('you'), h('p', item.check.observation), h('p.small', item.check.source, ', ', time(item.check.at, on))) : h('div.mine', act('Record an upstream fix', () => upstream(false))),
+        : item.check?.kind === 'supported' ? h('div.mine', said('you'), h('p', item.check.observation), h('p.small', item.check.source, ', ', time(item.check.at, on))) : h('div.mine', act('Mark the gap as closed', () => upstream(false))),
       below: item.kind === 'discover' && item.alternative.comparison ? [h('p.text', h('mark', item.alternative.comparison.quote)), said('report')] : null,
       body: [h('p.proposal', { class: weight(item.proposal) > 260 && 'is-long' }, item.proposal), decision(),
         h('div.record', facts([
@@ -99,12 +103,12 @@ export const render = (data, ctx) => {
           item.kind === 'discover' ? ['Topic', from.topic] : ['Project', [from.name, from.github && [' at commit ', commit(from.github)]]],
           ['Returned by', item.agent ? [agentName(item.agent), ', ', time(item.received, on)] : [h('span.faint', 'Agent not recorded'), ', ', time(item.received, on)]],
           ['Record', [h('span.mono', item.id.slice(0, 12)), `, revision ${item.revision}`]]])),
-        record.length ? h('section', h('h2.label', 'Agent notes, not checked'), h('ul.notes', record.map(note => h('li', h('p', note.observation), h('p.small.faint', note.source, ', ', time(note.received)))))) : null,
+        record.length ? h('section', h('h2.label', 'Agent notes, not checked'), h('ul.notes', record.map(note => h('li', h('p', note.observation), h('p.small.faint', note.source, ', ', time(note.received, on)))))) : null,
         h('div.idea-more', h('a.link', { href: `/runs/new?idea=${encodeURIComponent(item.id)}`, 'data-keep': 'ask' }, 'Ask an agent to check this'), act('Copy as JSON', event => copy(JSON.stringify(item.raw, null, 2), event.currentTarget)))] }), near(item, list))
   }
   const upstream = closed => {
     const input = h('input.input', { type: 'text', autocomplete: 'off', placeholder: 'For example: KeyWatch 2.4 release notes' })
-    const source = field('Which release or document closes the gap?', input, 'Up to 160 bytes. NeedHound saves the name and does not open it.')
+    const source = field('Which release or document closes the gap?', input, 'NeedHound saves the name and does not open it.')
     const save = async close => {
       const text = input.value.trim()
       if (!closed && !text) return source.wrong('Name the release or document.')
@@ -117,11 +121,12 @@ export const render = (data, ctx) => {
         if (error.code === 'stale') { await refresh('state', 'library'); item = fresh(item.id); draw(); source.wrong('This idea changed in another window. Your text is still here. Check the idea, then press the button again.') } else source.wrong(`Not saved. ${error.message}`)
       }
     }
-    dialog(closed ? 'Reopen the gap?' : 'Was this fixed upstream?', close => [
+    dialog(closed ? 'Reopen the gap?' : 'Does another tool close this gap now?', close => [
       h('p.soft', item.gap),
+      !closed && h('p', 'If it does, the idea leaves Home and moves to Resolved in your library. You can reopen the gap later.'),
       closed ? h('p', 'The idea returns to Home. The earlier check stays in its history.') : source,
-      item.checks.length > 0 && h('section', h('h3.label', 'Earlier checks'), h('ul.notes', item.checks.map(check => h('li', check.source ? `Closed by ${check.source}` : 'Gap reopened', h('span.small.faint', ', ', time(check.checked)))))),
-      h('div.row-btns', button(closed ? 'Reopen the gap' : 'Move to Resolved', () => save(close), { kind: 'main' }), button('Cancel', () => close(), { kind: 'quiet' }))])
+      item.checks.length > 0 && h('section', h('h3.label', 'Earlier checks'), h('ul.notes', item.checks.map(check => h('li', check.source ? `Closed by ${check.source}` : 'Gap reopened', h('span.small.faint', ', ', time(check.checked, on)))))),
+      h('div.row-btns', button(closed ? 'Reopen the gap' : 'Mark as closed', () => save(close), { kind: 'main' }), button('Cancel', () => close(), { kind: 'quiet' }))])
   }
   ctx.changed = async () => { await refresh('library'); const next = fresh(item.id); if (!next) return ctx.reload(); if (next.version !== item.version || next.revision !== item.revision) { item = next; just = null; draw(); notice('This idea changed in another window. It now shows the latest version.') } }
   ctx.keys = { Escape: () => ctx.go(origin.href, { back: true }) }
@@ -135,4 +140,4 @@ const changes = item => !item.updates.length ? h('div.empty', h('p.sign.is-off',
     h('div', h('p.label', change.repeated ? 'After, the same evidence again' : 'After'), change.after ? h('p', change.after) : h('p.none', 'Removed'))))))))
 
 const history = (item, undo) => !item.history.length ? h('div.empty', h('p.sign.is-off', 'No decision yet'), h('p.lead', 'Save, dismiss or mark the idea as implemented on its trail.'))
-  : h('ol.steps-line', item.history.map((entry, index) => h('li', entry.decided_at ? time(entry.decided_at) : h('time', 'Date not recorded'), h('p.strong', entry.decided_at ? ({ saved: 'Saved', dismissed: 'Dismissed', implemented: 'Marked as implemented', active: 'Back to undecided' })[entry.state] : 'Original bookmark setting'), index === 0 && entry.decided_at && button('Undo', undo, { kind: 'slim', glyph: 'undo' }), index === 0 && !entry.decided_at && h('p.small.faint', 'This was set before dates were recorded, so it cannot be undone.'))))
+  : h('ol.steps-line', item.history.map((entry, index) => h('li', entry.decided_at ? time(entry.decided_at) : h('time', 'Date not recorded'), h('p.strong', { saved: 'Saved', dismissed: 'Dismissed', implemented: 'Marked as implemented', active: item.history[index + 1]?.state === 'saved' ? 'Removed from Saved' : item.history[index + 1] ? 'Restored' : 'Not saved' }[entry.state]), index === 0 && entry.decided_at && button('Undo', undo, { kind: 'slim', glyph: 'undo' }), index === 0 && !entry.decided_at && h('p.small.faint', 'An earlier version of NeedHound set this without a date, so it cannot be undone.'))))

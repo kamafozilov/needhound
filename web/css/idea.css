@@ -35,7 +35,7 @@
 .stop-at > .pin { position: absolute; left: 0; top: calc(var(--y) - 11px); width: 22px; height: 22px; border-radius: 50%; border: 5px solid var(--c); background: var(--c); z-index: 1; }
 .stop-at > .pin.is-file { background: var(--near); }
 .stop-at.is-grey { --c: var(--grey); }
-.stop-at > .pin.is-claim { border: 3px dashed var(--grey); background: var(--near); }
+.stop-at > .pin.is-claim { border: 3px solid var(--grey); background: none; -webkit-mask: var(--dashes); mask: var(--dashes); }
 .stop-at > * + *:not(.pin) { margin-top: 4px; }
 .stop-at .text { margin-top: 6px !important; color: var(--soft); line-height: 1.5; white-space: pre-line; }
 .stop-at .text.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
@@ -49,7 +49,7 @@
 .evidence .stop-at:not(:first-child)::before { top: 0; height: calc(var(--y) + 3px); right: -27px; background: none; border: solid var(--c); border-width: 0 6px 6px 0; border-radius: 0 0 16px 0; }
 .the-need::before, .the-tool::before { content: ""; position: absolute; left: 11px; top: calc(var(--y) - 3px); height: 6px; background: var(--c); }
 .the-need::before { right: calc(var(--s7) * -1 - 24px); }
-.the-tool::before { right: calc(var(--s7) * -1 + 18px); }
+.the-tool::before { left: 25px; right: calc(var(--s7) * -1 + 18px); }
 .the-tool::after { content: ""; position: absolute; right: calc(var(--s7) * -1 + 14px); top: calc(var(--y) - 15px); width: 6px; height: 30px; border-radius: 3px; background: var(--c); }
 .has-it { margin-top: 12px !important; }
 .notes li { padding: 12px 0; border-top: 1px solid var(--line); }
