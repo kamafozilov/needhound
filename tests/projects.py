@@ -9,6 +9,7 @@ except in WebKit.
 
 import argparse
 import os
+import shutil
 import sqlite3
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -352,6 +353,23 @@ def disconnect_and_reconnect(s):
         s.see("found in tide")
         other.press("Cancel")
         expect(other.page.locator("#main")).not_to_contain_text("This project is busy")
+
+
+@scene()
+def cloned_again(s):
+    """The folder was deleted and cloned again, so another folder is at the same path."""
+    code, home = s.home / "code", f"/projects/{s.rivet}"
+    os.rename(code / "Rivet", code / "old")
+    shutil.copytree(code / "old", code / "Rivet")
+    s.open(home)
+    s.press("Get ideas")
+    s.see("replaced, for example by a new clone")
+    s.press("Locate folder")
+    s.type("Or type its full path", str(code / "Rivet"))
+    s.press("Use this path", "Use this folder instead")
+    s.see("Rivet has a new place")
+    s.press("Read again", "Read")
+    s.see("found in Rivet")
 
 
 @scene()

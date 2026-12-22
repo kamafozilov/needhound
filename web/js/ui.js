@@ -55,6 +55,7 @@ export const field = (label, input, help, wrong) => {
   const block = h('div.field', h('label.label', { for: id }, label), input, help && h('p.help', { id: id + '-h' }, help), error)
   block.wrong = message => { put(error, message && [icon('alert'), h('span', message)]); message ? input.setAttribute('aria-invalid', 'true') : input.removeAttribute('aria-invalid'); if (message) input.focus() }
   if (wrong) put(error, icon('alert'), h('span', wrong)), input.setAttribute('aria-invalid', 'true')
+  input.addEventListener('input', () => { if (error.firstChild) block.wrong('') })
   return block
 }
 export const say = (text, { kind = '', glyph = kind ? 'alert' : 'info', actions, title } = {}) =>

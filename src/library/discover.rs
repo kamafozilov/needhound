@@ -41,7 +41,7 @@ impl PublicScope {
         );
         Ok(Self {
             topic: topic.into(),
-            github: format!("{GITHUB_HOST}{ISSUES_PATH} · newest {ISSUE_LIMIT} by creation date"),
+            github: format!("{GITHUB_HOST}{ISSUES_PATH} · best {ISSUE_LIMIT} matches"),
             query: format!("\"{topic}\" is:issue is:open is:public in:title,body"),
             ask: format!(
                 "{ASK_HOST} · {ASK_PATH} and up to {ASK_LIMIT} {} posts",

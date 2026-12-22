@@ -293,7 +293,7 @@ dialog::backdrop { background: light-dark(rgb(22 24 29 / .36), rgb(0 0 0 / .6));
 .dialog { padding: var(--s6); }
 .dialog h2 { font-size: var(--t4); line-height: 1.35; letter-spacing: -.012em; margin-bottom: var(--s2); }
 .dialog > * + * { margin-top: var(--s4); }
-.dialog > .row-btns { margin-top: var(--s6); }
+.dialog > .row-btns { margin-top: var(--s6); } .dialog > .exact { margin-top: var(--s4); }
 .counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 1px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--line); }
 .counts:has(> :nth-child(5)) { grid-template-columns: repeat(3, 1fr); }
 .counts div { display: flex; flex-direction: column-reverse; justify-content: flex-end; padding: 10px 14px; background: var(--panel); }

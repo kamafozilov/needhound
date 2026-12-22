@@ -125,7 +125,7 @@ fn report(
 fn issues(fetch: &Reader<'_>, topic: &str) -> Result<Vec<Report>> {
     let scope = PublicScope::new(topic).map_err(|_| Error::Invalid)?;
     let query = utf8_percent_encode(&scope.query, NON_ALPHANUMERIC).to_string();
-    let path = format!("{ISSUES_PATH}?q={query}&sort=created&order=desc&per_page={ISSUE_LIMIT}");
+    let path = format!("{ISSUES_PATH}?q={query}&per_page={ISSUE_LIMIT}");
     let page: Value =
         serde_json::from_slice(&fetch(Endpoint::GitHub, &path)?).map_err(|_| Error::Invalid)?;
     let items = page["items"].as_array().ok_or(Error::Invalid)?;

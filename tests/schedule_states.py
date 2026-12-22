@@ -183,6 +183,9 @@ def first_day(walk):
 
     walk.switch(True)
     walk.state("S40.4", "Schedules are running", "Not run yet")
+    walk.open("/")
+    expect(walk.main).to_contain_text(re.compile("(Today|Tomorrow) at "))
+    walk.open("/schedule")
     walk.slot()
     for name in (TOPIC, TIDE, FOLDER):
         expect(walk.plan(name)).to_contain_text("Nothing new", timeout=30000)
