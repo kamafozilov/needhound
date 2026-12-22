@@ -1,4 +1,4 @@
-import { h, put, button, go, act, link, back, outside, icon, time, say, field, notice, badge, said, redraw, waiting, dialog, focus } from '../ui.js'
+import { h, put, button, go, act, link, back, outside, icon, time, say, field, notice, badge, said, redraw, waiting, dialog, focus, quietNotice } from '../ui.js'
 import { get, prepare, approve, cancel } from '../api.js'
 import { need, refresh, store } from '../state.js'
 import { gate, crossing, RETURN } from '../gates.js'
@@ -110,7 +110,7 @@ const results = (first, ctx, again) => {
   const best = topic => topic.partial && !(topic.complete && (topic.stopped || topic.interrupted || topic.unsaved)) ? 'partial' : 'complete'
   const root = h('div.fill'); let topic = first, view = best(first), opened = null, early = false, reviewing = false
   const picked = new Set(draft.topic?.topic === first.topic && draft.topic.revision === first.revision ? draft.topic.reports.map(one => one.id) : [])
-  let limit = false, moved = false
+  let limit = false, moved = false, hinted = false
   const current = () => topic[view] ?? topic.partial ?? topic.complete
   const kept = () => SOURCES.filter(([key]) => topic.partial?.[key] && !topic.partial[key].error).map(([, name]) => name)
   const missing = () => SOURCES.map(([, name]) => name).filter(name => !kept().includes(name))
@@ -140,6 +140,7 @@ const results = (first, ctx, again) => {
 
   const reports = () => current().leads.flat()
   const toggle = (report, lead, on) => {
+    if (hinted) { hinted = false; quietNotice() }
     if (on && picked.size >= 3) { limit = true; draw(); return }
     limit = false; for (const other of lead) picked.delete(other.id)
     if (on) picked.add(report.id)
@@ -174,7 +175,7 @@ const results = (first, ctx, again) => {
       limit && say('Three reports at most. Remove one to choose another.', { glyph: 'info' }),
       moved && say('The search changed, so your choice was cleared. Choose again from the new reports.', { kind: 'alert' }),
       known.length > 0 && say(`You already have ${known.length > 1 ? `${known.length} results` : 'a result'} for exactly these reports. Another question gets its own result.`, { actions: go(known.length > 1 ? 'Open the newest' : 'Open that result', `${path(topic.topic)}/${known[0].reference}`) }),
-      !need && h('div.row-btns', button('Continue', share, { kind: 'main', 'aria-disabled': String(chosen.length < 2), keep: 'continue', ...(chosen.length < 2 && { onclick: () => notice(chosen.length ? 'One report is not enough. Choose a second, independent one.' : 'Choose two or three reports first.', { glyph: 'info' }) }) }), h('span.small.faint', 'You see the exact text first.')))
+      !need && h('div.row-btns', button('Continue', share, { kind: 'main', 'aria-disabled': String(chosen.length < 2), keep: 'continue', ...(chosen.length < 2 && { onclick: () => { hinted = true; notice(chosen.length ? 'One report is not enough. Choose a second, independent one.' : 'Choose two or three reports first.', { glyph: 'info' }) } }) }), h('span.small.faint', 'You see the exact text first.')))
   }
   const earlier = () => topic.analyses.length > 0 && h('div.led', h('h2', 'Where earlier choices led'), h('ul', topic.analyses.map(one => { const made = store.library.ideas.find(raw => raw.id === one.idea_id); return h('li', h('a.sign', { href: made ? `/ideas/${made.id}` : `${path(topic.topic)}/${one.reference}`, class: made ? 'is-on' : one.reply.kind === 'candidate' && !one.assessment ? 'is-open' : 'is-off', 'data-keep': one.reference }, one.reply.title ?? 'No idea'), h('p.small.faint', made ? 'Your idea' : one.reply.kind !== 'candidate' ? 'The agent found too little evidence' : one.assessment ? (one.assessment.kind === 'solved' ? 'You found it already solved' : 'You found too little evidence') : 'Candidate, waiting for your check', ', ', time(one.received, at)), one.reviewed.question && h('p.small.faint.clip', `You asked: ${one.reviewed.question}`)) })))
   const main = () => {

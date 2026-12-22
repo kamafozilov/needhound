@@ -383,13 +383,18 @@ def choose(s):
     tick = s.page.locator(".lead-tick")
     tick.nth(0).click()
     s.rest()
-    s.page.locator("[data-keep=continue]").click(force=True)
+    waits = s.page.locator("[data-keep=continue]")
+    colour = waits.evaluate("node => getComputedStyle(node).backgroundColor")
+    waits.click(force=True)
     s.see("One report is not enough")
+    s.rest()
+    expect(waits).to_have_css("background-color", colour)  # The mouse is on it. Its words must stay readable.
     assert s.path() == HOOKS
     state(s, "S35.2")
     for at in (1, 4):
         tick.nth(at).click()
         s.rest()
+    s.absent("One report is not enough", "#notices")
     state(s, "S35.3")
     tick.nth(2).click()
     s.see("Three reports at most")
