@@ -195,6 +195,21 @@ def late_click(s):
     s.see("strange-client is working")
 
 
+@check("An agent that cannot start NeedHound is not offered", mock_only=True)
+def agent_cannot_start(s):
+    s.state("S51.1")
+    s.see("Share without a result")
+    check_now = "import('/assets/js/state.js').then(m => m.check())"
+    for problem in ("off: true", "command_matches: false", "added: false"):
+        s.mock(f"d => {{ d.good ??= {{ ...d.agents[0], off: false }}; Object.assign(d.agents[0], d.good, {{ {problem} }}); d.version++ }}")
+        s.page.evaluate(check_now)
+        s.see("Connect Claude Code first")
+        s.absent("Share without a result")
+        s.mock("d => { Object.assign(d.agents[0], d.good); d.version++ }")
+        s.page.evaluate(check_now)
+        s.see("Share without a result")
+
+
 @check("Try again works wherever a decision failed", f"/ideas/{CACHE}")
 def try_again(s):
     s.network(faults=[f"/library/{CACHE}"])

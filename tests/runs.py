@@ -327,6 +327,8 @@ def blocked(s):
     s.page.evaluate(set_blocked, True)
     s.press("Share without a result")
     s.see("Nothing was sent")
+    s.page.evaluate("import('/assets/js/state.js').then(m => m.check())")
+    s.see("Sharing is blocked")
     assert not s.get("/state")["run"]
 
 
@@ -764,6 +766,23 @@ def slow(s):
         s.rest(250)
         s.absent("No result may come back")
     s.network(delay=0)
+    s.press("Stop this run")
+    s.see("You stopped this run")
+
+
+@check("An answer from before a permission does not take it back", real_only=True)
+def old_answer(s):
+    agent, _ = ready(s, allow=False)
+    agent.read()
+    s.see("Claude Code is working")
+    s.network(delay=2500)
+    s.page.evaluate("import('/assets/js/state.js').then(m => { m.changes.dispatchEvent(new Event('expired')) })")
+    s.network(delay=0)
+    s.press("Allow one result")
+    s.see("One result may come back")
+    for _ in range(14):
+        s.rest(250)
+        s.absent("No result may come back")
     s.page.locator("[data-keep='Stop this run']").dblclick(delay=40)
     s.see("You stopped this run")
 
