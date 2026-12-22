@@ -38,6 +38,7 @@ def verify(home, helper, shots):
     def shot(name):
         output("/usr/sbin/screencapture", "-x", shots / f"{name}.png")
 
+    assert not windows("Home | NeedHound"), "A browser already shows Home"
     printed = output(BINARY, cwd=home, env=env)
     port = int(re.search(r"http://127\.0\.0\.1:(\d+)/", printed).group(1))
     try:
