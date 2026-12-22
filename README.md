@@ -22,7 +22,7 @@ After the first build, run `target/debug/needhound` offline. The prompt returns 
 - `needhound stop` stops this background library only. Closing a tab doesn’t stop it. Nothing starts at login.
 - Opening Home or switching pages only reads local records. Each folder read needs your approval. This window doesn’t share with agents. Schedules run only after you choose **Start runner**.
 
-The Linux preview has been tested locally. The macOS source build is experimental, not a Mac package or a verified Mac release. Agent sharing and folder schedules still use the separate Linux commands below.
+The Linux preview has been tested locally. The macOS source build is experimental, not a Mac package or a verified Mac release. Agent sharing still uses the separate Linux commands below.
 
 - **Home** combines project recommendations and [Discover ideas you confirmed](#review-a-possible-idea), newest evidence first. **Projects** narrows the list to one project.
 - **Save idea** adds it to **Library**. **Dismiss** and **Mark implemented** hide it from recommendations everywhere. Neither changes files or issues. **Undo** returns to the previous decision. **Restore as unsaved** clears a dismissal or implementation.
@@ -42,14 +42,16 @@ See the [file and folder limits](docs/architecture.md#local-folder-preview). On 
 - **Discover** opens local topic history. Enter a public topic and choose **Review search** to see the destinations and outgoing query. **Collect once** searches public GitHub issues and filters an Ask HN sample locally. If a source fails, review a retry for just the missing sources. You can still open the last complete search.
 - **Home** returns to the personal library. A summary or lead isn’t a recommendation. A new review of the same target replaces the earlier prompt across tabs. Approve each step within five minutes. Leaving the page doesn’t recall an approved request.
 
-### Schedule public sources in the same window
+### Schedule reviews in the same window
 
-Every topic and repository starts in **Manual**. A search or read never enables a schedule.
+Every topic, folder and repository starts in **Manual**. A search or read never enables a schedule.
 
-1. Open **Schedule**, or choose the schedule button after a complete Discover search or after **Link and read** in GitHub. Choose 6 hours, 24 hours or 7 days. **Review schedule** shows the first slot and the exact public scope: the GitHub query and Ask HN feed for a topic, or the repository ID, branch and files for a repository. **Enable schedule** approves repeating only those public reads. A repository needs a successful read in this launch first.
-2. Choose **Start runner** to collect. The runner is off on every launch and stops with **Stop runner** or `needhound stop`. Closing the tab doesn’t stop it. Keep the computer awake. Missed times are skipped, not replayed. A busy target or a stopped runner skips the slot. Folder schedules still need the Linux runner.
-3. **Ready to review** lists changed reports and summaries. **Inspect** shows them locally. **Keep in Discover** replaces the last complete search. **Use summary** shows a repository’s new observations here. **Discard** keeps the earlier state. Nothing is shared and no agent starts.
+1. Open **Schedule**, or choose the schedule button after a complete Discover search or after **Link and read** in Local folder or GitHub. Choose 6 hours, 24 hours or 7 days. **Review schedule** shows the first slot and the exact scope: the GitHub query and Ask HN feed for a topic, the path, files and ignore rules for a folder, or the repository ID, branch and files for a repository. **Enable schedule** approves repeating only those reads. A folder or repository needs a successful read in this launch first.
+2. Choose **Start runner** to collect. The runner is off on every launch and stops with **Stop runner** or `needhound stop`. Closing the tab doesn’t stop it. Keep the computer awake. Missed times are skipped, not replayed. A busy target or a stopped runner skips the slot.
+3. **Ready to review** lists changed reports and summaries. **Inspect** shows them locally. **Keep in Discover** replaces the last complete search. **Use summary** shows a project’s new observations here. **Discard** keeps the earlier state. Nothing is shared and no agent starts.
 4. **Switch to Manual** stops a target across launches and keeps a pending review. Any change makes an open approval in another tab stale. It is rejected without contacting a source. Prepare it again.
+
+Each scheduled folder read includes current edits in the approved files. A moved or replaced folder, a missing or unsafe file or a changed ignore rule pauses the schedule. Choose the folder again to approve a new one.
 
 Use only public names and topics. Each contacted service sees your IP address. No sign-in or project credentials. See the [GitHub limits](#preview-a-public-github-repository), [Discover coverage](#discover-public-reports) and separate Linux review options below.
 

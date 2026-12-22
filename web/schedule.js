@@ -29,7 +29,7 @@ function element(tag, text, className) {
 
 const date = seconds => new Date(seconds * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 const every = hours => hours === 168 ? "Every 7 days" : `Every ${hours} hours`;
-const source = { discover: "Discover · Public topic", github: "GitHub · Public repository", folder: "Folder" };
+const source = { discover: "Discover · Public topic", github: "GitHub · Public repository", folder: "Local folder" };
 
 function mode(s) {
   if (s.scope_changed) return "Paused · Scope changed";
@@ -37,7 +37,7 @@ function mode(s) {
 }
 
 function reason(target) {
-  if (target.source === "folder") return "Folder schedules use the separate Linux runner";
+  if (target.source === "folder") return "Choose it again in Local folder to set up";
   if (target.source === "github") return "Read it in GitHub in this launch to set up";
   return "Complete a search in Discover first";
 }
@@ -83,7 +83,7 @@ function render() {
   const targets = [...state.targets].sort((a, b) => (b.eligible - a.eligible) || a.name.localeCompare(b.name));
   $("#target-count").textContent = `${targets.length} saved`;
   $("#targets").replaceChildren(...(targets.length ? targets.map(t => row(t, "Edit")) :
-    [element("p", "No targets yet. Complete a search in Discover or read a repository in GitHub.", "empty")]));
+    [element("p", "No targets yet. Complete a search in Discover, or read a folder or a GitHub repository.", "empty")]));
   status.textContent = "";
 }
 
@@ -144,6 +144,7 @@ async function close() {
 
 function sources(consent) {
   const box = $("#review-sources");
+  $("#review-network").hidden = consent.project?.scope.source.kind === "folder";
   if (consent.scope) {
     const github = element("section", "");
     github.append(element("h4", "Public GitHub issues"), element("p", consent.scope.github), element("code", consent.scope.query));
@@ -153,6 +154,15 @@ function sources(consent) {
     return;
   }
   const { source: origin, files } = consent.project.scope;
+  if (origin.root) {
+    const rules = origin.rules.map(rule => rule.name).join(", ");
+    const folder = element("section", "");
+    folder.append(element("h4", `Folder · ${origin.root}`),
+      element("p", `Files: ${files.join(", ")}. Each run reads their current contents, including uncommitted edits, up to 64 KiB each. It reads no other project files${rules ? ` except the ignore rules in ${rules}` : ""}.`),
+      element("p", "A moved or replaced folder, a missing or unsafe file or a changed ignore rule pauses this schedule until you review the folder again."));
+    box.replaceChildren(folder);
+    return;
+  }
   const repository = element("section", "");
   repository.append(element("h4", `GitHub · ${origin.repository}`),
     element("p", `Repository ID ${origin.repository_id} · Default branch ${origin.branch}. A changed name, ID or branch pauses this schedule.`),
@@ -162,7 +172,7 @@ function sources(consent) {
 
 function open(target, inspect) {
   const s = target.schedule;
-  const title = target.kind === "discover" ? "Discover schedule" : "Repository schedule";
+  const title = { discover: "Discover schedule", github: "Repository schedule", folder: "Folder schedule" }[target.source];
   if (inspect || s.pending) return draft(target);
   screen("manage", title, target.name, target.eligible ? "Review schedule" : null, async () => {
     const hours = Number($("#hours").value);
@@ -182,7 +192,7 @@ function open(target, inspect) {
     `Review first · ${every(s.hours)} · ${s.due < state.now ? "Last due" : "Next slot"}: ${date(s.due)}`;
   $("#schedule-last").textContent = s.status ? `Last update: ${s.status} · ${date(s.updated)}` : "";
   $("#schedule-help").textContent = !target.eligible ? `${reason(target)}.` +
-    (target.source === "github" ? " Only a successful read in this launch can prepare a schedule." : "") :
+    (target.kind === "project" ? " Only a successful read in this launch can prepare a schedule." : "") :
     "Review first collects within the approved scope only. Results wait here for your review. No automatic sharing.";
   $("#interval").hidden = !target.eligible;
   $("#hours").value = s.hours || 24;
@@ -225,7 +235,7 @@ async function draft(target) {
       return item;
     })));
   } else {
-    $("#draft-count").textContent = [view.repository, view.commit, date(ticket.updated)].filter(Boolean).join(" · ");
+    $("#draft-count").textContent = [view.repository ?? view.root, view.commit, date(ticket.updated)].filter(Boolean).join(" · ");
     $("#draft-help").textContent = `Files: ${view.files.join(", ")}. Use summary opens these observations here. Discard keeps the last result. Neither shares anything.`;
     reports.replaceChildren(...view.facts.map(fact => {
       const item = element("section", "");
@@ -246,7 +256,7 @@ function summary(target, { snapshot, recorded, github }) {
     return item;
   }));
   $("#summary-recorded").textContent = recorded ?
-    "An earlier result used these exact observations. Open it in GitHub → Saved results." :
+    `An earlier result used these exact observations.${github ? " Open it in GitHub → Saved results." : ""}` :
     "No recorded result uses these exact observations.";
 }
 

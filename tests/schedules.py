@@ -1,4 +1,4 @@
-"""Exercise Review first schedules in the personal browser session with synthetic sources only."""
+"""Exercise Review first schedules in the personal browser session with synthetic sources and folders."""
 
 import json
 import os
@@ -49,6 +49,95 @@ def launch(browser, fixture, home, width, height):
             tab.close()
         server.terminate()
         server.wait(timeout=5)
+
+
+def folders(browser, fixture, output, width, height):
+    with TemporaryDirectory() as directory:
+        home = Path(directory).resolve()
+        project = home / "Demo project"
+        project.mkdir()
+        (project / "README.md").write_text("Testing private-marker")
+        (project / "package.json").write_text("{}")
+        (project / ".gitignore").write_text("Cargo.toml\n")
+
+        def shot(page, name):
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.screenshot(path=output / f"{name}-{width}.png")
+
+        def advance():
+            with closing(sqlite3.connect(home / ".needhound" / "needhound.sqlite3")) as db:
+                [(due,)] = db.execute("SELECT due FROM schedules WHERE hours IS NOT NULL")
+            (home / "offset").write_text(str(due - int(time.time()) + 1))
+
+        def wait(page, text):
+            for _ in range(40):
+                page.locator("#refresh").click()
+                expect(page.locator("#refresh")).to_be_enabled()
+                if text in page.locator("main").inner_text():
+                    return
+                time.sleep(0.5)
+            raise AssertionError(f"Timed out waiting for {text}")
+
+        def read(page):
+            page.goto(page.url.split("/schedule")[0] + "/folder")
+            page.locator("#pick-folder").click()
+            page.locator('input[value="README.md"]').check()
+            page.locator("#approve").click()
+            page.locator("#project-schedule").click()
+            expect(page.locator("#schedule-title")).to_have_text("Folder schedule")
+
+        def enable(page):
+            page.locator("#hours").select_option("6")
+            page.locator("#schedule-next").click()
+            expect(page.locator("#review-sources")).to_contain_text(str(project))
+            expect(page.locator("#review-sources")).to_contain_text("Files: README.md")
+            expect(page.locator("#review-sources")).to_contain_text("ignore rules in .gitignore")
+            expect(page.locator("#review-network")).to_be_hidden()
+
+        with launch(browser, fixture, home, width, height) as (tab, url):
+            page = tab()
+            page.goto(url + "schedule")
+            read(page)
+            enable(page)
+            shot(page, "folder-schedule-review")
+            page.locator("#schedule-next").click()
+            expect(page.locator("#schedule-state")).to_contain_text("Review first · Every 6 hours · Next slot")
+            page.locator("#exit-schedule").click()
+            expect(page.locator("#runner-state")).to_have_text("Runner off")
+            page.locator("#runner-switch").click()
+            expect(page.locator("#runner-state")).to_contain_text("Runner on since")
+            (project / "README.md").write_text("Deployment private-marker")
+            advance()
+            wait(page, "Ready to review (1)")
+            page.locator("#ready-list button").click()
+            expect(page.locator("#draft-count")).to_contain_text(str(project))
+            expect(page.locator("#draft-reports")).to_contain_text("Deployment")
+            page.locator("#schedule-next").click()
+            expect(page.locator("#summary-facts")).to_contain_text("Deployment")
+            page.locator("#schedule-back").click()
+            (project / ".gitignore").write_text("package.json\n")
+            advance()
+            wait(page, "Paused. The folder, approved files or ignore rules changed. Review the folder again")
+            shot(page, "folder-paused")
+            page.locator("#targets button").click()
+            expect(page.locator("#schedule-help")).to_contain_text("Choose it again in Local folder")
+            expect(page.locator("#schedule-next")).to_be_hidden()
+            page.locator("#exit-schedule").click()
+            (home / "offset").unlink()
+            read(page)
+            enable(page)
+            page.locator("#schedule-next").click()
+            expect(page.locator("#schedule-state")).to_contain_text("Review first · Every 6 hours")
+            assert "private-marker" not in page.content()
+        with launch(browser, fixture, home, width, height) as (tab, url):
+            page = tab()
+            page.goto(url + "schedule")
+            expect(page.locator("#runner-state")).to_have_text("Runner off")
+            page.locator("#targets button").click()
+            expect(page.locator("#schedule-help")).to_contain_text("Choose it again in Local folder")
+            expect(page.locator("#schedule-next")).to_be_hidden()
+        assert not (home / "requests").exists()
+    print(f"{width}x{height}: folder approval, scheduled read, pause on changed rules and restart passed")
 
 
 def verify(browser, fixture, output, width, height):
@@ -191,4 +280,5 @@ if __name__ == "__main__":
         browser = playwright.chromium.launch(executable_path=chromium)
         for size in [(1440, 900), (1024, 768)]:
             verify(browser, fixture, output, *size)
+            folders(browser, fixture, output, *size)
         browser.close()

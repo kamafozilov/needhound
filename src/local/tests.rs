@@ -139,17 +139,17 @@ fn swaps_during_reads_never_expose_a_linked_file() -> Result<()> {
         let (root, readme) = (root.clone(), readme.clone());
         move || -> Result<()> {
             let aside = base.join("aside");
-            for _ in 0..200 {
+            for _ in 0..50 {
                 for (path, target) in [
                     (&readme, private.join("README.md")),
                     (&root, private.clone()),
                 ] {
                     fs::rename(path, &aside)?;
                     symlink(target, path)?;
-                    thread::sleep(Duration::from_micros(200));
+                    thread::sleep(Duration::from_millis(5));
                     fs::remove_file(path)?;
                     fs::rename(&aside, path)?;
-                    thread::sleep(Duration::from_millis(5));
+                    thread::sleep(Duration::from_millis(30));
                 }
             }
             Ok(())
@@ -170,6 +170,31 @@ fn swaps_during_reads_never_expose_a_linked_file() -> Result<()> {
     }
     swaps.join().unwrap()?;
     assert!(read > 0 && refused > 0, "read={read}, refused={refused}");
+    Ok(())
+}
+
+#[test]
+fn a_same_size_rewrite_right_after_the_preview_requires_new_consent() -> Result<()> {
+    let dir = tempdir()?;
+    for name in ["README.md", ".gitignore"] {
+        let path = dir.path().join(name);
+        for round in 0..50 {
+            fs::write(dir.path().join("README.md"), "Usage one")?;
+            fs::write(&path, "Usage one")?;
+            let modified = fs::metadata(&path)?.modified()?;
+            let review = Review::prepare(dir.path())?;
+            fs::write(&path, "Usage two")?;
+            File::options()
+                .write(true)
+                .open(&path)?
+                .set_modified(modified)?;
+            assert_eq!(fs::metadata(&path)?.modified()?, modified);
+            assert!(
+                review.read(&["README.md".into()]).is_err(),
+                "{name} {round}"
+            );
+        }
+    }
     Ok(())
 }
 

@@ -13,7 +13,6 @@ pub(super) type Selector = dyn Fn(&str) -> Result<github::Target> + Send + Sync;
 pub(super) type Clock = dyn Fn() -> i64 + Send + Sync;
 
 const STALE: StatusCode = StatusCode::CONFLICT;
-const SOURCES: &[&str] = &["git_hub"];
 
 pub(super) struct Schedules {
     store: Store,
@@ -156,13 +155,12 @@ async fn list(State(app): State<Arc<Schedules>>) -> ApiResult<Json<Value>> {
             let pending = schedule["pending"] == true;
             targets.push(match entry["project_id"].as_str() {
                 Some(id) => {
-                    let github = entry["github"] == true;
                     let reviewed = app.current(db, id)?;
                     json!({
                         "kind": Kind::Project, "target": id, "name": entry["name"],
-                        "source": if github { "github" } else { "folder" },
-                        "schedule": schedule, "runs": github,
-                        "eligible": github && !pending && reviewed.is_some(),
+                        "source": if entry["github"] == true { "github" } else { "folder" },
+                        "schedule": schedule,
+                        "eligible": !pending && reviewed.is_some(),
                         "files": reviewed.map(|r| r.scope.files),
                     })
                 }
@@ -170,7 +168,7 @@ async fn list(State(app): State<Arc<Schedules>>) -> ApiResult<Json<Value>> {
                     let complete = !entry["complete"].is_null() && entry["partial"].is_null();
                     json!({
                         "kind": Kind::Discover, "target": entry["name"], "name": entry["name"],
-                        "source": "discover", "schedule": schedule, "runs": true,
+                        "source": "discover", "schedule": schedule,
                         "eligible": complete && !pending,
                     })
                 }
@@ -231,9 +229,8 @@ pub(super) fn work(db: &Library, run: &Run, fetch: &Fetch, select: &Selector, cl
         slept = current;
         let interrupted =
             || !active() || runner::suspended().abs_diff(slept) > Duration::from_millis(100);
-        let result = runner::topic_tick(db, started, fetch, clock, interrupted).and_then(|()| {
-            runner::sources_tick(db, Some(SOURCES), started, select, clock, interrupted)
-        });
+        let result = runner::topic_tick(db, started, fetch, clock, interrupted)
+            .and_then(|()| runner::project_tick(db, started, select, clock, interrupted));
         if result.is_err() {
             if let Ok(mut failure) = run.failure.lock() {
                 *failure = Some("Stopped after a local error. Check Activity, then start again.");
@@ -282,9 +279,6 @@ async fn review(
             }
             Kind::Project => {
                 let reviewed = app.current(db, &choice.target)?.ok_or(STALE)?;
-                if !matches!(reviewed.scope.source, ProjectSource::GitHub { .. }) {
-                    return Err(STALE);
-                }
                 let consent = db
                     .review_project_schedule(&reviewed, choice.hours, now)
                     .map_err(|_| STALE)?;
@@ -373,11 +367,12 @@ async fn inspect(
             }
             Kind::Project => {
                 let draft = db.project_draft(&target, version).map_err(|_| STALE)?;
-                let repository = match &draft.scope.source {
-                    ProjectSource::GitHub { repository, .. } => Some(repository.clone()),
-                    ProjectSource::Folder { .. } => None,
+                let (repository, root) = match &draft.scope.source {
+                    ProjectSource::GitHub { repository, .. } => (Some(repository), None),
+                    ProjectSource::Folder { root, .. } => (None, Some(root)),
                 };
-                json!({"files":draft.scope.files, "facts":draft.facts, "commit":draft.commit, "repository":repository})
+                json!({"files":draft.scope.files, "facts":draft.facts, "commit":draft.commit,
+                    "repository":repository, "root":root})
             }
         };
         let nonce = app.drafts.issue(
@@ -388,8 +383,10 @@ async fn inspect(
                 version,
             },
         )?;
-        Ok(json!({"kind":kind, "target":target, "nonce":nonce, "version":version,
-            "updated":state.updated, "view":view}))
+        Ok(
+            json!({"kind":kind, "target":target, "nonce":nonce, "version":version,
+            "updated":state.updated, "view":view}),
+        )
     })
     .await
 }

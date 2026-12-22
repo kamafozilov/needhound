@@ -54,7 +54,7 @@ Each run targets one project or one Discover search. Keep the last attempt separ
 
 ## Scheduling and permissions
 
-The Linux preview supports Manual and Review first for [individual Discover topics](../README.md#schedule-a-public-topic) and [linked folders and public repositories](../README.md#schedule-a-project). On Linux and macOS the background browser session sets up topics and public repositories and runs them only while its [runner is on](../README.md#schedule-public-sources-in-the-same-window). The runner is off on every launch. On Linux, the separate foreground command still collects: `run-schedules` for Discover or `run-schedules --projects` for projects, including folders. Automatic is not available.
+The Linux preview supports Manual and Review first for [individual Discover topics](../README.md#schedule-a-public-topic) and [linked folders and public repositories](../README.md#schedule-a-project). On Linux and macOS the background browser session sets up topics, linked folders and public repositories and runs them only while its [runner is on](../README.md#schedule-reviews-in-the-same-window). The runner is off on every launch. On Linux, the separate foreground command still collects: `run-schedules` for Discover or `run-schedules --projects` for projects, including folders. Automatic is not available.
 
 Read, share, schedule and spend are separate permissions. Each project and Discover has its own mode:
 

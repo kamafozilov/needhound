@@ -96,7 +96,7 @@ def verify(browser, fixture, output, width, height):
             expect(page.locator("#skipped")).to_contain_text("package.json: ignored")
             expect(page.locator("#draft")).not_to_be_editable()
             expect(page.locator("#codex, #settings")).to_have_count(0)
-            expect(page.locator("#project-schedule")).to_be_hidden()
+            expect(page.locator("#project-schedule")).to_have_text("Set up Review first")
             assert "private-marker" not in page.locator("body").inner_text()
             assert not (project / "ran").exists() and not (base / "ran").exists()
             assert links() == [(str(project), '["README.md"]')]
