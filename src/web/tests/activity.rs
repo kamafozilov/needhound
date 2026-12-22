@@ -102,6 +102,9 @@ fn a_scheduled_read_counts_changed_items_and_never_stores_their_text() -> Result
     let offer = inspect(&app, "project", &id);
     assert_eq!(offer["changed"], 1);
     assert!(!offer.to_string().contains("marker"));
+    let stored = db.project_draft(&id, db.project_schedule(&id)?.version)?;
+    assert_eq!(stored.items.len(), 1);
+    assert!(!serde_json::to_string(&stored)?.contains("marker"));
     for file in fs::read_dir(data.path())? {
         let bytes = fs::read(file?.path())?;
         assert!(!bytes.windows(13).any(|w| w == b"second-marker"));

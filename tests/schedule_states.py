@@ -374,7 +374,7 @@ def walk_all(browser, output):
         project = home / FOLDER
         project.mkdir()
         (project / "README.md").write_text("Testing the CI cache")
-        (project / "package.json").write_text("{}")
+        (project / "package.json").write_text('{"scripts": {"test": "vitest"}}')
         (project / ".gitignore").write_text("Cargo.toml\n")
         with fixture(home) as url, tab(browser, url) as page, tab(browser, url) as other:
             walk = Walk(page, url, home, output)
