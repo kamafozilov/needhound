@@ -70,7 +70,7 @@
 .column-main, .column-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); min-width: 0; }
 .column-side:empty { display: none; } .columns:has(> .column-side:empty) { grid-template-columns: minmax(0, 860px); }
 .proposal { font-size: 17px; line-height: 1.55; letter-spacing: -.008em; max-width: 70ch; padding: 2px 0 4px; text-wrap: pretty; } .proposal.is-long { font-size: 15px; line-height: 1.6; }
-.need { display: grid; gap: 6px; } .need-line { font-weight: 500; }
+.need { display: grid; gap: 6px; }
 .text { color: var(--soft); max-width: 74ch; white-space: pre-line; } .text.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
 .has-it { display: flex; gap: 8px; margin-top: 6px; } .has-it svg { margin-top: 2.5px; color: var(--faint); }
 .case { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; }

@@ -18,7 +18,6 @@
 .sheet { max-height: calc(100vh - 262px); min-height: 200px; overflow: auto; border-radius: 0 0 11px 11px; background: var(--panel); } .sheet:focus-visible { outline-offset: -2px; border-radius: 10px; }
 .sheet.is-short { max-height: none; min-height: 0; } .step-main > .sheet { border: 1px solid var(--line); border-radius: var(--round-card); }
 pre.sheet { margin: 0; padding: var(--s4); background: var(--sunk); font: 400 13px/1.7 var(--mono); letter-spacing: -.01em; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
-.sheet-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px var(--s5); font-size: var(--t1); color: var(--faint); }
 .group { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 4px 6px 4px var(--s4); background: var(--sunk); border-bottom: 1px solid var(--line); font-size: var(--t1); font-weight: 500; } .group > svg { color: var(--faint); } .group .push { margin-left: auto; } .ticks + .group { border-top: 1px solid var(--line); }
 .ticks > li + li { border-top: 1px solid var(--line); }
 .tick { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 2px 12px; align-items: start; padding: 12px var(--s4) 13px; cursor: pointer; transition: background var(--quick); } .tick:hover { background: var(--hover); } .tick > svg { margin-top: 2.5px; color: var(--faint); }

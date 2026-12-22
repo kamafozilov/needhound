@@ -29,7 +29,6 @@ export const idea = (raw, projects = []) => {
 export const sources = item => { const many = item.evidence.length, word = item.evidence[0]?.kind === 'report' ? 'public report' : 'note'; return `${many} ${word}${many === 1 ? '' : 's'}` }
 export const kindOf = item => KIND_NAMES[item.type]
 // Two parts for the line under a title: the type, then who has the problem. Never a guess.
-export const forWhom = item => !item.type && !item.audience ? [null, 'Type and audience not recorded'] : [kindOf(item) ?? 'Type not recorded', item.audience || 'Audience not recorded']
 // Newest first. Records without a date come last, and equal dates keep their order.
 export const newest = when => (a, b) => { const one = when(a) ?? '', two = when(b) ?? ''; return one === two ? 0 : one < two ? 1 : -1 }
 // What another window did to an idea since this one drew it. Only a decision can be undone from a list.

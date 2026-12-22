@@ -200,6 +200,8 @@ uv run --with playwright==1.66.0 tests/flows.py
 uv run --with playwright==1.66.0 tests/ideas.py
 uv run --with playwright==1.66.0 tests/projects.py
 uv run --with playwright==1.66.0 tests/runs.py
+uv run --with playwright==1.66.0 tests/discover.py
+uv run --with playwright==1.66.0 tests/journey.py PROGRAM HOME
 ```
 
 [shell.py](../tests/shell.py) opens every address at five sizes and checks that opening one writes and contacts nothing. It also stops and restarts the service under an open page. [desktop.py](../tests/desktop.py) uses the built program with a recording opener. [settings.py](../tests/settings.py) goes from the first start through the example and Settings, quits and starts again. [agents.py](../tests/agents.py) reaches every state of the agent setup with [stand-in programs](../tests/fake_agents.py). [setup_clients.py](../tests/setup_clients.py) does the setup with the real Claude Code and Codex, signed out, in an empty home folder. [folder_reviews.py](../tests/folder_reviews.py), [public_reviews.py](../tests/public_reviews.py) and [schedules.py](../tests/schedules.py) go through the consent steps on synthetic sources.
@@ -208,7 +210,7 @@ uv run --with playwright==1.66.0 tests/runs.py
 
 [audit.py](../tests/audit.py) looks for accessibility errors, overlaps, cut text and sideways scrolling in every state and at every address. It downloads one pinned test library, axe-core, into `target/`.
 
-[CI](../.github/workflows/ci.yml) runs on GitHub's standard Linux and macOS runners. [terminal.py](../tests/terminal.py) kills the background service, recovers its stale socket from a pseudo-terminal and closes that terminal. On macOS, [macos_desktop.py](../tests/macos_desktop.py) also uses the real `open` command, the default browser and the real folder window. It controls the keyboard, so it runs only on a disposable CI desktop. CI does not put a machine to sleep.
+[CI](../.github/workflows/ci.yml) runs on GitHub's standard Linux and macOS runners. What depends on the system runs on both. What only a page can break runs once, on Linux. On both, CI also installs NeedHound with the one command into an empty home folder, runs [journey.py](../tests/journey.py) from the first start to a saved project idea and a saved Discover idea, and builds and checks the package. The packages are kept as files of the run. [terminal.py](../tests/terminal.py) kills the background service, recovers its stale socket from a pseudo-terminal and closes that terminal. On macOS, [macos_desktop.py](../tests/macos_desktop.py) also uses the real `open` command, the default browser and the real folder window. It controls the keyboard, so it runs only on a disposable CI desktop. CI does not put a machine to sleep.
 
 SQLite refuses links in the library path. Before `cargo +stable test --locked` on a Mac, run `export TMPDIR="$(cd "$TMPDIR" && pwd -P)"` to replace the `/var` alias.
 
