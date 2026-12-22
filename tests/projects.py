@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
+from agent import Agent, refused
 from audit import audit
 from fixture import SIZES, chromium, fixture, fixture_binary, tab
 from stage import NETWORK, Stage, fill, read, records
@@ -92,12 +93,38 @@ class Projects(Stage):
         self.see("found in tide")
         return self.project("Example/tide")["id"]
 
-    def run(self, kind, target, project=None, state="waiting"):
-        """An open run. The bridge that opens one is another part, so its record is written here."""
-        now = int(time.time())
-        self.sql("""INSERT INTO agent_runs (id, kind, target, project_id, agent, allow_result, state, started, expires,
-                    bytes, items) VALUES (?, ?, ?, ?, 'claude', 1, ?, ?, ?, 1284, '["README.md#1"]')""",
-                 f"run-{target}", kind, target, project, state, now, now + 900)
+    def send(self, method, path, body):
+        """Use a route as another window would."""
+        return self.page.evaluate("""async ([method, path, body]) => {
+            const session = document.querySelector('meta[name=needhound-session]').content
+            const headers = { 'Content-Type': 'application/json', 'X-NeedHound-Session': session }
+            const answer = await fetch('/api' + path, { method, headers, body: JSON.stringify(body) })
+            if (!answer.ok) throw new Error(await answer.text())
+            return answer.json()
+        }""", [method, path, body])
+
+    @contextmanager
+    def run_open(self, target):
+        """A scripted agent reads a review. At the end its run must be over, and it must not get anything more."""
+        offer = self.send("PUT", "/runs", {"target": target})
+        run = self.send("POST", "/runs", {"nonce": offer["nonce"], "agent": "claude", "allow_result": True})
+        with Agent(self.home) as agent:
+            text, review = agent.read()
+            assert text.endswith(offer["text"].removeprefix("{"))
+            yield run
+            assert self.get("/state")["run"] is None
+            refused(agent.call("read_context"), "No review is open.")
+            refused(agent.submit(review, {"kind": "insufficient_evidence", "reason": "Too late"}), "No review is open.")
+
+    def about_rivet(self):
+        choice = self.send("PUT", "/folder", {"path": str(self.home / "code/Rivet")})
+        preview = self.send("POST", "/folder", {"nonce": choice["nonce"], "files": ["README.md"]})
+        return {"kind": "project", "read": preview["read"], "items": [preview["items"][0]["id"]]}
+
+    def about_topic(self):
+        found = self.get("/public/discover/webhook%20retries")
+        ids = [lead[0]["id"] for lead in found["complete"]["leads"][:2]]
+        return {"kind": "discover", "topic": TOPIC, "revision": found["revision"], "ids": ids}
 
     def nothing_found(self, project):
         self.sql("INSERT INTO local_results (project_id, fingerprint, reference, reason) VALUES (?, ?, ?, ?)",
@@ -107,7 +134,7 @@ class Projects(Stage):
     def left(self, *words):
         """Which of these words are in a raw file of the library, journals and lock files included."""
         return [f"{word} in {path.name}" for path in self.library.iterdir() for word in words
-                if word.encode() in path.read_bytes()]
+                if path.is_file() and word.encode() in path.read_bytes()]
 
     def gone(self, *words):
         end = time.monotonic() + 10
@@ -214,20 +241,19 @@ def one_project(s):
     s.page.locator(".results-list .entry-title").first.click()
     s.see("Result for Rivet")
     s.shot("S14.9")
-    s.run("project", s.rivet, s.rivet)
-    s.open(home)
-    s.see("A run is open")
-    s.absent("Get ideas", "#main")
-    s.shot("S14.8")
-    s.open(home + "/manage")
-    s.see("This project is busy")
-    assert s.page.get_by_role("button", name="Locate folder").is_disabled()
-    s.shot("S21.5")
-    s.press("Disconnect")
-    s.see("Everything stays")
-    s.press("Disconnect")
-    s.see("Its ideas stay")
-    assert s.get("/state")["run"] is None
+    with s.run_open(s.about_rivet()):
+        s.open(home)
+        s.see("A run is open")
+        s.absent("Get ideas", "#main")
+        s.shot("S14.8")
+        s.open(home + "/manage")
+        s.see("This project is busy")
+        assert s.page.get_by_role("button", name="Locate folder").is_disabled()
+        s.shot("S21.5")
+        s.press("Disconnect")
+        s.see("Everything stays")
+        s.press("Disconnect")
+        s.see("Its ideas stay")
     s.shot("S23.3")
 
 
@@ -465,24 +491,23 @@ def remove_a_topic(s):
     s.calm()
     s.shot("S38.1")
     s.sql("INSERT INTO events (kind, target_kind, target, started) VALUES ('search', 'topic', ?, 1)", TOPIC)
-    s.run("topic", TOPIC)
-    s.press("Remove topic")
-    s.see("Check the new numbers")
-    s.see("Stops first: the open run.")
-    s.shot("S38.3")
-    s.fails("discover")
-    s.press("Remove topic")
-    s.see("Nothing was deleted. The library file could not be written.")
-    s.shot("S38.6")
-    s.works()
-    s.network(delay=60_000)
-    s.press("Remove topic")
-    s.see("Removing webhook retries")
-    s.shot("S38.4")
-    s.open("/discover")
-    s.absent(TOPIC, "#main")
-    s.shot("S38.5")
-    assert s.get("/state")["run"] is None
+    with s.run_open(s.about_topic()):
+        s.press("Remove topic")
+        s.see("Check the new numbers")
+        s.see("Stops first: the open run.")
+        s.shot("S38.3")
+        s.fails("discover")
+        s.press("Remove topic")
+        s.see("Nothing was deleted. The library file could not be written.")
+        s.shot("S38.6")
+        s.works()
+        s.network(delay=60_000)
+        s.press("Remove topic")
+        s.see("Removing webhook retries")
+        s.shot("S38.4")
+        s.open("/discover")
+        s.absent(TOPIC, "#main")
+        s.shot("S38.5")
     s.open("/")
     s.see(kept[0])
     assert not s.sql("SELECT 1 FROM discover WHERE topic=?", TOPIC)
@@ -508,25 +533,25 @@ def delete_everything(s):
     s.open("/schedule")
     s.page.locator(".switch").click()
     s.see("Schedules are running")
-    s.run("project", s.rivet, s.rivet, "working")
-    s.open("/settings/data")
-    s.press("Delete all data")
-    s.see("Stops first: the open run and all schedules.")
-    s.shot("S63.3")
-    s.fails("projects")
-    s.type("Type delete", "delete")
-    s.press("Delete all data")
-    s.see("Nothing was deleted. The library file could not be written.")
-    s.shot("S63.6")
-    s.works()
-    assert len(s.get("/projects")) == 3 and s.get("/state")["runner"]["active"]
-    s.network(delay=4000)
-    s.press("Delete all data")
-    s.see("Deleting all data")
-    s.network(delay=0)
-    s.see("What is worth", 20)
-    s.see("All data was deleted.")
-    s.shot("S63.5")
+    with s.run_open(s.about_rivet()):
+        s.open("/settings/data")
+        s.press("Delete all data")
+        s.see("Stops first: the open run and all schedules.")
+        s.shot("S63.3")
+        s.fails("projects")
+        s.type("Type delete", "delete")
+        s.press("Delete all data")
+        s.see("Nothing was deleted. The library file could not be written.")
+        s.shot("S63.6")
+        s.works()
+        assert len(s.get("/projects")) == 3 and s.get("/state")["runner"]["active"]
+        s.network(delay=4000)
+        s.press("Delete all data")
+        s.see("Deleting all data")
+        s.network(delay=0)
+        s.see("What is worth", 20)
+        s.see("All data was deleted.")
+        s.shot("S63.5")
     s.gone(*names)
     state = s.get("/state")
     assert state["welcome"] and not state["runner"]["active"] and not state["run"], state
