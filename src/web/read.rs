@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::{
     approvals::random,
     approvals::uptime,
-    error::{EXPIRED, STALE},
+    error::{EXPIRED, FILES_CHANGED, STALE},
     *,
 };
 use crate::{github, local, summary};
@@ -65,7 +65,11 @@ impl Review {
 
     fn read(&self, files: &[String]) -> ApiResult<summary::Snapshot> {
         match self {
-            Self::Folder(folder) => folder.read(files).map_err(|_| STALE),
+            Self::Folder(folder) => folder.read(files).map_err(|error| {
+                error
+                    .downcast::<local::Refused>()
+                    .map_or(FILES_CHANGED, Into::into)
+            }),
             Self::GitHub(remote) => Ok(remote.read(files)?),
         }
     }
@@ -113,6 +117,31 @@ fn outcome(snapshot: &summary::Snapshot) -> (&'static str, String) {
             format!("{}, {n} items found", files(&snapshot.used)),
         ),
     }
+}
+
+fn left(github: bool) -> Option<Value> {
+    github.then(|| json!({"left":"GitHub", "what":"The repository name"}))
+}
+
+/// A linked repository that GitHub did not answer for. Activity shows the attempt, because it left the computer.
+pub(super) fn record_failure(
+    app: &App,
+    repository: &str,
+    error: &super::error::Error,
+    began: i64,
+) -> ApiResult<()> {
+    let db = lock(&app.store);
+    let projects = db.projects()?;
+    let known = projects.iter().find(|one| {
+        let name = one["repository"].as_str();
+        name.is_some_and(|name| name.eq_ignore_ascii_case(repository))
+    });
+    if let Some(id) = known.and_then(|one| one["id"].as_str()) {
+        let out = left(true);
+        let event = db.begin_event("read", (TargetKind::Project, id), out.as_ref(), began)?;
+        db.end_event(event, "failed", error.message(), app.now())?;
+    }
+    Ok(())
 }
 
 pub(super) fn read(
@@ -169,7 +198,7 @@ pub(super) fn read(
             Ok(snapshot) => outcome(snapshot),
             Err(error) => ("failed", error.message().to_owned()),
         };
-        let out = github.map(|_| json!({"left":"GitHub", "what":"The repository name"}));
+        let out = left(github.is_some());
         let event = db.begin_event("read", (TargetKind::Project, id), out.as_ref(), began)?;
         db.end_event(event, outcome, &text, app.now())?;
     }
@@ -179,13 +208,10 @@ pub(super) fn read(
     let Some(reviewed) = reviewed else {
         return Ok(Json(answer));
     };
-    let key =
-        summary::earlier_key(&reviewed.id, &snapshot.facts, github.is_some()).map_err(|_| LOCAL)?;
     let mut items: Vec<Item> = snapshot.items;
     db.mark_shared(&reviewed.id, &mut items)?;
-    db.remember_items(&reviewed.id, &items)?;
     answer["project_id"] = json!(reviewed.id);
-    answer["recorded"] = json!(db.recorded(&reviewed.id, &key)?);
+    answer["recorded"] = json!(db.remember_items(&reviewed.id, &items)?);
     answer["items"] = json!(items);
     answer["expires"] = json!(app.now() + KEPT.as_secs() as i64);
     answer["read"] = json!(app.reads.keep(ProjectInput {

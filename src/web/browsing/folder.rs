@@ -1,4 +1,4 @@
-use std::process::Stdio;
+use std::{process::Stdio, time::Duration};
 
 use tokio::{process::Command, sync::Mutex, time::timeout};
 
@@ -91,10 +91,10 @@ struct Choose {
     path: Option<String>,
 }
 
-async fn ask(app: &App) -> ApiResult<Option<String>> {
+async fn ask(picker: &Picker, limit: Duration) -> ApiResult<Option<String>> {
     let output = timeout(
-        LIFETIME,
-        (app.picker)()
+        limit,
+        picker()
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true)
@@ -129,7 +129,7 @@ async fn choose(
         .map_err(|_| DIALOG_OPEN)?;
     let path = match choice.path {
         Some(path) => path,
-        None => match ask(&desk.app).await? {
+        None => match ask(&desk.app.picker, LIFETIME).await? {
             Some(path) => path,
             None => return Ok(Json(Value::Null)),
         },
@@ -185,4 +185,15 @@ async fn read_files(
         read::read(&desk.app, &review, &choice.files, &version)
     })
     .await
+}
+
+#[tokio::test]
+async fn a_forgotten_folder_window_closes_and_says_so() {
+    let picker: Picker = Box::new(|| {
+        let mut command = Command::new("/bin/sleep");
+        command.arg("60");
+        command
+    });
+    let answer = ask(&picker, Duration::from_millis(50)).await;
+    assert_eq!(answer.unwrap_err(), DIALOG_TIMEOUT);
 }

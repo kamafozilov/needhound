@@ -10,6 +10,8 @@ pub mod tests;
 pub use crate::public::Error;
 use crate::public::{Endpoint, Result, anonymous};
 
+const MISSING: &str = "Not in this repository";
+
 type Fetch = dyn Fn(&str, bool) -> Result<Vec<u8>> + Send + Sync;
 
 #[derive(Serialize)]
@@ -121,14 +123,26 @@ impl Target {
         for name in SOURCES {
             let mut entries = tree.tree.iter().filter(|entry| entry.path == name);
             let Some(entry) = entries.next() else {
+                sources.push(Source {
+                    name,
+                    unavailable: Some(MISSING),
+                    size: None,
+                    sha: String::new(),
+                });
                 continue;
             };
             if entries.next().is_some() || !object_id(&entry.sha) {
                 return Err(Error::Invalid);
             }
-            let unavailable = entry.r#type != "blob"
-                || !matches!(entry.mode.as_str(), "100644" | "100755")
-                || !matches!(entry.size, Some(1..=LIMIT));
+            let normal =
+                entry.r#type == "blob" && matches!(entry.mode.as_str(), "100644" | "100755");
+            let unavailable = match entry.size {
+                _ if entry.mode == "120000" => Some("A link to another file"),
+                Some(1..=LIMIT) if normal => None,
+                Some(0) if normal => Some("Empty"),
+                Some(_) if normal => Some("Larger than 64 KB"),
+                _ => Some("Not a normal file"),
+            };
             sources.push(Source {
                 name,
                 unavailable,
@@ -200,7 +214,8 @@ struct Entry {
 #[derive(Serialize)]
 struct Source {
     name: &'static str,
-    unavailable: bool,
+    #[serde(serialize_with = "crate::summary::reason")]
+    unavailable: Option<&'static str>,
     size: Option<u64>,
     #[serde(skip)]
     sha: String,
@@ -225,7 +240,7 @@ impl Review {
                     && self
                         .sources
                         .iter()
-                        .any(|s| s.name == name && !s.unavailable)
+                        .any(|s| s.name == name && s.unavailable.is_none())
             })
     }
 
@@ -240,12 +255,11 @@ impl Review {
         let mut snapshot = Snapshot::default();
         for source in &self.sources {
             let name = source.name;
+            if source.unavailable == Some(MISSING) {
+                continue;
+            }
             if !names.iter().any(|n| n == name) {
-                let reason = if source.unavailable {
-                    "unavailable"
-                } else {
-                    "not selected"
-                };
+                let reason = source.unavailable.unwrap_or("not selected");
                 snapshot.skipped.push(format!("{name}: {reason}"));
                 continue;
             }

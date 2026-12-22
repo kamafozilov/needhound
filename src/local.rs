@@ -9,7 +9,10 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use ignore::gitignore::GitignoreBuilder;
 use needhound::schedule::Rule;
-use rustix::io::Errno;
+use rustix::{
+    fs::{Access, AtFlags, accessat},
+    io::Errno,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -20,6 +23,7 @@ mod platform;
 #[cfg(test)]
 mod tests;
 
+const MISSING: &str = "Not in this folder";
 const RULES: [&str; 3] = [".git/info/exclude", ".gitignore", ".ignore"];
 const EXCLUDED: [&str; 6] = [
     ".git",
@@ -40,6 +44,8 @@ pub enum Refused {
     Library,
     Rules,
     Changing,
+    /// The change time of this file lies ahead of the clock, so a later change cannot be seen.
+    Future(&'static str),
     Unsupported,
 }
 
@@ -75,10 +81,9 @@ struct Stamp {
 impl Stamp {
     fn checked(file: &File) -> Result<Self> {
         let m = file.metadata()?;
-        ensure!(
-            m.is_file() && m.nlink() == 1 && m.len() <= LIMIT,
-            "Unsafe input"
-        );
+        ensure!(m.is_file(), Errno::INVAL);
+        ensure!(m.nlink() == 1, Errno::MLINK);
+        ensure!(m.len() <= LIMIT, Errno::FBIG);
         Ok(Self {
             device: m.dev(),
             inode: m.ino(),
@@ -106,20 +111,36 @@ struct Input {
     name: &'static str,
     #[serde(rename = "size", serialize_with = "size")]
     stamp: Option<Stamp>,
-    unavailable: bool,
+    #[serde(serialize_with = "crate::summary::reason")]
+    unavailable: Option<&'static str>,
 }
 
-fn inspect(root: &File, name: &'static str) -> Option<Input> {
-    let stamp = match platform::pin(root, name) {
-        Ok(file) => Stamp::checked(&file).ok(),
-        Err(Errno::NOENT) => return None,
-        Err(_) => None,
-    };
-    Some(Input {
+/// Looks at one name without opening the file. The system answers whether it could be opened.
+fn inspect(root: &File, name: &'static str) -> Input {
+    let stamp = platform::pin(root, name)
+        .map_err(anyhow::Error::from)
+        .and_then(|file| Stamp::checked(&file))
+        .and_then(|stamp| {
+            accessat(root, name, Access::READ_OK, AtFlags::empty())?;
+            Ok(stamp)
+        });
+    let unavailable = stamp
+        .as_ref()
+        .err()
+        .map(|error| match error.downcast_ref::<Errno>() {
+            Some(&Errno::NOENT) => MISSING,
+            Some(&(Errno::LOOP | Errno::MLINK)) => "A link to another file",
+            Some(&Errno::FBIG) => "Larger than 64 KB",
+            Some(&Errno::XDEV) => "On another disk",
+            Some(&Errno::INVAL) => "Not a normal file",
+            Some(&Errno::ACCESS) => "You have no permission to read it",
+            _ => "It cannot be opened",
+        });
+    Input {
         name,
-        unavailable: stamp.is_none(),
-        stamp,
-    })
+        stamp: stamp.ok(),
+        unavailable,
+    }
 }
 
 impl Input {
@@ -146,6 +167,16 @@ pub struct Review {
     handle: File,
     rules: Vec<Input>,
     sources: Vec<Input>,
+}
+
+#[cfg(test)]
+thread_local!(static SLOW: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) });
+
+fn clock() -> Duration {
+    #[cfg(test)]
+    return platform::clock() - SLOW.get();
+    #[cfg(not(test))]
+    platform::clock()
 }
 
 impl Review {
@@ -178,19 +209,23 @@ impl Review {
     pub fn prepare_outside(path: &Path, library: Option<&Path>) -> Result<Self> {
         let started = Instant::now();
         loop {
-            let now = platform::clock();
+            let now = clock();
             let review = Self::inspect(path, library)?;
-            let settled = review
+            let (settled, last) = review
                 .rules
                 .iter()
                 .chain(&review.sources)
-                .filter_map(|input| input.stamp.as_ref())
-                .map(Stamp::settled)
+                .filter_map(|input| Some((input.stamp.as_ref()?.settled(), input.name)))
                 .max()
                 .unwrap_or_default();
             if settled <= now {
                 return Ok(review);
             }
+            // A file that changes right now is at most two seconds ahead.
+            ensure!(
+                settled <= now + Duration::from_secs(3),
+                Refused::Future(last)
+            );
             ensure!(
                 started.elapsed() < Duration::from_secs(3),
                 Refused::Changing
@@ -211,12 +246,16 @@ impl Review {
         }
         let rules: Vec<_> = RULES
             .into_iter()
-            .filter_map(|name| inspect(&handle, name))
+            .map(|name| inspect(&handle, name))
+            .filter(|rule| rule.unavailable != Some(MISSING))
             .collect();
-        ensure!(rules.iter().all(|r| !r.unavailable), Refused::Rules);
+        ensure!(
+            rules.iter().all(|rule| rule.unavailable.is_none()),
+            Refused::Rules
+        );
         let sources = SOURCES
             .into_iter()
-            .filter_map(|name| inspect(&handle, name))
+            .map(|name| inspect(&handle, name))
             .collect();
         Ok(Self {
             root,
@@ -246,7 +285,7 @@ impl Review {
                     && self
                         .sources
                         .iter()
-                        .any(|s| s.name == name && !s.unavailable)
+                        .any(|s| s.name == name && s.unavailable.is_none())
             })
     }
 
@@ -292,21 +331,28 @@ impl Review {
                 "Ignore policy changed"
             );
             rules.push(rule);
-            let text = str::from_utf8(&bytes)?.trim_start_matches('\u{feff}');
-            ensure!(!text.contains('\0'), "Invalid ignore rules");
-            for line in text.lines() {
+            let text = str::from_utf8(&bytes).map_err(|_| Refused::Rules)?;
+            ensure!(!text.contains('\0'), Refused::Rules);
+            for line in text.trim_start_matches('\u{feff}').lines() {
                 if !line.starts_with('!') {
-                    ignored.case_insensitive(false)?.add_line(None, line)?;
-                    ignored.case_insensitive(true)?.add_line(None, line)?;
+                    for folded in [false, true] {
+                        ignored
+                            .case_insensitive(folded)?
+                            .add_line(None, line)
+                            .map_err(|_| Refused::Rules)?;
+                    }
                 }
             }
         }
-        let ignored = ignored.build()?;
+        let ignored = ignored.build().map_err(|_| Refused::Rules)?;
         let mut snapshot = Snapshot::default();
         for source in &self.sources {
             let name = source.name;
-            let reason = if source.unavailable {
-                "unsafe or over 64 KiB"
+            if source.unavailable == Some(MISSING) {
+                continue;
+            }
+            let reason = if let Some(reason) = source.unavailable {
+                reason
             } else if !names.iter().any(|n| n == name) {
                 "not selected"
             } else if ignored.matched(name, false).is_ignore() {
