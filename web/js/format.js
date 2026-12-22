@@ -58,4 +58,4 @@ export const brief = (text, limit) => {
 }
 
 export const every = hours => ({ 6: 'Every 6 hours', 24: 'Every 24 hours', 168: 'Every 7 days' })[hours] ?? `Every ${hours} hours`
-export const TYPES = { feature: 'Feature', improvement: 'Improvement', technology: 'Technology' }
+export const KIND_NAMES = { feature: 'Feature', improvement: 'Improvement', technology: 'Technology', new: 'New project' }

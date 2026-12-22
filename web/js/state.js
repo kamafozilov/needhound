@@ -2,8 +2,8 @@
 import { get } from './api.js'
 import { setClock } from './format.js'
 
-const PATHS = { state: '/state', library: '/library', projects: '/projects', schedule: '/public/schedule' }
-export const store = { state: null, library: null, projects: null, schedule: null }
+const PATHS = { state: '/state', library: '/library', projects: '/projects', schedule: '/public/schedule', agents: '/agents' }
+export const store = { state: null, library: null, projects: null, schedule: null, agents: null }
 export const changes = new EventTarget()
 const seen = {}
 

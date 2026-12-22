@@ -1,5 +1,5 @@
 // Turns the API's records into the one shape that views draw.
-import { brief, NEED_LINE, GAP_LINE } from './format.js'
+import { brief, NEED_LINE, GAP_LINE, KIND_NAMES } from './format.js'
 
 const FILE = id => id.split('#')[0]
 export const decision = history => !history?.length ? 'active' : ({ saved: 'saved', dismissed: 'dismissed', implemented: 'implemented' })[history[0].state] ?? 'active'
@@ -27,9 +27,22 @@ export const idea = (raw, projects = []) => {
     evidence: reports.map(report => ({ id: report.id, kind: raw.example ? 'report' : raw.github ? 'repo' : 'file', label: report.heading || FILE(report.id), where: raw.example ? `GitHub issue, ${report.id}` : FILE(report.id), text: report.text, url: report.url })) }
 }
 export const sources = item => { const many = item.evidence.length, word = item.evidence[0]?.kind === 'report' ? 'public report' : 'note'; return `${many} ${word}${many === 1 ? '' : 's'}` }
-export const kindOf = item => ({ feature: 'Feature', improvement: 'Improvement', technology: 'Technology', new: 'New project' })[item.type]
+export const kindOf = item => KIND_NAMES[item.type]
 // Two parts for the line under a title: the type, then who has the problem. Never a guess.
 export const forWhom = item => !item.type && !item.audience ? [null, 'Type and audience not recorded'] : [kindOf(item) ?? 'Type not recorded', item.audience || 'Audience not recorded']
 // Home shows active and saved ideas whose gap is still open, newest meaningful update first.
 export const open = items => items.filter(item => !item.resolved && (item.decision === 'active' || item.decision === 'saved')).sort((a, b) => a.updated < b.updated ? 1 : -1)
+export const waits = item => !item.resolved && item.decision === 'active'
+export const gone = item => item.resolved || item.decision === 'dismissed' || item.decision === 'implemented'
+// The numbers in the sidebar, straight from the records, because they are drawn often.
+export const tally = (raws = []) => {
+  const found = { decide: 0, projects: {} }
+  for (const raw of raws) {
+    const state = decision(raw.history)
+    if (raw.checks?.[0]?.source || (state !== 'active' && state !== 'saved')) continue
+    if (state === 'active') found.decide++
+    if (raw.project_id) found.projects[raw.project_id] = (found.projects[raw.project_id] ?? 0) + 1
+  }
+  return found
+}
 export const DECIDED = { save: 'Saved', unsave: 'Removed from Saved', dismiss: 'Dismissed', implement: 'Marked as implemented', restore: 'Restored', undo: 'Undone' }

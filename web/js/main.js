@@ -1,15 +1,16 @@
 // Start, addresses, keyboard and focus. Each view exports { title, section, load, render, leave }.
-import { h, put, button, go as goButton, link, icon, badge, waiting, notice, quietNotice, focus, say, copy, command, MAC } from './ui.js'
+import { h, put, button, icon, go as goButton, page, waiting, notice, quietNotice, say, copy, command } from './ui.js'
 import { hound } from './icons.js'
+import * as side from './side.js'
 import { route, match, here, onMove, go } from './router.js'
 import { trouble, answers } from './api.js'
-import { store, changes, refresh, poll } from './state.js'
+import { store, changes, refresh, need, poll } from './state.js'
 import { left, now, count } from './format.js'
 import { recent } from './draft.js'
 import * as home from './views/home.js'
 import * as idea from './views/idea.js'
 import * as updates from './views/updates.js'
-import * as library from './views/library.js'
+import * as ideas from './views/ideas.js'
 import * as projects from './views/projects.js'
 import * as project from './views/project.js'
 import * as add from './views/add.js'
@@ -27,9 +28,8 @@ import { search } from './views/search.js'
 
 for (const [pattern, view] of [
   ['/', home], ['/welcome', welcome], ['/example', example],
-  ['/ideas/{id}', idea], ['/ideas/{id}/{page}', idea],
+  ['/ideas', ideas], ['/library/{tab}', ideas], ['/ideas/{id}', idea], ['/ideas/{id}/{page}', idea],
   ['/updates', updates], ['/updates/{snapshot}', updates],
-  ['/library/{tab}', library],
   ['/projects', projects], ['/projects/{id}', project], ['/projects/{id}/results/{reference}', project], ['/projects/{id}/manage', manage],
   ['/add', add], ['/add/{source}', add],
   ['/discover', discover], ['/discover/{topic}', discover], ['/discover/{topic}/{reference}', check],
@@ -37,50 +37,27 @@ for (const [pattern, view] of [
   ['/runs/new', run], ['/runs/{id}', run],
   ['/activity', activity], ['/settings', settings], ['/settings/agents', agents], ['/settings/{page}', settings]
 ]) route(pattern, view)
-const OLD = { '/github': '/add/github', '/folder': '/add/folder', '/library': '/library/saved' }
+const OLD = { '/github': '/add/github', '/folder': '/add/folder', '/library': '/library/saved', '/?for=projects': '/ideas?source=projects', '/?for=new': '/ideas?source=reports' }
 
 const marks = new Map()
 let lastRun = null
-const main = document.getElementById('main'), top = document.getElementById('top')
-let view, ctx, shown, turn = 0, menu = false
-
-// The header is the same on every screen: places, what waits there, an open run, search and settings.
-const steady = text => h('span.steady', h('span', text), h('span', { 'aria-hidden': 'true' }, text))
-const drawTop = () => {
-  const { state, projects: linked } = store, section = typeof view?.section === 'function' ? view.section(shown) : view?.section, waits = state?.counts.updates ?? 0, pending = state?.counts.pending ?? 0
-  const keep = top.contains(document.activeElement) && document.activeElement.dataset.keep
-  const tab = (name, href, key, extra) => h('a.tab', { href, 'aria-current': section === key ? 'page' : null, 'data-keep': `top-${key}` }, steady(name), extra)
-  const many = (total, text) => total > 0 && [h('span.dotnum', { 'aria-hidden': 'true' }, String(total)), h('span.sr', `, ${text}`)]
-  const open = () => { menu = !menu; drawTop(); if (menu) top.querySelector('.menu a')?.focus() }
-  const list = menu && h('div.menu', { id: 'project-menu' }, (linked ?? []).map(item => h('a', { href: `/projects/${item.id}` }, badge({ mark: item.mark, off: item.state === 'disconnected' }), h('span.clip', item.name), h('span.push-end', item.ideas ? count(item.ideas, 'idea') : 'No ideas'))), linked?.length ? h('hr') : null, h('a', { href: '/projects' }, icon('folder'), 'All projects'), h('a', { href: '/add' }, icon('plus'), 'Add a project'))
-  const active = state?.run && !state.run.ended && state.run, agent = { claude: 'Claude Code', codex: 'Codex', other: 'Agent' }[active?.agent]
-  put(top, h('a.brand', { href: '/', 'aria-label': 'NeedHound, Home', 'data-keep': 'brand' }, hound(), h('span', 'NeedHound')),
-    h('nav', { 'aria-label': 'Main' }, h('ul',
-      h('li', tab('Home', '/', 'home', many(waits, count(waits, 'result') + ' to compare'))),
-      h('li', tab('Projects', '/projects', 'projects'), h('button.btn.slim.icon.more', { type: 'button', 'aria-label': 'Go to a project', title: 'Go to a project', 'aria-expanded': String(menu), 'aria-controls': 'project-menu', 'data-keep': 'top-more', onclick: open }, icon('more', 16)), list),
-      h('li', tab('Discover', '/discover', 'discover')),
-      h('li', tab('Library', '/library/saved', 'library')),
-      h('li', tab('Schedule', '/schedule', 'schedule', [state?.runner.active && [h('span.live', { title: 'Schedules are running' }), h('span.sr', ', running')], many(pending, count(pending, 'read') + ' to review')])),
-      h('li', tab('Activity', '/activity', 'activity')))),
-    h('div.push',
-      active && h('a.run-pill', { href: `/runs/${active.id}`, 'data-keep': 'top-run' }, icon('terminal', 18), h('span.who', active.state === 'working' ? `${agent} is working` : `Waiting for ${agent}`), h('span.nums', { 'data-until': active.expires, 'aria-label': 'Time left' }, left(active.expires - now()))),
-      h('button.finder', { type: 'button', onclick: () => search(ctx), 'aria-keyshortcuts': 'Control+K Meta+K', 'data-keep': 'top-search' }, icon('search', 18), h('span', 'Search'), h('kbd', { 'aria-hidden': 'true' }, MAC ? '⌘ K' : 'Ctrl K')),
-      h('a.btn.icon', { href: '/settings', 'aria-label': 'Settings', title: 'Settings', 'aria-current': section === 'settings' ? 'page' : null, 'data-keep': 'top-settings' }, icon('settings', 22))))
-  if (keep) [...top.querySelectorAll('[data-keep]')].find(node => node.dataset.keep === keep)?.focus()
-}
-const shut = () => { if (menu) { menu = false; drawTop() } }
-document.addEventListener('click', event => { if (menu && !event.target.closest('.menu, .more')) shut() })
-changes.addEventListener('state', () => { document.documentElement.dataset.theme = store.state.settings.theme; lastRun = store.state.run?.id ?? lastRun; drawTop(); poll() })
+const main = document.getElementById('main')
+let view, ctx, shown, turn = 0
+const drawSide = () => side.draw({ section: typeof view?.section === 'function' ? view.section(shown) : view?.section, place: view?.place?.(shown), search: () => search(ctx) })
+changes.addEventListener('state', () => { document.documentElement.dataset.theme = store.state.settings.theme; lastRun = store.state.run?.id ?? lastRun; drawSide(); poll() })
 changes.addEventListener('version', async event => {
   const result = store.state.run === null && lastRun && store.state.last_run
   if (ctx?.changed) await ctx.changed(event.detail)
   if (result && result.id === lastRun && result.result && !here().pathname.startsWith('/runs/')) notice(arrived(result), { action: ['Show', () => go(`/runs/${result.id}`)] })
   lastRun = store.state.run?.id ?? null
+  try { await need('library', 'projects', 'agents') } catch {}
+  drawSide()
 })
 const arrived = run => `${{ claude: 'Claude Code', codex: 'Codex' }[run.agent] ?? 'Your agent'} returned ${run.result.kind === 'ideas' ? count(run.result.ideas.length, 'idea') : 'a result'} for ${run.target.name}.`
 
 // Times that count down are changed in place, once a second.
-setInterval(() => { for (const node of document.querySelectorAll('[data-until]')) { const text = left(Number(node.dataset.until) - now()); if (node.textContent !== text) { node.textContent = text; if (text === '0:00') changes.dispatchEvent(new Event('expired')) } } }, 500)
+setInterval(() => { for (const node of document.querySelectorAll('[data-until]')) { const text = left(Number(node.dataset.until) - now()); if (node.textContent !== text) { node.textContent = text; if (text === '0:00') changes.dispatchEvent(new Event('expired')) } }
+  for (const node of document.querySelectorAll('[data-ends]')) node.style.width = `${Math.max(0, Math.min(1, (Number(node.dataset.ends) - now()) / Number(node.dataset.whole))) * 100}%` }, 500)
 
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.still === 'yes'
 let motion
@@ -91,20 +68,21 @@ const swap = (paint, moves) => {
   motion.ready.catch(() => {}); motion.finished.catch(() => {})
   return motion.updateCallbackDone
 }
-const lost = what => ({ section: '', title: () => 'Not found', render: () => h('div.plain', h('div.empty', h('p.sign.is-off', 'The trail ends here'), h('h1', what ? `This ${what} is not in your library` : 'There is nothing at this address'), h('p.lead', what ? `It was removed, or the address is wrong. Removed records cannot be restored.` : 'Check the address, or start again from Home.'), h('div.row-btns', goButton('Go to Home', '/', { kind: 'main' }), what === 'project' && goButton('All projects', '/projects'), what === 'topic' && goButton('Discover', '/discover')))) })
-const later = error => ({ section: view?.section, title: () => 'Not ready yet', render: () => h('div.plain', h('div.empty', h('p.sign.is-off', 'Not ready yet'), h('h1', 'This screen is not connected yet'), h('p.lead', error.message), h('div.row-btns', goButton('Go to Home', '/', { kind: 'main' })))) })
-const broken = (error, again) => error.code === 'not_built' ? later(error) : ({ section: view?.section, title: () => 'Could not open', render: () => h('div.plain', h('div.empty', h('h1', 'This screen could not open'), say(error.message, { kind: 'alert', title: error.code === 'disk_full' ? 'Your disk is full' : null }), h('p.soft', 'Nothing was changed. The library is in ', h('span.mono', '~/.needhound'), '. The terminal where you started NeedHound may show more.'), h('div.row-btns', button('Try again', again, { kind: 'main' })))) })
+const alone = (glyph, title, text, ...actions) => page({ title, kind: 'is-alone' }, h('div.card', h('div.empty', h('span.empty-mark', icon(glyph, 20)), text, h('div.row-btns', actions))))
+const lost = what => ({ section: '', title: () => 'Not found', render: () => alone('search', what ? `This ${what} is not in your library` : 'There is nothing at this address', h('p', what ? 'It was removed, or the address is wrong. Removed records cannot be restored.' : 'Check the address, or start again from Home.'), goButton('Go to Home', '/', { kind: 'main' }), what === 'project' && goButton('All projects', '/projects'), what === 'topic' && goButton('Discover', '/discover')) })
+const later = error => ({ section: view?.section, title: () => 'Not ready yet', render: () => alone('clock', 'This screen is not connected yet', h('p', error.message), goButton('Go to Home', '/', { kind: 'main' })) })
+const broken = (error, again) => error.code === 'not_built' ? later(error) : ({ section: view?.section, title: () => 'Could not open', render: () => alone('alert', 'This screen could not open', [say(error.message, { kind: 'alert', title: error.code === 'disk_full' ? 'Your disk is full' : null }), h('p', 'Nothing was changed. The library is in ', h('span.mono', '~/.needhound'), '. The terminal where you started NeedHound may show more.')], button('Try again', again, { kind: 'main' })) })
 
 export const move = async (detail = {}) => {
-  const id = ++turn, address = here(), old = OLD[address.pathname]
+  const id = ++turn, address = here(), old = OLD[address.pathname] ?? OLD[address.pathname + address.search]
   if (old) return go(old, { replace: true })
   const found = match(address.pathname)
-  shut()
+  side.fold()
   if (ctx?.address && main.contains(document.activeElement)) marks.set(ctx.address, document.activeElement.dataset.keep)
   view?.leave?.(ctx); document.querySelectorAll('dialog').forEach(node => node.shut?.())
   if (!detail.stay) quietNotice()
   const next = { address: address.pathname + address.search, params: found?.params ?? {}, query: address.searchParams, back: detail.back, root: main, go, changed: null, keys: {}, focus: null, active: () => id === turn, reload: options => move({ stay: true, ...options }) }
-  const wait = setTimeout(() => { if (id === turn) put(main, h('div.plain', waiting('Opening'))) }, 150)
+  const wait = setTimeout(() => { if (id === turn) put(main, h('div.page', h('div.page-body', waiting('Opening')))) }, 150)
   let screen = found?.view ?? lost(), data
   try {
     if (!store.state) await refresh('state', 'projects')
@@ -127,14 +105,15 @@ export const move = async (detail = {}) => {
     const name = screen.title(data)
     document.title = `${name}, NeedHound`
     if (found && address.pathname !== '/' && !address.pathname.startsWith('/runs/new') && screen === found.view) { const old = recent.findIndex(one => one.href === next.address); if (old >= 0) recent.splice(old, 1); recent.unshift({ name, href: next.address }); recent.length = Math.min(recent.length, 12) }
-    drawTop()
+    drawSide()
     if (!detail.back) scrollTo(0, 0)
     const mark = detail.back && [...main.querySelectorAll('[data-keep]')].find(node => node.dataset.keep === marks.get(next.address))
     if (next.focus) next.focus()
     else if (mark) { mark.focus({ preventScroll: true }); mark.scrollIntoView({ block: 'center' }) }
     else if (!detail.first && !detail.hold) { const title = main.querySelector('h1'); if (title) { title.tabIndex = -1; title.focus({ preventScroll: true }) } }
-  }, before && before !== screen && (before.section === 'home' && screen.section === 'home'))
+  }, before && before !== screen && ['home', 'ideas'].includes(before.section) && screen.section === 'ideas')
   main.dataset.ready = String(id)
+  if (!store.library || !store.agents) side.fill()
 }
 onMove(move)
 
@@ -152,7 +131,7 @@ addEventListener('keydown', event => { if (event.repeat && event.key === 'Enter'
 
 // A click anywhere in an idea row opens the idea, unless it was on another control or it selected text.
 document.addEventListener('click', event => {
-  const row = event.target.closest?.('.row, .library .entry'), title = row?.querySelector('.row-title:not(.is-flat), .entry-title')
+  const row = event.target.closest?.('.row'), title = row?.querySelector('.row-title')
   if (!title || event.defaultPrevented || event.target.closest('a, button') || String(getSelection())) return
   const { ctrlKey, metaKey, shiftKey } = event
   title.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey, metaKey, shiftKey }))
@@ -161,7 +140,7 @@ document.addEventListener('click', event => {
 document.addEventListener('keydown', event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); return search(ctx) }
   if (event.key === 'Escape') {
-    if (menu) { shut(); top.querySelector('.more').focus(); return }
+    if (side.fold()) return
     if (!document.querySelector('dialog[open]') && !event.target.closest?.('input, textarea')) ctx?.keys?.Escape?.()
   }
 })
@@ -182,8 +161,8 @@ const over = (title, ...parts) => {
 }
 let quiet = false
 trouble.addEventListener('quit', () => {
-  quiet = true; quietNotice(); put(top); top.hidden = true; document.title = 'NeedHound has stopped'
-  put(main, h('div.plain.empty.stopped', hound(), h('h1', { tabindex: -1 }, 'NeedHound has stopped'), h('p.lead', 'You can close this tab. To open it again, run this in a terminal:'), command('needhound')))
+  quiet = true; quietNotice(); side.away(); document.title = 'NeedHound has stopped'
+  put(main, h('div.empty.stopped', h('span.brand-mark', hound(26)), h('h1', { tabindex: -1 }, 'NeedHound has stopped'), h('p', 'You can close this tab. To open it again, run this in a terminal:'), command('needhound')))
   main.querySelector('h1').focus()
 })
 trouble.addEventListener('lost', () => {

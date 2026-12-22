@@ -1,4 +1,4 @@
-.page-name { font-size: var(--t6); line-height: 1.15; font-weight: 700; letter-spacing: -.01em; }
+.page-name { font-size: var(--t5); line-height: 1.15; font-weight: 600; letter-spacing: -.01em; }
 .split > .wide > h1, .split > .wide > .head h1 { font-size: var(--t5); }
 .split > .wide > h1 { margin-bottom: var(--s4); padding-top: 6px; }
 .split > .wide > .head { margin-bottom: var(--s2); }
