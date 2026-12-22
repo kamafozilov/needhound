@@ -11,8 +11,8 @@ use crate::github;
 
 pub(super) mod folder;
 
-struct Repositories {
-    app: Arc<App>,
+#[derive(Default)]
+pub(super) struct Desk {
     reviews: Approvals<Step>,
     busy: Mutex<()>,
 }
@@ -29,11 +29,7 @@ pub(super) fn routes(app: &Arc<App>) -> Router {
             put(select_repository).post(check).delete(cancel),
         )
         .route("/public/github/files", post(files))
-        .with_state(Arc::new(Repositories {
-            app: app.clone(),
-            reviews: Approvals::new(),
-            busy: Mutex::default(),
-        }))
+        .with_state(app.clone())
 }
 
 #[derive(Deserialize)]
@@ -59,10 +55,15 @@ struct Selection {
 }
 
 async fn select_repository(
-    State(desk): State<Arc<Repositories>>,
+    State(app): State<Arc<App>>,
     Input(choice): Input<Choice>,
 ) -> ApiResult<Json<Value>> {
-    let target = (desk.app.select)(&choice.repository).map_err(|_| {
+    offer(&app, &choice.repository)
+}
+
+pub(super) fn offer(app: &App, name: &str) -> ApiResult<Json<Value>> {
+    let desk = &app.repositories;
+    let target = (app.select)(name).map_err(|_| {
         invalid(
             "repository",
             "Use owner/repo or a link such as https://github.com/owner/repo.",
@@ -77,18 +78,19 @@ async fn select_repository(
 }
 
 async fn cancel(
-    State(desk): State<Arc<Repositories>>,
+    State(app): State<Arc<App>>,
     Input(choice): Input<Approval>,
 ) -> ApiResult<StatusCode> {
-    desk.reviews.take(&choice.nonce)?;
+    app.repositories.reviews.take(&choice.nonce)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn check(
-    State(desk): State<Arc<Repositories>>,
+    State(app): State<Arc<App>>,
     Input(choice): Input<Approval>,
 ) -> ApiResult<Json<Value>> {
     blocking(move || {
+        let desk = &app.repositories;
         let _busy = desk.busy.try_lock().map_err(|_| BUSY)?;
         let Step::Metadata(target) = desk.reviews.take(&choice.nonce)? else {
             return Err(STALE);
@@ -96,16 +98,15 @@ async fn check(
         if target.repository != choice.repository {
             return Err(STALE);
         }
-        let began = desk.app.now();
-        let remote = match target.check() {
-            Ok(remote) => remote,
-            Err(error) => {
-                let error = error.into();
-                read::record_failure(&desk.app, &choice.repository, &error, began)?;
-                return Err(error);
-            }
-        };
-        let db = lock(&desk.app.store);
+        let began = app.now();
+        let result = target.check().map_err(Error::from);
+        let db = lock(&app.store);
+        if let Err(error) = &result
+            && let Some(id) = db.linked_repository(&choice.repository)?
+        {
+            read::unreachable(&app, &db, &id, error, began)?;
+        }
+        let remote = result?;
         let version = db.github_version(remote.github.repository_id)?;
         let mut view = serde_json::to_value(&remote).map_err(|_| LOCAL)?;
         let name = remote.github.repository.clone();
@@ -127,10 +128,11 @@ async fn check(
 }
 
 async fn files(
-    State(desk): State<Arc<Repositories>>,
+    State(app): State<Arc<App>>,
     Input(choice): Input<Selection>,
 ) -> ApiResult<Json<Value>> {
     blocking(move || {
+        let desk = &app.repositories;
         let _busy = desk.busy.try_lock().map_err(|_| BUSY)?;
         let Step::Files(review, version) = desk.reviews.take(&choice.nonce)? else {
             return Err(STALE);
@@ -141,7 +143,7 @@ async fn files(
         if choice.repository != remote.github.repository || choice.commit != remote.github.commit {
             return Err(STALE);
         }
-        read::read(&desk.app, &review, &choice.files, &version)
+        read::read(&app, &review, &choice.files, &version)
     })
     .await
 }

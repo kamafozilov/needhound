@@ -117,21 +117,11 @@ pub(super) const SHARING_BLOCKED: Error = error(
     "sharing_blocked",
     "Sharing is turned off in Settings.",
 );
-const DISK_FULL: Error = error(
+pub(super) const DISK_FULL: Error = error(
     StatusCode::INTERNAL_SERVER_ERROR,
     "disk_full",
     "Your disk is full. Nothing was saved.",
 );
-const NOT_BUILT: Error = error(
-    StatusCode::NOT_IMPLEMENTED,
-    "not_built",
-    "This part of NeedHound is not built yet.",
-);
-
-pub(super) async fn not_built() -> Error {
-    NOT_BUILT
-}
-
 pub(super) async fn no_method() -> Error {
     NO_METHOD
 }
@@ -160,9 +150,9 @@ impl Error {
         }
     }
 
-    pub(super) fn because(self, message: &'static str) -> Self {
+    pub(super) fn because(self, message: impl Into<Cow<'static, str>>) -> Self {
         Self {
-            message: Cow::Borrowed(message),
+            message: message.into(),
             ..self
         }
     }

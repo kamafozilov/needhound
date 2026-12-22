@@ -167,6 +167,8 @@ fn another_version_is_named() -> Result<()> {
     let server = thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         socket.write_all(b"NHA0").unwrap();
+        // Like a real one, it waits for an answer. macOS refuses to set up a socket whose other end has closed.
+        let _ = io::Read::read_to_end(&mut socket, &mut Vec::new());
     });
     assert_eq!(open(dir.path()).err().unwrap(), "other version");
     server.join().unwrap();

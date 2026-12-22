@@ -161,6 +161,7 @@ def keyboard(page, url):
     page.keyboard.press("Tab")
     expect(page.get_by_role("link", name="Skip to content")).to_be_focused()
     page.keyboard.press("Enter")
+    page.wait_for_timeout(500)
     expect(page.locator("#main")).to_be_focused()
 
 

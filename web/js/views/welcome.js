@@ -6,8 +6,9 @@ import { river } from './home.js'
 export const section = 'home'
 export const title = () => 'Welcome'
 export const load = async () => { await need('library', 'projects'); return {} }
-// Leaving this page in any way marks it as seen. Home then shows its own empty state.
-export const leave = () => { if (store.state?.welcome) { store.state.welcome = false; prepare('/settings', { welcome: false }).catch(() => {}) } }
+// Leaving this page in any way marks it as seen. Home then shows its own empty state, also before the mark is saved.
+export let left = false
+export const leave = () => { left = true; if (store.state?.welcome) { store.state.welcome = false; prepare('/settings', { welcome: false }).catch(() => {}) } }
 export const render = () => {
   const way = (tone, glyph, name, text, href) => h('li', { class: tone }, h('a.way-in', { href, 'data-keep': href }, h('span.way-mark', icon(glyph, 26)), h('span', h('span.way-name', name), h('span.soft', text)), h('span.way-line', { 'aria-hidden': 'true' })), h('span.stones', { 'aria-hidden': 'true' }))
   const fact = (glyph, title, text) => h('li', icon(glyph, 22), h('p', h('span.strong', title), ' ', h('span.soft', text)))

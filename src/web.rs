@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Request, State},
@@ -72,6 +72,8 @@ struct App {
     reads: read::Reads,
     runs: runs::Runs,
     schedules: schedules::Schedules,
+    folders: browsing::folder::Desk,
+    repositories: browsing::Desk,
     select: Box<Selector>,
     fetch: Box<Fetch>,
     picker: browsing::folder::Picker,
@@ -123,7 +125,7 @@ const PAGES: [&str; 32] = [
     "/settings/about",
 ];
 
-pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Router, Arc<Live>)> {
+fn start(port: u16, library: Library, outside: Outside) -> Result<Arc<App>> {
     let app = Arc::new(App {
         port,
         session: approvals::random().map_err(|_| anyhow::anyhow!("No random numbers"))?,
@@ -133,13 +135,28 @@ pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Rou
         reads: read::Reads::default(),
         runs: runs::Runs::new(),
         schedules: schedules::Schedules::new(),
+        folders: browsing::folder::Desk::default(),
+        repositories: browsing::Desk::default(),
         select: outside.select,
         fetch: outside.fetch,
         picker: outside.picker,
         clock: outside.clock,
     });
-    lock(&app.store).recover(app.now())?;
+    {
+        let db = lock(&app.store);
+        db.recover(app.now())?;
+        db.sweep_locks()?;
+    }
     runs::start(&app)?;
+    Ok(app)
+}
+
+pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Router, Arc<Live>)> {
+    let app = start(port, library, outside)?;
+    Ok((router(&app), app.live.clone()))
+}
+
+fn router(app: &Arc<App>) -> Router {
     let api = [
         activity::routes,
         agents::routes,
@@ -156,7 +173,7 @@ pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Rou
         state::routes,
     ]
     .iter()
-    .fold(Router::new(), |api, routes| api.merge(routes(&app)))
+    .fold(Router::new(), |api, routes| api.merge(routes(app)))
     .fallback(error::not_found)
     .method_not_allowed_fallback(error::no_method)
     .layer(DefaultBodyLimit::max(1024))
@@ -170,11 +187,9 @@ pub(crate) fn open(port: u16, library: Library, outside: Outside) -> Result<(Rou
         .route("/assets/{*path}", get(assets::file))
         .fallback(async |app| (StatusCode::NOT_FOUND, shell(app).await))
         .with_state(app.clone());
-    let live = app.live.clone();
-    let router = pages
+    pages
         .nest("/api", api)
-        .layer(middleware::from_fn_with_state(app, guard));
-    Ok((router, live))
+        .layer(middleware::from_fn_with_state(app.clone(), guard))
 }
 
 async fn shell(State(app): State<Arc<App>>) -> Html<String> {
@@ -240,14 +255,24 @@ pub(crate) fn private_directory(directory: &std::path::Path) -> Result<()> {
     anyhow::ensure!(directory.is_absolute(), "Expected an absolute library path");
     match std::fs::DirBuilder::new().mode(0o700).create(directory) {
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => (),
-        result => result?,
+        result => result.context("cannot create ~/.needhound")?,
     }
     let metadata = std::fs::symlink_metadata(directory)?;
     anyhow::ensure!(
-        metadata.is_dir()
-            && metadata.mode() & 0o077 == 0
-            && metadata.uid() == rustix::process::geteuid().as_raw(),
-        "Library directory must be private and belong to this user"
+        !metadata.is_symlink(),
+        "~/.needhound is a link. NeedHound uses only a real folder. Nothing was read."
+    );
+    anyhow::ensure!(
+        metadata.is_dir(),
+        "~/.needhound is not a folder. Move it away, then try again. Nothing was read."
+    );
+    anyhow::ensure!(
+        metadata.uid() == rustix::process::geteuid().as_raw(),
+        "~/.needhound belongs to another user. Nothing was read."
+    );
+    anyhow::ensure!(
+        metadata.mode() & 0o077 == 0,
+        "Other users can open ~/.needhound. Run chmod 700 ~/.needhound, then try again. Nothing was read."
     );
     Ok(())
 }
@@ -259,11 +284,11 @@ pub(crate) fn private_library(directory: &std::path::Path) -> Result<Library> {
         Ok(metadata) => {
             anyhow::ensure!(
                 metadata.uid() == rustix::process::geteuid().as_raw(),
-                "Library must belong to this user"
+                "~/.needhound/needhound.sqlite3 belongs to another user. Nothing was read."
             );
             anyhow::ensure!(
                 metadata.is_file() && metadata.nlink() == 1,
-                "Library cannot be a link"
+                "~/.needhound/needhound.sqlite3 is a link. NeedHound uses only a real file. Nothing was read."
             );
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => (),

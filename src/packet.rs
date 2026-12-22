@@ -84,6 +84,14 @@ pub enum Agent {
 }
 
 impl Agent {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Other => "other",
+        }
+    }
+
     /// The name that the program gives itself. Any other program is `Other`.
     pub fn client(self) -> Option<&'static str> {
         match self {

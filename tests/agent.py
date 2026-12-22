@@ -228,7 +228,7 @@ def a_crash(app, preview):
         read_at = app.run(run)["read_at"]
         os.kill(worker(app.home), signal.SIGKILL)
         os.chdir("/")
-        until("stopped", lambda: "stopped" in app.cli("status"))
+        until("stopped", lambda: "not running" in app.cli("status"))
         result = {"kind": "insufficient_evidence", "reason": "Short"}
         refused(agent.submit(review, result), "NeedHound is not running.")
         app.start()

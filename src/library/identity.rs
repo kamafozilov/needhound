@@ -153,6 +153,7 @@ struct Snapshot {
     revision: i64,
     sequence: i64,
     date: String,
+    texts: [(&'static str, String); 3],
     facts: BTreeMap<String, Fact>,
     checked: Vec<Option<i64>>,
 }
@@ -187,47 +188,64 @@ fn editions(db: &Connection, id: &str, pending: Option<&str>) -> Result<Vec<Snap
     let mut rows = stmt.query(params![id, pending])?;
     let mut snapshots = Vec::new();
     while let Some(row) = rows.next()? {
-        let (facts, checked) = if let Some(data) = row.get::<_, Option<String>>(4)? {
-            let facts = serde_json::from_str::<Recommendation>(&data)?
-                .reports
-                .into_iter()
-                .map(|r| {
-                    (
-                        r.id,
-                        Fact {
-                            text: r.text,
-                            digest: None,
-                        },
-                    )
-                })
-                .collect();
-            (facts, vec![row.get(7)?])
-        } else {
-            let facts = serde_json::from_str::<discover::Reviewed>(&row.get::<_, String>(5)?)?
-                .cited(serde_json::from_str(&row.get::<_, String>(6)?)?)?
-                .into_iter()
-                .map(|r| {
-                    let text = if r.excerpt.is_empty() {
-                        r.title
-                    } else {
-                        r.excerpt
-                    };
-                    (
-                        r.id,
-                        Fact {
-                            text,
-                            digest: Some(r.digest),
-                        },
-                    )
-                })
-                .collect();
-            (facts, vec![row.get(8)?, row.get(9)?])
-        };
+        let (title, proposal, gap, facts, checked) =
+            if let Some(data) = row.get::<_, Option<String>>(4)? {
+                let Recommendation {
+                    summary, reports, ..
+                } = serde_json::from_str(&data)?;
+                let facts = reports
+                    .into_iter()
+                    .map(|r| {
+                        (
+                            r.id,
+                            Fact {
+                                text: r.text,
+                                digest: None,
+                            },
+                        )
+                    })
+                    .collect();
+                (
+                    summary.title,
+                    summary.proposal,
+                    summary.gap,
+                    facts,
+                    vec![row.get(7)?],
+                )
+            } else {
+                let candidate = discover::Candidate::read(&row.get::<_, String>(6)?)?;
+                let facts = serde_json::from_str::<discover::Reviewed>(&row.get::<_, String>(5)?)?
+                    .cited(&candidate)
+                    .into_iter()
+                    .map(|r| {
+                        let text = if r.excerpt.is_empty() {
+                            r.title
+                        } else {
+                            r.excerpt
+                        };
+                        (
+                            r.id,
+                            Fact {
+                                text,
+                                digest: Some(r.digest),
+                            },
+                        )
+                    })
+                    .collect();
+                (
+                    candidate.title,
+                    candidate.proposal,
+                    candidate.gap,
+                    facts,
+                    vec![row.get(8)?, row.get(9)?],
+                )
+            };
         snapshots.push(Snapshot {
             id: row.get(0)?,
             revision: row.get::<_, Option<i64>>(1)?.unwrap_or_default(),
             sequence: row.get(2)?,
             date: row.get(3)?,
+            texts: [("Title", title), ("Proposal", proposal), ("Gap", gap)],
             facts,
             checked,
         });
@@ -261,6 +279,11 @@ fn difference(previous: &[Snapshot], next: &Snapshot) -> Difference {
     for (id, fact) in &last.facts {
         if !next.facts.contains_key(id) {
             changes.push(json!({"id":id, "before":fact.text}));
+        }
+    }
+    for ((name, before), (_, after)) in last.texts.iter().zip(&next.texts) {
+        if before != after {
+            changes.push(json!({"id":name, "before":before, "after":after, "repeated":false}));
         }
     }
     let fresh = next

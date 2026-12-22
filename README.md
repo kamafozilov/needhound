@@ -4,7 +4,7 @@
 
 NeedHound is a local-first assistant for developers. Each idea should show who has the problem, the evidence, the closest existing solution and the gap it leaves. The goal is a direction worth exploring, not a build plan.
 
-> **This branch is being rebuilt.** All of NeedHound now lives in one web app behind the bare `needhound` command. The activity log, the example, removing a project and agent setup are drawn but not connected yet. Those screens say so. Agent runs work, but until agent setup is connected, the browser offers them only for **Other** agents that you connect yourself with `needhound mcp`.
+> **This branch is being rebuilt.** All of NeedHound now lives in one web app behind the bare `needhound` command.
 
 ## Open NeedHound
 
@@ -14,7 +14,7 @@ NeedHound runs on Linux and macOS. The Linux version has a [local package](docs/
 cargo run --locked
 ```
 
-After the first build, `target/debug/needhound` works offline. It starts NeedHound in the background, prints its address and opens your browser. Run it again to open the same app. If the browser does not open, use the printed `http://127.0.0.1:…/` address on this computer. Never forward that port.
+After the first build, `target/debug/needhound` works offline. It starts NeedHound in the background, prints its address and opens your browser. Run it again to open the same app. If the browser does not open, use the printed `http://127.0.0.1:…/` address on this computer. Never forward that port. The address stays the same after a restart, unless another program has taken it.
 
 - `needhound status` shows the address without starting anything.
 - `needhound start --no-open` skips the browser.
@@ -56,9 +56,17 @@ A moved folder, a missing file or a changed ignore rule pauses a schedule. Read 
 - A result that may match an idea you have waits under **new results to compare**. You decide whether it is the same need. Both choices are permanent.
 - If an upstream fix closes the gap, record its source on the idea. It moves to **Resolved** and keeps your decision.
 
+## Get ideas from your own agent
+
+1. Open **Settings**, then **Agents**, and choose **Check this computer**. NeedHound looks for Claude Code and Codex. It runs only their version, sign-in and settings commands, which may contact their provider.
+2. **Add to Claude Code** or **Add to Codex** runs the command on the screen. It adds NeedHound to the settings of that program. **Remove** takes it out again. NeedHound never changes another server with the name `needhound`. For any other MCP client, copy the command `needhound mcp` from the same page.
+3. Choose the text, read exactly what your agent will get, and share it once. A result is a separate choice that starts off. Then start your agent yourself.
+
+Your agent may send the text to its provider, and a run may use your plan or credits. NeedHound starts no model and never sees your account.
+
 ## Where we're headed
 
-Next, your own Claude Code or Codex will read text that you approve and return ideas for you to check. NeedHound will not start a model or use your login. The [Home baseline](docs/architecture.md#home-quality) measures useful suggestions and missed opportunities on fixed cases. Live recommendation quality is still unverified. See the [product spec](docs/spec.md) and [architecture](docs/architecture.md).
+The [Home baseline](docs/architecture.md#home-quality) measures useful suggestions and missed opportunities on fixed cases. Live recommendation quality is still unverified. See the [product spec](docs/spec.md) and [architecture](docs/architecture.md).
 
 ## Contributing
 

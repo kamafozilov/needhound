@@ -92,8 +92,7 @@ const swap = (paint, moves) => {
   return motion.updateCallbackDone
 }
 const lost = what => ({ section: '', title: () => 'Not found', render: () => h('div.plain', h('div.empty', h('p.sign.is-off', 'The trail ends here'), h('h1', what ? `This ${what} is not in your library` : 'There is nothing at this address'), h('p.lead', what ? `It was removed, or the address is wrong. Removed records cannot be restored.` : 'Check the address, or start again from Home.'), h('div.row-btns', goButton('Go to Home', '/', { kind: 'main' }), what === 'project' && goButton('All projects', '/projects'), what === 'topic' && goButton('Discover', '/discover')))) })
-const later = error => ({ section: view?.section, title: () => 'Not ready yet', render: () => h('div.plain', h('div.empty', h('p.sign.is-off', 'Not ready yet'), h('h1', 'This screen is not connected yet'), h('p.lead', error.message), h('div.row-btns', goButton('Go to Home', '/', { kind: 'main' })))) })
-const broken = (error, again) => error.code === 'not_built' ? later(error) : ({ section: view?.section, title: () => 'Could not open', render: () => h('div.plain', h('div.empty', h('h1', 'This screen could not open'), say(error.message, { kind: 'alert', title: error.code === 'disk_full' ? 'Your disk is full' : null }), h('p.soft', 'Nothing was changed. The library is in ', h('span.mono', '~/.needhound'), '. The terminal where you started NeedHound may show more.'), h('div.row-btns', button('Try again', again, { kind: 'main' })))) })
+const broken = (error, again) => ({ section: view?.section, title: () => 'Could not open', render: () => h('div.plain', h('div.empty', h('h1', 'This screen could not open'), say(error.message, { kind: 'alert', title: error.code === 'disk_full' ? 'Your disk is full' : null }), h('p.soft', 'Nothing was changed. The library is in ', h('span.mono', '~/.needhound'), '. The terminal where you started NeedHound may show more.'), h('div.row-btns', button('Try again', again, { kind: 'main' })))) })
 
 export const move = async (detail = {}) => {
   const id = ++turn, address = here(), old = OLD[address.pathname]
@@ -108,7 +107,7 @@ export const move = async (detail = {}) => {
   let screen = found?.view ?? lost(), data
   try {
     if (!store.state) await refresh('state', 'projects')
-    if (address.pathname === '/' && store.state.welcome && !address.search) { clearTimeout(wait); return go('/welcome', { replace: true }) }
+    if (address.pathname === '/' && store.state.welcome && !welcome.left && !address.search) { clearTimeout(wait); return go('/welcome', { replace: true }) }
     data = await screen.load?.(next)
   } catch (error) {
     if (error.code === 'lost' || error.code === 'session') { clearTimeout(wait); return }
@@ -167,7 +166,7 @@ document.addEventListener('keydown', event => {
 })
 
 // NeedHound stopped or restarted. The page under the message keeps what the user typed.
-const typed = () => [...main.querySelectorAll('textarea, input[type="text"]')].map(node => node.value.trim()).filter(Boolean).join('\n\n')
+const typed = () => [...document.querySelectorAll('main textarea, main input[type="text"], dialog[open] .field .input')].map(node => node.value.trim()).filter(Boolean).join('\n\n')
 let cover
 const uncover = () => { const node = cover; cover = null; node?.close(); node?.remove() }
 const over = (title, ...parts) => {
