@@ -12,9 +12,9 @@ mkdir "$home" "$tmp/run"
     export HOME="$home"
     (cd "$(dirname "$archive")" && sha256sum -c "$name.tar.gz.sha256")
     tar -xzf "$archive"
-    test "$(find . -type f | wc -l)" -eq 10
-    for file in needhound LICENSE INSTALL.md national-park-OFL.txt onest-OFL.txt \
-        atkinson-mono-OFL.txt jetbrains-mono-OFL.txt third-party.txt COPYRIGHT-library.html manage.sh; do
+    test "$(find . -type f | wc -l)" -eq 8
+    for file in needhound LICENSE INSTALL.md geist-OFL.txt lucide-LICENSE.txt \
+        third-party.txt COPYRIGHT-library.html manage.sh; do
         test -s "$name/$file"
     done
     test -z "$(find . -type l)"
