@@ -477,6 +477,15 @@ def overtaken(s):
     state(s, "S36.3")
 
 
+@check("Another window removes the topic", HOOKS)
+def removed(s):
+    s.see("Which describe the same need?")
+    with database(s) as db, db:
+        db.execute("DELETE FROM discover WHERE topic='webhook retries'")
+    s.page.evaluate("import('/assets/js/state.js').then(m => m.check())")
+    s.see("This topic is not in your library")
+
+
 @check("Long text and Uzbek text fit", HOOKS)
 def long_text(s):
     words = "Mijozlar o‘zgarishlarni qo‘lda tekshirishadi, chunki hisobot ularni ko‘rsatmaydi. "

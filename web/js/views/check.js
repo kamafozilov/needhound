@@ -51,7 +51,8 @@ export const render = ({ topic, found }, ctx) => {
   const again = async () => { topic = await get(route(topic.topic)); found = topic.analyses.find(one => one.reference === found.reference) ?? found }
   ctx.changed = async () => {
     const before = JSON.stringify(found)
-    await again(); await refresh('library')
+    try { await again() } catch (error) { if (error.status === 404) ctx.reload(); return }
+    await refresh('library')
     if (JSON.stringify(found) !== before) draw()
   }
   // What the person typed stays readable after the form is gone.

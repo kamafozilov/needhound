@@ -204,8 +204,8 @@ const results = (first, ctx, again) => {
   const draw = () => redraw(root, page())
   const draw0 = () => { put(root, page()); root.querySelector('h1')?.focus({ preventScroll: true }) }
   ctx.changed = async () => {
-    const was = topic.stage, next = await get(route(topic.topic))
-    if (JSON.stringify(next) === JSON.stringify(topic)) return
+    const was = topic.stage, next = await get(route(topic.topic)).catch(error => { if (error.status === 404) ctx.reload() })
+    if (!next || JSON.stringify(next) === JSON.stringify(topic)) return
     await reload()
     if (was && !topic.stage && !reviewing && (root.contains(document.activeElement) || document.activeElement === document.body)) root.querySelector('h1')?.focus({ preventScroll: true })
   }
