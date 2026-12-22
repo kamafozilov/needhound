@@ -378,6 +378,8 @@ def repository(walk):
             walk.files()
             walk.see(state, title, "Try again", "Change the name")
     walk.press("Try again")
+    # The new review must be here before the clock moves.
+    expect(walk.button("Try again")).to_have_count(0)
     with walk.order("offset", 400):
         walk.press("Check repository")
         walk.see("S18.9", "This review expired", "Nothing was sent.")
