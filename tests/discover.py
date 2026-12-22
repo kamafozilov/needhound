@@ -75,7 +75,13 @@ def mode(s, name):
 
 
 def hold(s, part):
-    (s.home / "hold").write_text(part)
+    """Requests with this part in their address wait for an answer. Without a part, nothing waits."""
+    file = s.home / "hold"
+    if part:
+        file.with_suffix(".new").write_text(part)
+        file.with_suffix(".new").replace(file)
+    else:
+        file.unlink(missing_ok=True)
 
 
 def database(s):
@@ -244,7 +250,7 @@ def stop(s):
     s.see("Finish the search first")
     assert not s.page.locator(".lead-tick").count(), "Reports of an unfinished search can be chosen"
     state(s, "S32.4")
-    hold(s, "")
+    hold(s, None)
     s.rest(300)
     assert len(requests(s)) == 2, f"A request left after Stop: {requests(s)}"
     s.press("Show the newer reports")
@@ -289,7 +295,7 @@ def killed(s):
     s.see("Done, 4 reports")
     os.kill(int((s.home / "pid").read_text()), signal.SIGKILL)
     s.see("NeedHound is not running")
-    hold(s, "")
+    hold(s, None)
     with fixture(s.home, urlsplit(s.url).port):
         before = len(requests(s))
         s.open(HOOKS)
@@ -611,7 +617,7 @@ def full(s):
         s.press("Search once")
         s.see("Checking now")
         db.execute("CREATE TRIGGER full BEFORE INSERT ON discover BEGIN SELECT RAISE(ABORT, 'full'); END")
-        hold(s, "")
+        hold(s, None)
         s.see("A newer search was not saved", 15)
         s.see("5 separate reports")
         db.execute("DROP TRIGGER full")
@@ -625,7 +631,7 @@ def background(s):
     s.see("Done, 4 reports")
     s.go("/settings")
     s.see("Theme")
-    hold(s, "")
+    hold(s, None)
     s.see("The search for “webhook retries” is finished.", 15)
     assert s.path() == "/settings", "The screen moved by itself"
     s.press("Show")

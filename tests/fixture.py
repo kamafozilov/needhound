@@ -4,7 +4,8 @@ The fixture runs the real routes and pages. Only what lies outside NeedHound is 
 the folder window and the clock. Change it while it runs by writing files in its folder:
 
   mode      complete (default), offline, updated and the other modes in src/web/tests/sources.rs
-  hold      a part of an address, such as askstories. A request to it gets no answer until you remove the file
+  hold      while this file exists, a request that started gets no answer. It can name a part of the address,
+            such as askstories, to hold only those requests
   commit    "changed" gives example/tide a new commit
   offset    seconds to add to the clock. Approvals and text in memory get older too
   folder    the path that the next folder window returns. Without this file the window is canceled

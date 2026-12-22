@@ -315,10 +315,14 @@ fn serve() -> Result<()> {
                 .open(home.join("requests"))
                 .unwrap();
             writeln!(file, "{request}").unwrap();
+            while fs::read_to_string(home.join("hold"))
+                .is_ok_and(|part| request.contains(part.trim()))
+            {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
         }
     };
-    let (mode, commit, offset, hold, skipped) =
-        (text.clone(), text.clone(), text.clone(), text.clone(), text);
+    let (mode, commit, offset, skipped) = (text.clone(), text.clone(), text.clone(), text);
     std::thread::spawn(move || {
         loop {
             let seconds = skipped("offset").trim().parse().unwrap_or(0);
@@ -332,12 +336,7 @@ fn serve() -> Result<()> {
             "" => "complete".to_owned(),
             mode => mode.to_owned(),
         };
-        let answer = pages(mode, fetch_log.clone())(endpoint, path);
-        while Some(hold("hold").trim()).is_some_and(|part| !part.is_empty() && path.contains(part))
-        {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        answer
+        pages(mode, fetch_log.clone())(endpoint, path)
     });
     let outside = Outside {
         select: Box::new(move |name| {
