@@ -284,6 +284,8 @@ def connect_agent(s):
     s.see("Connect Codex first")
     s.press("Connect Codex")
     s.see("waits while you connect Codex")
+    if s.real:
+        s.press("Check this computer")
     s.press("Add to Codex")
     s.see("Codex knows NeedHound now. Your text")
     s.calm()
