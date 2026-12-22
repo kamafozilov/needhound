@@ -471,7 +471,14 @@ fn a_candidate_quotes_two_reports_and_another_passage() -> Result<()> {
     let [first, second] = [0, 1].map(|i| good["reports"][i].clone());
     let other = db.search(TOPIC)?.complete.unwrap().leads()[2][0].clone();
     let unchosen = json!({"id":other.id, "quote":other.excerpt});
-    let same_words = json!({"id":second["id"], "quote":first["quote"]});
+    let complete = db.search(TOPIC)?.complete.unwrap();
+    let text = |i: usize| complete.leads()[i][0].excerpt.clone();
+    let (one, two) = (text(0), text(1));
+    let shared = one
+        .split_whitespace()
+        .find(|word| two.contains(word))
+        .unwrap();
+    let [here, there] = [&first, &second].map(|r| json!({"id":r["id"], "quote":shared}));
     let mut returns = |field: &str, value: Value| -> Result<String> {
         let mut candidate = good.clone();
         candidate[field] = value;
@@ -481,7 +488,8 @@ fn a_candidate_quotes_two_reports_and_another_passage() -> Result<()> {
     for (field, value) in [
         ("reports", json!([first])),
         ("reports", json!([first, first])),
-        ("reports", json!([first, same_words])),
+        ("reports", json!([first, here])),
+        ("reports", json!([here, there])),
         ("reports", json!([first, unchosen])),
         ("comparison", first.clone()),
         ("comparison", unchosen.clone()),
@@ -525,6 +533,36 @@ fn another_question_about_the_same_reports_gets_its_own_result() -> Result<()> {
         "The screen cannot say what was asked"
     );
     assert_eq!(results[2]["reviewed"]["question"], Value::Null);
+    Ok(())
+}
+
+#[test]
+fn a_check_without_a_gap_gives_no_idea() -> Result<()> {
+    let dir = tempdir()?;
+    let mut db = saved_topic(dir.path())?;
+    let (reviewed, candidate) = chosen(&db)?;
+    let revision = db.search(TOPIC)?.revision;
+    let mut references = Vec::new();
+    for question in ["Is it solved?", "Is it one team?"] {
+        let reply = serde_json::from_value(candidate.clone())?;
+        let reviewed = reviewed.clone().asking(Some(question.into()));
+        references.push(db.receive_analysis(&reviewed, reply, || Ok(()))?);
+    }
+    let app = Fixture::new(db)?;
+    for (reference, assessment) in references.iter().zip([
+        json!({"kind":"solved", "source":"Relay 5", "observation":"It has a preview"}),
+        json!({"kind":"insufficient_evidence", "reason":"One team wrote both"}),
+    ]) {
+        let check = json!({"revision":revision, "assessment":assessment});
+        let path = format!("{SAVED}/{reference}/check");
+        let placed = app.call("PUT", &path, check, StatusCode::OK);
+        assert_eq!(placed, json!({"id":null, "snapshot":null}));
+    }
+    assert_eq!(app.get("/api/library")["ideas"], json!([]));
+    for result in app.get(SAVED)["analyses"].as_array().unwrap() {
+        assert_eq!(result["idea_id"], Value::Null);
+        assert_ne!(result["assessment"], Value::Null);
+    }
     Ok(())
 }
 
