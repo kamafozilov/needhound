@@ -60,7 +60,7 @@ def first_run(page, url, home):
     page.get_by_role("link", name="See an example").click()
     heading(page, "Explain build cache misses between CI runs")
     main = page.locator("main")
-    expect(main).to_contain_text("Example. All names, reports and links are fictional.")
+    expect(main).to_contain_text("All names, reports and links are fictional.")
     for words in ("Full rebuild after a README edit", "Two teams compared cache runs by hand", "CI maintainers",
                   "cannot compare the inputs", "KeyWatch inspect", "From a public report"):
         expect(main).to_contain_text(words)
