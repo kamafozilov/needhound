@@ -19,6 +19,7 @@
 .ahead.is-manual span { font-size: 14px; color: var(--faint); }
 .is-paused .ahead::before { right: auto; width: 34px; background: var(--grey); } .is-paused .ahead i { display: none; }
 .is-paused .ahead::after { content: ""; position: absolute; left: 32px; top: 50%; width: 4px; height: 24px; margin-top: -12px; border-radius: 2px; background: var(--ink); }
+.btn.main[data-keep="turn-on"]:disabled:hover { background: var(--line); }
 .plan-note { margin-top: var(--s4); }
 .panel-title { font-size: var(--t2); margin-bottom: var(--s4); }
 .big { font-size: var(--t3); } .big b { font-size: 48px; line-height: 1; }

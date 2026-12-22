@@ -3,7 +3,7 @@
   python3 tests/schedule_states.py OUTPUT                    in Chromium
   python3 tests/schedule_states.py OUTPUT firefox webkit     in other browsers
 
-Each state is audited at three sizes in both themes. A picture of each one goes to OUTPUT.
+Each state is audited at three sizes in both themes. In Chromium and Firefox, a picture of each one goes to OUTPUT.
 """
 
 import fcntl
@@ -66,7 +66,9 @@ class Walk:
             self.page.set_viewport_size({"width": width, "height": height})
             for theme in ("light", "dark"):
                 self.page.emulate_media(color_scheme=theme, reduced_motion="reduce")
-                self.page.screenshot(path=self.output / f"{name}-{width}-{theme}.png", full_page=width == 720)
+                # In WebKit, Playwright adds a style for each picture, and the page policy refuses it.
+                if self.page.context.browser.browser_type.name != "webkit":
+                    self.page.screenshot(path=self.output / f"{name}-{width}-{theme}.png", full_page=width == 720)
                 audit(self.page)
         self.page.set_viewport_size({"width": 1440, "height": 900})
         self.page.emulate_media(color_scheme="light")
@@ -222,19 +224,21 @@ def decisions(walk, second):
     walk.open("/schedule")
     walk.plan(TIDE).get_by_role("link", name="Review", exact=True).click()
     walk.state("S43.2", "1 item is new or changed", "3" * 7, TIDE)
+    walk.sql("UPDATE schedules SET pending=json_remove(pending,'$.items','$.changed') WHERE target IN "
+             "(SELECT id FROM projects WHERE name=?)", TIDE)
     walk.open("/schedule")
-    project.get_by_role("link", name="Review", exact=True).click()
-    walk.state("S43.1", "1 item is new or changed", str(walk.home / FOLDER), "never the text")
-    expect(walk.main).not_to_contain_text("Docker")
+    walk.plan(TIDE).get_by_role("link", name="Review", exact=True).click()
+    walk.state("S43.6", "It stored these facts, not the text", "README.md: word count")
     walk.press("Discard")
     walk.state("S43.5", "The scheduled read was discarded", "The schedule goes on")
 
     walk.open("/schedule")
-    walk.sql("UPDATE schedules SET pending=json_remove(pending,'$.items','$.changed')")
-    walk.plan(TIDE).get_by_role("link", name="Review", exact=True).click()
-    walk.state("S43.6", "It stored these facts, not the text", "README.md: word count")
+    project.get_by_role("link", name="Review", exact=True).click()
+    walk.state("S43.1", "1 item is new or changed", str(walk.home / FOLDER), "never the text")
+    expect(walk.main).not_to_contain_text("Docker")
     walk.press("Read and review")
     expect(page).to_have_url(re.compile("/projects/"))
+    walk.read_folder()
 
     walk.set_up(TOPIC)
     walk.set()
@@ -327,9 +331,8 @@ def after_restart(walk):
     assert walk.requests() == sent, "A schedule ran again after a restart"
 
     many(walk, project)
-    walk.sql("DELETE FROM events WHERE target=?", project)
-    walk.open(f"/activity?target={project}")
-    walk.state("S70.3", "NeedHound has no record for", "Show everything")
+    walk.open("/activity?target=many5")
+    walk.state("S70.3", "None yet", "NeedHound has no record for", "Show everything")
     walk.open("/activity?target=removed")
     walk.see("The project or topic was removed")
 
