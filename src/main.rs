@@ -9,6 +9,7 @@ mod discover;
 mod github;
 mod launcher;
 mod local;
+mod loopback;
 mod public;
 mod summary;
 mod web;
