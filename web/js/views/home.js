@@ -25,7 +25,7 @@ export const render = ({ log }, ctx) => {
   const root = h('div.fill')
   let { events } = log, fresh = 0
   const items = ideas().filter(waits).sort(newest(item => item.updated)), shown = items.slice(0, NEWEST), heading = h('span.card-note', { role: 'status' })
-  const known = new Set(items.map(item => item.id)), compares = new Set(store.library.pending.map(one => one.snapshot)), plans = new Set(store.schedule.targets.filter(one => one.schedule.pending).map(one => one.target))
+  const known = new Set(items.map(item => item.id))
   from('Home', '/', items)
   const list = shown.length ? ideaRows({ items: shown, current: origin.last, label: 'Newest ideas', leaves: item => !waits(item), onchange: ({ current }) => { origin.last = current?.id; draw() } }) : null
   const strip = h('nav.stats', { 'aria-label': 'Your ideas' }), acts = h('div.slot'), side = h('div.home-side'), live = h('div.slot')
@@ -36,7 +36,7 @@ export const render = ({ log }, ctx) => {
     return [
       stat('ideas', 'To decide', decide.length, decide.length ? ['Newest ', time(decide[0].updated, at)] : all.length ? 'You decided on every idea' : 'No ideas yet', '/ideas', decide.length > 0),
       stat('tray', 'To review', compare + reviews.length, compare + reviews.length ? [compare && count(compare, 'result to compare', 'results to compare'), reviews.length && count(reviews.length, 'scheduled read')].filter(Boolean).join(', ') : 'Nothing is waiting',
-        compare || !reviews.length ? '/updates' : reviews.length === 1 ? `/schedule/${reviews[0].kind}/${encodeURIComponent(reviews[0].target)}` : '/schedule', compare + reviews.length > 0),
+        !compare && reviews.length === 1 ? `/schedule/${reviews[0].kind}/${encodeURIComponent(reviews[0].target)}` : '/updates', compare + reviews.length > 0),
       stat('bookmark', 'Saved', saved.length, saved.length ? latestOf(saved, 'Last saved') : 'Ideas you want to keep', '/library/saved'),
       stat('built', 'Implemented', built.length, built.length ? latestOf(built, 'Last marked') : 'Ideas you have built', '/library/implemented')]
   }
@@ -73,7 +73,7 @@ export const render = ({ log }, ctx) => {
     put(heading, `${number(rest)} to decide`)
     redraw(acts, fresh > 0 && button(`Show ${count(fresh, 'update')}`, () => ctx.reload(), { glyph: 'again', keep: 'updates' }), go('Search public reports', '/discover', { glyph: 'discover' }), go('Add a project', '/add', { glyph: 'plus', kind: 'main' }))
   }
-  // New data never moves the rows. The user asks for it.
+  // The numbers follow at once. New ideas never move the rows, so the user asks for them.
   ctx.changed = async () => {
     const before = JSON.stringify([store.library, store.projects])
     await refresh('library', 'schedule', 'projects')
@@ -81,7 +81,7 @@ export const render = ({ log }, ctx) => {
     if (!ctx.active()) return
     if (!list && JSON.stringify([store.library, store.projects]) !== before) return ctx.reload({ hold: true })
     list?.sync()
-    fresh = ideas().filter(item => waits(item) && !known.has(item.id)).length + store.library.pending.filter(one => !compares.has(one.snapshot)).length + store.schedule.targets.filter(one => one.schedule.pending && !plans.has(one.target)).length
+    fresh = ideas().filter(item => waits(item) && !known.has(item.id)).length
     draw()
   }
   if (ctx.back && origin.last) ctx.focus = () => list?.focusCurrent()

@@ -160,7 +160,7 @@ export const render = (data, ctx) => {
 
 const onlyRepeated = changes => changes.some(change => change.repeated) && !changes.some(change => change.after && !change.repeated && !TEXTS.includes(change.id))
 const changes = item => !item.updates.length ? h('section.card', empty('history', 'No updates yet', 'When a later result adds evidence to this idea, the difference appears here.'))
-  : h('div.stack-cards', item.updates.map(update => card(time(update.date, value => when(value).split(',')[0]), { note: `Revision ${update.revision}${onlyRepeated(update.changes) ? ', only repeated evidence' : ''}` }, update.changes.map(change => h('div.diff',
+  : h('div.stack-cards', item.updates.map(update => card(time(update.date, value => when(value).split(',')[0]), { note: `Revision ${update.revision}${onlyRepeated(update.changes) ? '. Only repeated evidence' : ''}` }, update.changes.map(change => h('div.diff',
     h('div', h('p.label', `${cite(change.id)}, before`), change.before ? h('p', change.before) : h('p.none', 'Not in the earlier revision')),
     h('div', h('p.label', change.repeated ? 'After, the same evidence again' : 'After'), change.after ? h('p', change.after) : h('p.none', 'Removed')))))))
 

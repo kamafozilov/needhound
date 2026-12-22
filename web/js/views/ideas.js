@@ -36,11 +36,13 @@ export const render = ({ tab }, ctx) => {
   const mine = every().filter(here.has), items = mine.filter(fits).sort(order), filtered = Boolean(picked.project || picked.type || picked.source)
   from(tab === 'decide' ? 'Ideas' : here.name, pathOf(tab) + search(), items)
 
-  const known = new Set(items.map(item => item.id)), compares = new Set(store.library.pending.map(one => one.snapshot))
+  const known = new Set(items.map(item => item.id))
   let left = items.length, fresh = 0
   const total = h('p.total', { role: 'status' }), acts = h('div.slot'), places = h('div.slot')
   const say = () => { total.textContent = filtered ? `${number(left)} of ${count(mine.length, 'idea')}` : count(left, 'idea') }
   const list = items.length ? ideaRows({ items, current: origin.last, label: `${here.name}, ${count(items.length, 'idea')}`, leaves: item => !here.has(item), date: here.when ? item => when(item) ? time(when(item), day) : 'Not recorded' : undefined, missing: tab === 'resolved' ? item => item.resolved ? `Closed by ${item.checks[0].source}` : item.gapLine : undefined,
+    // An idea can stand on two tabs, because closing its gap never changes the decision.
+    also: item => tab === 'resolved' ? { saved: 'also saved', dismissed: 'also dismissed', implemented: 'also implemented' }[item.decision] : item.resolved && here.when && 'also resolved',
     onchange: ({ current, items: now }) => { origin.last = current?.id; left = now.filter(here.has).length; say(); draw() } }) : null
   const choices = [['', 'All projects'], ...store.library.projects.map(one => [String(one.id), one.name])]
   const bar = h('div.toolbar', select('Project', choices, picked.project, project => filter({ project, source: project ? '' : picked.source })), select('Type', TYPES, picked.type, type => filter({ type })), select('Source', SOURCES, picked.source, source => filter({ source, project: source === 'reports' ? '' : picked.project })),
@@ -59,7 +61,7 @@ export const render = ({ tab }, ctx) => {
     await refresh('library')
     if (!ctx.active()) return
     list?.sync()
-    fresh = every().filter(item => here.has(item) && fits(item) && !known.has(item.id)).length + store.library.pending.filter(one => !compares.has(one.snapshot)).length
+    fresh = every().filter(item => here.has(item) && fits(item) && !known.has(item.id)).length
     draw()
   }
   if (ctx.back && origin.last) ctx.focus = () => list?.focusCurrent()

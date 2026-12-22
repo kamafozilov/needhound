@@ -15,7 +15,7 @@ const RECEIPT = { dismiss: 'dismiss', implement: 'built', save: 'bookmark!', uns
 const LONG = 40, AROUND = 20, STEP = 8
 
 // `leaves` says which ideas no longer belong here. Such a row stays as a receipt with Undo until the list is opened again.
-export const ideaRows = ({ items, current, label = 'Ideas', leaves: left = gone, date = updated, missing = item => item.gapLine, own, states, onchange = () => {} }) => {
+export const ideaRows = ({ items, current, label = 'Ideas', leaves: left = gone, date = updated, missing = item => item.gapLine, own, states, also = () => null, onchange = () => {} }) => {
   const leaves = item => item.removed || left(item)
   let shown = [...items], at = Math.max(0, shown.findIndex(item => item.id === current))
   const done = new Map(), saving = new Set(), decided = [], root = h('ol.rows', { 'aria-label': label, class: [shown.length > 24 && 'is-long', own && 'is-own'].filter(Boolean).join(' ') || null }), rows = new Map(), later = new Set()
@@ -32,7 +32,7 @@ export const ideaRows = ({ items, current, label = 'Ideas', leaves: left = gone,
     const move = on ? 0 : -1
     return put(node, from,
       h('div.row-main', h('a.row-title', { href: `/ideas/${encodeURIComponent(item.id)}`, tabindex: move, 'data-keep': `row-${item.id}`, onfocus: () => pick(shown.findIndex(other => other.id === item.id)) }, item.title),
-        h('p.row-sub', receipt ? [h('span.strong', receipt.text), !receipt.final && undo(item)] : [states && gone(item) && h('span.strong', item.resolved ? 'Resolved' : STATE[item.decision]), item.audience || 'Audience not recorded'])),
+        h('p.row-sub', receipt ? [h('span.strong', receipt.text), !receipt.final && undo(item)] : [states && gone(item) && h('span.strong', item.resolved ? 'Resolved' : STATE[item.decision]), also(item) && h('span.strong', also(item)), item.audience || 'Audience not recorded'])),
       h('p.row-need', missing(item)),
       h('div.row-kind', !own && h('span.row-from.clip', { title: item.from.topic ?? item.from.name }, item.from.topic ?? item.from.name), kind(item)),
       h('div.row-side', h('p.row-date', item.decision === 'saved' && h('span.saved', { role: 'img', 'aria-label': 'Saved' }, icon('bookmark!', 14)), date(item)),

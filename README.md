@@ -76,4 +76,4 @@ Do not include private conversations, personal data, or credentials. To work on 
 
 ## License
 
-[MIT](LICENSE). The bundled typefaces use the SIL Open Font License: [National Park](web/fonts/national-park-OFL.txt), [Onest](web/fonts/onest-OFL.txt), [Atkinson Hyperlegible Mono](web/fonts/atkinson-mono-OFL.txt) and [JetBrains Mono](web/fonts/jetbrains-mono-OFL.txt).
+[MIT](LICENSE). The typefaces Geist and Geist Mono use the [SIL Open Font License](web/fonts/geist-OFL.txt). The Lucide icons use the [ISC License](web/icons/lucide-LICENSE.txt).
