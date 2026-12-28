@@ -22,7 +22,7 @@ pub(super) fn root(path: PathBuf) -> Result<(PathBuf, String, File)> {
             Mode::empty(),
             ResolveFlags::NO_SYMLINKS,
         )
-        .context("Cannot open project folder without following links")?,
+        .map_err(Refused::from)?,
     );
     for parent in path.ancestors().skip(1) {
         for marker in [".git", ".gitignore", ".ignore"] {
@@ -33,10 +33,7 @@ pub(super) fn root(path: PathBuf) -> Result<(PathBuf, String, File)> {
                 Mode::empty(),
                 ResolveFlags::NO_SYMLINKS,
             );
-            ensure!(
-                matches!(result, Err(Errno::NOENT)),
-                "Choose a standalone project root without inherited ignore rules"
-            );
+            ensure!(matches!(result, Err(Errno::NOENT)), Refused::Nested);
         }
     }
     let info = statx(
@@ -48,7 +45,7 @@ pub(super) fn root(path: PathBuf) -> Result<(PathBuf, String, File)> {
     ensure!(
         info.stx_mask & (StatxFlags::INO | StatxFlags::BTIME).bits()
             == (StatxFlags::INO | StatxFlags::BTIME).bits(),
-        "This filesystem lacks stable folder identifiers or creation times"
+        Refused::Unsupported
     );
     let identity = format!(
         "{}:{}:{}:{}:{}",

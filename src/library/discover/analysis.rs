@@ -1,5 +1,8 @@
 use super::*;
+use crate::packet::Placed;
 use sha2::{Digest, Sha256};
+
+mod proposals;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -15,32 +18,37 @@ pub struct Reviewed {
     ask_checked: String,
     github_checked: String,
     reports: Vec<Report>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    question: Option<String>,
 }
 
 impl Selection {
     fn review(mut self, search: &Search) -> Result<Reviewed> {
         ensure!(
             self.revision == search.revision && search.partial.is_none(),
-            "Refresh the search"
+            Refusal::Stale
         );
-        let collection = search.complete.as_ref().context("Incomplete search")?;
+        let collection = search.complete.as_ref().context(Refusal::Stale)?;
         ensure!(
             (1..=3).contains(&self.ids.len()),
-            "Select up to three reports"
+            Refusal::invalid("ids", "Choose one to three reports.")
         );
         self.ids.sort();
         let mut reports = Vec::new();
         for group in collection.leads() {
             let mut selected = group.iter().filter(|r| self.ids.contains(&r.id));
             if let Some(report) = selected.next() {
-                ensure!(selected.next().is_none(), "One report per lead");
+                ensure!(
+                    selected.next().is_none(),
+                    Refusal::invalid("ids", "Choose one report from each lead.")
+                );
                 reports.push((*report).clone());
             }
         }
         reports.sort_by(|a, b| a.id.cmp(&b.id));
         ensure!(
             reports.iter().map(|r| &r.id).eq(&self.ids),
-            "Unknown or repeated report"
+            Refusal::invalid("ids", "Choose reports from this search.")
         );
         Ok(Reviewed {
             selection: self,
@@ -57,6 +65,7 @@ impl Selection {
                 .checked
                 .clone(),
             reports,
+            question: None,
         })
     }
 }
@@ -70,20 +79,26 @@ impl Reviewed {
             .is_ok_and(|fresh| fresh.reports == self.reports)
     }
 
-    pub(in crate::library) fn cited(self, reply: Reply) -> Result<Vec<Report>> {
-        let Reply::Candidate {
-            reports,
-            comparison,
-            ..
-        } = reply
-        else {
-            anyhow::bail!("Missing candidate");
-        };
-        Ok(self
-            .reports
+    pub(in crate::library) fn cited(self, candidate: &Candidate) -> Vec<Report> {
+        self.reports
             .into_iter()
-            .filter(|r| comparison.id == r.id || reports.iter().any(|c| c.id == r.id))
-            .collect())
+            .filter(|r| {
+                candidate.comparison.id == r.id || candidate.reports.iter().any(|c| c.id == r.id)
+            })
+            .collect()
+    }
+
+    pub fn topic(&self) -> &str {
+        &self.selection.topic
+    }
+
+    /// Another question about the same reports is another review, with its own result.
+    pub fn asking(self, question: Option<String>) -> Self {
+        Self { question, ..self }
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        self.selection.ids.clone()
     }
 
     pub fn packet(&self) -> serde_json::Value {
@@ -101,12 +116,12 @@ impl Reviewed {
     }
 
     fn fingerprint(&self) -> Result<[u8; 32]> {
-        Ok(Sha256::digest(serde_json::to_vec(&(
-            "discover-v1",
-            &self.selection.topic,
-            &self.reports,
-        ))?)
-        .into())
+        let (topic, reports) = (&self.selection.topic, &self.reports);
+        let key = match &self.question {
+            None => serde_json::to_vec(&("discover-v1", topic, reports))?,
+            Some(question) => serde_json::to_vec(&("discover-v2", topic, reports, question))?,
+        };
+        Ok(Sha256::digest(key).into())
     }
 
     fn current(&self, db: &Connection) -> Result<bool> {
@@ -132,81 +147,105 @@ impl Reviewed {
         self.current(&library.db).unwrap_or(false)
     }
 
-    fn verify(&self, citation: &Citation) -> Result<()> {
-        validate_text(&citation.quote, 1600)?;
+    fn verify(&self, field: &'static str, citation: &Citation) -> Result<()> {
+        check_field(field, &citation.quote, 1600)?;
         let report = self
             .reports
             .iter()
             .find(|r| r.id == citation.id)
-            .context("Unknown citation")?;
+            .with_context(|| Refusal::invalid(field, "Quote a report from this review."))?;
         ensure!(
             report.excerpt.contains(&citation.quote) || report.title.contains(&citation.quote),
-            "Passage not found"
+            Refusal::invalid(field, "Quote the exact words of the report.")
         );
         Ok(())
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Citation {
-    id: String,
-    quote: String,
+    pub id: String,
+    pub quote: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Candidate {
+    pub title: String,
+    pub need: String,
+    pub proposal: String,
+    pub reports: Box<[Citation; 2]>,
+    pub alternative: String,
+    pub comparison: Citation,
+    pub existing_capability: String,
+    pub gap: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub need_line: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gap_line: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
-    Candidate {
-        title: String,
-        need: String,
-        proposal: String,
-        reports: Box<[Citation; 2]>,
-        alternative: String,
-        comparison: Citation,
-        existing_capability: String,
-        gap: String,
-    },
-    InsufficientEvidence {
-        reason: String,
-    },
+    Candidate(Box<Candidate>),
+    InsufficientEvidence { reason: String },
+}
+
+impl Candidate {
+    pub(in crate::library) fn read(reply: &str) -> Result<Self> {
+        match serde_json::from_str(reply)? {
+            Reply::Candidate(candidate) => Ok(*candidate),
+            Reply::InsufficientEvidence { .. } => anyhow::bail!("Missing candidate"),
+        }
+    }
 }
 
 impl Reply {
     fn validate(&self, reviewed: &Reviewed) -> Result<()> {
-        match self {
-            Self::InsufficientEvidence { reason } => validate_text(reason, 1024),
-            Self::Candidate {
-                title,
-                need,
-                proposal,
-                reports,
-                alternative,
-                comparison,
-                existing_capability,
-                gap,
-            } => {
-                validate_text(title, 160)?;
-                validate_text(alternative, 160)?;
-                for value in [need, proposal, existing_capability, gap] {
-                    validate_text(value, 1024)?;
-                }
-                for citation in [&reports[0], &reports[1], comparison] {
-                    reviewed.verify(citation)?;
-                }
-                ensure!(
-                    reports.iter().all(|r| r.id != comparison.id || r.quote.trim() != comparison.quote.trim()),
-                    "Cite a distinct comparison passage"
-                );
-                ensure!(
-                    reports[0].id != reports[1].id
-                        && reports[0].quote.trim().to_lowercase()
-                            != reports[1].quote.trim().to_lowercase(),
-                    "Need two accounts"
-                );
-                Ok(())
-            }
+        let candidate = match self {
+            Self::InsufficientEvidence { reason } => return check_field("reason", reason, 1024),
+            Self::Candidate(candidate) => candidate,
+        };
+        check_field("title", &candidate.title, 160)?;
+        check_field("alternative", &candidate.alternative, 160)?;
+        for (field, value) in [
+            ("need", &candidate.need),
+            ("proposal", &candidate.proposal),
+            ("existing_capability", &candidate.existing_capability),
+            ("gap", &candidate.gap),
+        ] {
+            check_field(field, value, 1024)?;
         }
+        if let Some(audience) = &candidate.audience {
+            check_field("audience", audience, 160)?;
+        }
+        check_line("need_line", candidate.need_line.as_deref(), 60)?;
+        check_line("gap_line", candidate.gap_line.as_deref(), 48)?;
+        let [first, second] = &*candidate.reports;
+        let comparison = &candidate.comparison;
+        for (field, citation) in [
+            ("reports", first),
+            ("reports", second),
+            ("comparison", comparison),
+        ] {
+            reviewed.verify(field, citation)?;
+        }
+        ensure!(
+            [first, second]
+                .iter()
+                .all(|r| r.id != comparison.id || r.quote.trim() != comparison.quote.trim()),
+            Refusal::invalid("comparison", "Quote a passage that the reports do not use.")
+        );
+        ensure!(
+            first.id != second.id
+                && first.quote.trim().to_lowercase() != second.quote.trim().to_lowercase(),
+            Refusal::invalid("reports", "Quote two different reports.")
+        );
+        Ok(())
     }
 }
 
@@ -243,11 +282,11 @@ impl Assessment {
                 source,
                 observation,
             } => {
-                validate_text(source, 512)?;
-                validate_text(observation, 1024)
+                check_field("source", source, 512)?;
+                check_field("observation", observation, 1024)
             }
-            Self::InsufficientEvidence { reason } => validate_text(reason, 1024),
-            _ => anyhow::bail!("Incomplete review"),
+            Self::InsufficientEvidence { reason } => check_field("reason", reason, 1024),
+            _ => Err(Refusal::invalid("assessment", "Confirm all three points first.").into()),
         }
     }
 }
@@ -255,9 +294,11 @@ impl Assessment {
 #[derive(Serialize)]
 pub struct Analysis {
     pub reference: String,
+    pub local: bool,
     reviewed: Reviewed,
     reply: Reply,
     received: String,
+    agent: Option<String>,
     assessment: Option<Assessment>,
     pub(crate) assessed: Option<String>,
     pub idea_id: Option<String>,
@@ -270,29 +311,7 @@ pub struct Analysis {
     pub(in crate::library) latest: bool,
 }
 
-#[derive(Debug)]
-pub struct ConflictingReply;
-
-impl std::fmt::Display for ConflictingReply {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Conflicting reply")
-    }
-}
-
 impl Library {
-    pub fn discover_decision(&self, reference: &str) -> Result<Option<String>> {
-        let id: Option<String> = self
-            .db
-            .query_row(
-                "SELECT v.idea_id FROM discover_analyses a JOIN idea_versions v ON v.snapshot_id=a.idea_id
-                 WHERE reference=?1 AND v.idea_id IS NOT NULL",
-                [reference],
-                |r| r.get(0),
-            )
-            .optional()?;
-        id.map(|id| self.decision(&id)).transpose()
-    }
-
     pub fn review_reports(&self, selection: Selection) -> Result<Reviewed> {
         let search = self.search(&selection.topic)?;
         selection.review(&search)
@@ -312,7 +331,8 @@ impl Library {
     pub fn analyses(&self, topic: &str, search: &Search) -> Result<Vec<Analysis>> {
         let mut statement = self.db.prepare(
             "SELECT reference, reviewed, reply, received, assessment, assessed, v.idea_id,
-                    a.idea_id, v.revision, coalesce(v.is_current,0)
+                    a.idea_id, v.revision, coalesce(v.is_current,0),
+                    (SELECT agent FROM result_agents g WHERE g.reference=a.reference)
              FROM discover_analyses a LEFT JOIN idea_versions v ON v.snapshot_id=a.idea_id
              WHERE topic=?1 ORDER BY a.rowid DESC",
         )?;
@@ -321,11 +341,14 @@ impl Library {
         while let Some(row) = rows.next()? {
             let reviewed: Reviewed = serde_json::from_str(&row.get::<_, String>(1)?)?;
             let current = reviewed.matches(search);
+            let reference: String = row.get(0)?;
             results.push(Analysis {
-                reference: row.get(0)?,
+                local: reference.starts_with("local-"),
+                reference,
                 reviewed,
                 reply: serde_json::from_str(&row.get::<_, String>(2)?)?,
                 received: row.get(3)?,
+                agent: row.get(10)?,
                 assessment: row
                     .get::<_, Option<String>>(4)?
                     .map(|s| serde_json::from_str(&s))
@@ -341,17 +364,18 @@ impl Library {
         Ok(results)
     }
 
-    pub fn receive_analysis<G>(
+    pub(in crate::library) fn save_analysis<G>(
         &mut self,
         reviewed: &Reviewed,
         reply: Reply,
+        agent: Option<&str>,
         authorize: impl FnOnce() -> Result<G>,
     ) -> Result<String> {
         reply.validate(reviewed)?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Exclusive)?;
-        ensure!(reviewed.current(&tx)?, "Search changed");
+        ensure!(reviewed.current(&tx)?, Refusal::Stale);
         let fingerprint = reviewed.fingerprint()?;
         let response = serde_json::to_string(&reply)?;
         tx.execute(
@@ -364,10 +388,16 @@ impl Library {
                 response
             ],
         )?;
-        let reference = tx.query_row(
+        let reference: String = tx.query_row(
             "SELECT reference FROM discover_analyses WHERE topic=?1 AND fingerprint=?2 AND reply=?3",
             params![reviewed.selection.topic, fingerprint, response], |row| row.get(0),
-        ).optional()?.context(ConflictingReply)?;
+        ).optional()?.context(Refusal::Conflict)?;
+        if let Some(agent) = agent {
+            tx.execute(
+                "INSERT INTO result_agents VALUES (?1,?2) ON CONFLICT(reference) DO NOTHING",
+                [&reference, agent],
+            )?;
+        }
         let _grant = authorize()?;
         tx.commit()?;
         Ok(reference)
@@ -379,20 +409,39 @@ impl Library {
         revision: i64,
         reference: &str,
         assessment: Assessment,
-    ) -> Result<()> {
+    ) -> Result<Placed> {
         assessment.validate()?;
         let search = self.search(topic)?;
-        ensure!(search.revision == revision, "Stale review");
-        let result = self
-            .analyses(topic, &search)?
+        ensure!(search.revision == revision, Refusal::Stale);
+        let mut results = self.analyses(topic, &search)?;
+        if reference.starts_with("local-") {
+            results.extend(search.proposals(topic, &results)?);
+        }
+        let result = results
             .into_iter()
             .find(|a| {
-                a.reference == reference && a.current && matches!(a.reply, Reply::Candidate { .. })
+                a.reference == reference && a.current && matches!(a.reply, Reply::Candidate(_))
             })
-            .context("No matching candidate")?;
+            .context(Refusal::Stale)?;
+        ensure!(result.assessment.is_none(), Refusal::AlreadyReviewed);
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if result.local {
+            result.reply.validate(&result.reviewed)?;
+            ensure!(result.reviewed.current(&tx)?, Refusal::Stale);
+            tx.execute(
+                "INSERT INTO discover_analyses(reference, topic, fingerprint, reviewed, reply)
+                 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(reference) DO NOTHING",
+                params![
+                    reference,
+                    topic,
+                    reference.as_bytes(),
+                    serde_json::to_string(&result.reviewed)?,
+                    serde_json::to_string(&result.reply)?
+                ],
+            )?;
+        }
         let changes = tx.execute(
             "UPDATE discover_analyses SET assessment=?1, assessed=CURRENT_TIMESTAMP,
              idea_id=CASE WHEN ?2 THEN lower(hex(randomblob(16))) END
@@ -406,16 +455,31 @@ impl Library {
                 revision
             ],
         )?;
-        ensure!(changes == 1, "Stale review");
+        ensure!(changes == 1, Refusal::Stale);
+        let mut placed = Placed {
+            id: None,
+            snapshot: None,
+        };
         if matches!(assessment, Assessment::Supported { .. }) {
             let id: String = tx.query_row(
                 "SELECT idea_id FROM discover_analyses WHERE reference=?1",
                 [reference],
                 |r| r.get(0),
             )?;
-            identity::queue(&tx, &id, None)?;
+            identity::queue(&tx, &[&id], None)?;
+            placed = tx.query_row(
+                "SELECT idea_id, CASE WHEN idea_id IS NULL THEN snapshot_id END
+                 FROM idea_versions WHERE snapshot_id=?1",
+                [&id],
+                |r| {
+                    Ok(Placed {
+                        id: r.get(0)?,
+                        snapshot: r.get(1)?,
+                    })
+                },
+            )?;
         }
         tx.commit()?;
-        Ok(())
+        Ok(placed)
     }
 }

@@ -84,6 +84,15 @@ def short(db):
         db.execute("INSERT INTO decisions VALUES (?, 1, ?, ?)", (key, state, date(12)))
 
 
+def searched(db):
+    """A finished search without a result, and what an agent could return for it."""
+    db.execute("DELETE FROM discover_analyses")
+    discover(db, "replay", 6, "Replay test", ("Team A sends live events by mistake.", "Team B cannot see a replay first."),
+             "Preview a replay", "Relay", "Shows headers.", "No preview.")
+    [reply] = db.execute("DELETE FROM discover_analyses RETURNING reply").fetchone()
+    return json.loads(reply)
+
+
 def busy(db):
     for key, day, count, title in [
         ("delta", 1, 8, "Track dependency totals"),

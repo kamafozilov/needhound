@@ -41,14 +41,15 @@ def verify(home, helper, shots):
     def shot(name):
         output("/usr/sbin/screencapture", "-x", shots / f"{name}.png")
 
-    assert not windows("Home | NeedHound"), "A browser already shows Home"
+    first = "Welcome, NeedHound"
+    assert not windows(first), "A browser already shows NeedHound"
     printed = output(BINARY, cwd=home, env=env)
     port = int(re.search(r"http://127\.0\.0\.1:(\d+)/", printed).group(1))
     try:
-        [(browser, page)] = until(lambda: windows("Home | NeedHound"), "No browser window shows Home")
-        until(lambda: has(page, "Refresh library"), "The browser did not load the controls on Home")
+        [(browser, page)] = until(lambda: windows(first), "No browser window shows NeedHound")
+        until(lambda: has(page, "Settings"), "The browser did not load the controls")
         shot("browser")
-        print(f"Browser: open handed the address to {browser}, which loaded Home", flush=True)
+        print(f"Browser: open handed the address to {browser}, which loaded the app", flush=True)
 
         def call(method, path, body=None, headers={}):
             connection = HTTPConnection("127.0.0.1", port, timeout=90)
@@ -93,12 +94,25 @@ def verify(home, helper, shots):
             shot("chosen")
             desktop("press", pid, "OKButton")
 
-        for cancel in [lambda pid: desktop("press", pid, "CancelButton"), lambda _: desktop("escape")]:
-            assert dialog(cancel) == (200, "null")
+        def cancel(press):
+            def answer(pid):
+                # A panel that just opened can miss a press or a key. A person would press again.
+                for presses in range(1, 5):
+                    press(pid)
+                    time.sleep(2)
+                    if not windows("Choose a Folder"):
+                        print(f"Folder dialog: closed after press {presses}", flush=True)
+                        break
+            return answer
+
+        for press in [lambda pid: desktop("press", pid, "CancelButton"), lambda _: desktop("escape")]:
+            assert dialog(cancel(press)) == (200, "null")
         status, body = dialog(choose)
         review = json.loads(body)
         assert (status, review["root"]) == (200, str(project)), body
-        assert [source["name"] for source in review["sources"]] == ["README.md"]
+        absent = "Not in this folder"
+        assert {source["name"]: source["unavailable"] for source in review["sources"]} == {
+            "README.md": False, "Cargo.toml": absent, "package.json": absent, "pyproject.toml": absent}, body
         print("Folder dialog: focus, accessibility, one at a time, Cancel, Escape and a chosen project passed")
     finally:
         output(BINARY, "stop", cwd=home, env=env)

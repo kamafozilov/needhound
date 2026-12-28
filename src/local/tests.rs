@@ -41,7 +41,7 @@ fn only_selected_unignored_files_are_read() -> Result<()> {
         "package.json".into(),
     ])?;
     assert_eq!(preview.used, ["README.md"]);
-    assert!(preview.draft.contains("Mentions: Installation, Usage."));
+    assert!(preview.facts[0].contains("Mentions: Installation, Usage."));
     assert!(!serde_json::to_string(&preview)?.contains("private"));
     assert_eq!(
         preview.skipped,
@@ -229,7 +229,6 @@ fn summaries_use_only_counts_and_fixed_vocabulary() -> Result<()> {
             "pyproject.toml: Python. Tool sections: 1. Project dependencies: 1.",
         ]
     );
-    assert!(preview.draft.ends_with(&preview.facts.join("\n")));
     assert!(!serde_json::to_string(&preview)?.contains("private"));
     assert!(!root.join("private").exists());
     Ok(())
@@ -252,7 +251,7 @@ fn inherited_rules_and_nested_roots_fail_closed() -> Result<()> {
 }
 
 #[test]
-fn bad_inputs_produce_no_draft() -> Result<()> {
+fn bad_inputs_produce_no_items() -> Result<()> {
     let dir = tempdir()?;
     for (name, bytes) in SOURCES
         .into_iter()
@@ -261,7 +260,7 @@ fn bad_inputs_produce_no_draft() -> Result<()> {
         fs::write(dir.path().join(name), bytes)?;
     }
     let preview = Review::prepare(dir.path())?.read(&SOURCES.map(String::from))?;
-    assert!(preview.used.is_empty() && preview.draft.is_empty());
+    assert!(preview.used.is_empty() && preview.items.is_empty());
     assert_eq!(preview.skipped.len(), 4);
     Ok(())
 }
@@ -298,6 +297,110 @@ fn a_new_link_or_replaced_ignore_directory_stops_the_read() -> Result<()> {
     symlink(&outside, &info)?;
     assert!(next.read(&names).is_err());
     assert!(Review::prepare(&root).is_err());
+    Ok(())
+}
+
+#[test]
+fn each_file_that_cannot_be_read_says_why() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir()?;
+    let root = dir.path().join("project");
+    fs::create_dir(&root)?;
+    let reasons = || -> Result<Vec<_>> {
+        let sources = Review::prepare(&root)?.sources;
+        Ok(sources.iter().map(|one| one.unavailable).collect())
+    };
+    assert_eq!(reasons()?, [Some(MISSING); 4]);
+    let link = Some("A link to another file");
+    symlink("/etc/hostname", root.join("README.md"))?;
+    fs::write(dir.path().join("other"), "[package]")?;
+    fs::hard_link(dir.path().join("other"), root.join("Cargo.toml"))?;
+    fs::write(root.join("package.json"), vec![b' '; LIMIT as usize + 1])?;
+    fs::create_dir(root.join("pyproject.toml"))?;
+    assert_eq!(
+        reasons()?,
+        [
+            link,
+            link,
+            Some("Larger than 64 KB"),
+            Some("Not a normal file")
+        ]
+    );
+    fs::remove_file(root.join("README.md"))?;
+    fs::write(root.join("README.md"), "Usage")?;
+    let readable = Review::prepare(&root)?;
+    fs::set_permissions(root.join("README.md"), fs::Permissions::from_mode(0o000))?;
+    assert!(readable.read(&["README.md".into()]).is_err());
+    if rustix::process::geteuid().is_root() {
+        return Ok(());
+    }
+    assert_eq!(reasons()?[0], Some("You have no permission to read it"));
+    fs::write(root.join(".gitignore"), "")?;
+    fs::set_permissions(root.join(".gitignore"), fs::Permissions::from_mode(0o000))?;
+    let error = Review::prepare(&root).unwrap_err();
+    assert_eq!(error.downcast_ref(), Some(&Refused::Rules));
+    Ok(())
+}
+
+#[test]
+fn a_change_time_in_the_future_is_not_called_a_change() -> Result<()> {
+    let dir = tempdir()?;
+    fs::write(dir.path().join("package.json"), "{}")?;
+    fs::write(dir.path().join("README.md"), "Usage")?;
+    SLOW.set(Duration::from_secs(3600));
+    let started = Instant::now();
+    let error = Review::prepare(dir.path()).unwrap_err();
+    SLOW.set(Duration::ZERO);
+    let Some(Refused::Future(name)) = error.downcast_ref() else {
+        panic!("{error}")
+    };
+    assert!(SOURCES.contains(name) && started.elapsed() < Duration::from_secs(2));
+    assert!(Review::prepare(dir.path()).is_ok());
+    Ok(())
+}
+
+#[test]
+fn a_folder_that_keeps_changing_is_refused_after_three_seconds() -> Result<()> {
+    let dir = tempdir()?;
+    let path = dir.path().join("README.md");
+    fs::write(&path, "Usage")?;
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let (error, took) = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                fs::write(&path, "Usage").unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        // A pause of the writer that is shorter than this does not look like the end of the changes.
+        SLOW.set(Duration::from_secs(2));
+        let started = Instant::now();
+        let result = Review::prepare(dir.path());
+        SLOW.set(Duration::ZERO);
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        (result.err(), started.elapsed())
+    });
+    assert_eq!(
+        error.unwrap().downcast_ref(),
+        Some(&Refused::Changing),
+        "{took:?}"
+    );
+    assert!(took >= Duration::from_secs(3));
+    Ok(())
+}
+
+#[test]
+fn ignore_rules_that_make_no_sense_stop_the_read_with_their_own_reason() -> Result<()> {
+    let dir = tempdir()?;
+    fs::write(dir.path().join("README.md"), "Usage")?;
+    for rules in [&b"*.md\xff"[..], b"a\0b", b"[z-a]"] {
+        fs::write(dir.path().join(".gitignore"), rules)?;
+        let error = Review::prepare(dir.path())?
+            .read(&["README.md".into()])
+            .err()
+            .unwrap();
+        assert_eq!(error.downcast_ref(), Some(&Refused::Rules));
+    }
     Ok(())
 }
 

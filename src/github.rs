@@ -2,13 +2,15 @@ use needhound::GitHubRevision;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha1::{Digest, Sha1};
 
-use crate::summary::{self, LIMIT, SOURCES, Snapshot};
+use crate::summary::{LIMIT, SOURCES, Snapshot};
 
 #[cfg(test)]
 pub mod tests;
 
 pub use crate::public::Error;
 use crate::public::{Endpoint, Result, anonymous};
+
+const MISSING: &str = "Not in this repository";
 
 type Fetch = dyn Fn(&str, bool) -> Result<Vec<u8>> + Send + Sync;
 
@@ -121,14 +123,26 @@ impl Target {
         for name in SOURCES {
             let mut entries = tree.tree.iter().filter(|entry| entry.path == name);
             let Some(entry) = entries.next() else {
+                sources.push(Source {
+                    name,
+                    unavailable: Some(MISSING),
+                    size: None,
+                    sha: String::new(),
+                });
                 continue;
             };
             if entries.next().is_some() || !object_id(&entry.sha) {
                 return Err(Error::Invalid);
             }
-            let unavailable = entry.r#type != "blob"
-                || !matches!(entry.mode.as_str(), "100644" | "100755")
-                || !matches!(entry.size, Some(1..=LIMIT));
+            let normal =
+                entry.r#type == "blob" && matches!(entry.mode.as_str(), "100644" | "100755");
+            let unavailable = match entry.size {
+                _ if entry.mode == "120000" => Some("A link to another file"),
+                Some(1..=LIMIT) if normal => None,
+                Some(0) if normal => Some("Empty"),
+                Some(_) if normal => Some("Larger than 64 KB"),
+                _ => Some("Not a normal file"),
+            };
             sources.push(Source {
                 name,
                 unavailable,
@@ -200,7 +214,8 @@ struct Entry {
 #[derive(Serialize)]
 struct Source {
     name: &'static str,
-    unavailable: bool,
+    #[serde(serialize_with = "crate::summary::reason")]
+    unavailable: Option<&'static str>,
     size: Option<u64>,
     #[serde(skip)]
     sha: String,
@@ -225,10 +240,11 @@ impl Review {
                     && self
                         .sources
                         .iter()
-                        .any(|s| s.name == name && !s.unavailable)
+                        .any(|s| s.name == name && s.unavailable.is_none())
             })
     }
 
+    #[cfg(test)]
     pub fn read(&self, names: &[String]) -> Result<Snapshot> {
         self.read_checked(names, || true)
     }
@@ -237,18 +253,15 @@ impl Review {
         if !self.accepts(names) {
             return Err(Error::Invalid);
         }
-        let mut used = vec![];
-        let mut facts = vec![];
-        let mut skipped = vec![];
+        let mut snapshot = Snapshot::default();
         for source in &self.sources {
             let name = source.name;
+            if source.unavailable == Some(MISSING) {
+                continue;
+            }
             if !names.iter().any(|n| n == name) {
-                let reason = if source.unavailable {
-                    "unavailable"
-                } else {
-                    "not selected"
-                };
-                skipped.push(format!("{name}: {reason}"));
+                let reason = source.unavailable.unwrap_or("not selected");
+                snapshot.skipped.push(format!("{name}: {reason}"));
                 continue;
             }
             let path = format!(
@@ -268,9 +281,10 @@ impl Review {
             {
                 return Err(Error::Invalid);
             }
-            facts.push(summary::extract(name, &bytes).ok_or(Error::Invalid)?);
-            used.push(name.to_owned());
+            if let Err(reason) = snapshot.add(name, &bytes) {
+                snapshot.skipped.push(format!("{name}: {reason}"));
+            }
         }
-        Ok(Snapshot::new(used, facts, skipped))
+        Ok(snapshot)
     }
 }

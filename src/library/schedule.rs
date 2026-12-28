@@ -1,14 +1,17 @@
 use super::*;
-use discover::{Collection, PublicScope};
+use crate::packet::TargetKind;
+use discover::{Collection, PublicScope, Report};
 use rusqlite::Transaction;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::fs::{File, TryLockError};
 
 mod project;
-pub(crate) use project::{PROJECT_REVIEWS, record};
 pub use project::{
-    ProjectConsent, ProjectDraft, ProjectScope, ProjectSource, ReviewedProject, Rule,
+    LIMITED, MISSING, ProjectConsent, ProjectDraft, ProjectScope, ProjectSource, ReviewedProject,
+    Rule, UNREACHABLE, item_marks,
 };
+pub(crate) use project::{PROJECT_REVIEWS, record};
 
 #[cfg(test)]
 mod tests;
@@ -67,7 +70,36 @@ pub struct Job {
     version: i64,
     revision: i64,
     started: i64,
+    event: i64,
     pub project: Option<ProjectScope>,
+}
+
+/// The line in Activity that belongs to one job. It outlives the job.
+#[derive(Clone)]
+pub struct Entry {
+    id: i64,
+    target: String,
+    started: i64,
+}
+
+impl Job {
+    pub fn entry(&self) -> Entry {
+        Entry {
+            id: self.event,
+            target: self.target.clone(),
+            started: self.started,
+        }
+    }
+}
+
+const LONGEST: i64 = 180;
+
+fn check_hours(hours: i64) -> Result<()> {
+    ensure!(
+        matches!(hours, 6 | 24 | 168),
+        Refusal::invalid("hours", "Choose 6 hours, 24 hours or 7 days.")
+    );
+    Ok(())
 }
 
 fn next(due: i64, hours: i64, now: i64) -> i64 {
@@ -142,15 +174,15 @@ impl Library {
     }
 
     pub fn review_schedule(&self, topic: &str, hours: i64, now: i64) -> Result<Consent> {
-        ensure!(matches!(hours, 6 | 24 | 168), "Invalid interval");
+        check_hours(hours)?;
         let scope = PublicScope::new(topic)?;
         let search = self.search(topic)?;
         ensure!(
             search.complete.is_some() && search.partial.is_none(),
-            "Complete a search first"
+            Refusal::NotReady("Finish one search for this topic first.")
         );
         let state = self.schedule(topic)?;
-        ensure!(!state.pending, "Review scheduled reports first");
+        ensure!(!state.pending, Refusal::PendingReview);
         Ok(Consent {
             scope,
             hours,
@@ -166,10 +198,10 @@ impl Library {
         let mut current = self.review_schedule(topic, plan.hours, now)?;
         ensure!(
             (0..300).contains(&(current.first - plan.first)),
-            "Review expired"
+            Refusal::Expired
         );
         current.first = plan.first;
-        ensure!(current == *plan, "Review changed");
+        ensure!(current == *plan, Refusal::Stale);
         self.activate("discover", topic, plan.hours, plan.first, &plan.scope)?;
         tx.commit()?;
         Ok(())
@@ -188,7 +220,11 @@ impl Library {
              VALUES(?5,?1,1,?2,?3,?4)
              ON CONFLICT(kind,target) DO UPDATE SET version=version+1,hours=excluded.hours,
              due=excluded.due,scope=excluded.scope,
-             status=CASE WHEN status='Unfinished' THEN 'Stopped' ELSE status END",
+             updated=CASE WHEN status LIKE 'Paused%' OR status LIKE 'Scope changed%'
+                          THEN NULL ELSE updated END,
+             status=CASE WHEN status='Unfinished' THEN 'Stopped'
+                         WHEN status LIKE 'Paused%' OR status LIKE 'Scope changed%'
+                         THEN NULL ELSE status END",
             params![target, hours, first, serde_json::to_string(scope)?, kind],
         )?;
         Ok(())
@@ -205,7 +241,7 @@ impl Library {
              WHERE kind=?3 AND target=?1 AND version=?2 AND hours IS NOT NULL",
             params![target, version, kind],
         )?;
-        ensure!(changed == 1, "Schedule changed");
+        ensure!(changed == 1, Refusal::Stale);
         Ok(())
     }
 
@@ -228,8 +264,14 @@ impl Library {
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let draft = self.pending_collection(topic, version)?;
         let state = self.schedule(topic)?;
+        let mut dismissed = vec![];
         if keep {
             Self::save_search(&tx, topic, self.search(topic)?.revision, &draft)?;
+        } else {
+            dismissed = self.dismissed(topic)?;
+            for report in self.new_reports(topic, &draft)? {
+                dismissed.push(mark(report)?);
+            }
         }
         let due = match state.mode {
             Mode::Manual => None,
@@ -237,7 +279,7 @@ impl Library {
         };
         tx.execute(
             "UPDATE schedules SET pending=NULL,version=version+1,due=?2,status=?3,updated=?5,
-             dismissed=CASE WHEN ?4 IS NULL THEN '[]' ELSE json_insert(dismissed,'$[#]',?4) END
+             dismissed=?4
              WHERE kind='discover' AND target=?1",
             params![
                 topic,
@@ -247,16 +289,45 @@ impl Library {
                 } else {
                     "Discarded"
                 },
-                if keep {
-                    None
-                } else {
-                    Some(fingerprint(&draft)?)
-                },
+                serde_json::to_string(&dismissed)?,
                 now
             ],
         )?;
+        let text = if keep {
+            "You kept the new reports in Discover"
+        } else {
+            "You discarded the new reports"
+        };
+        self.record_check((TargetKind::Topic, topic), text, now)?;
         tx.commit()?;
         Ok(())
+    }
+
+    fn record_check(&self, target: (TargetKind, &str), text: &str, now: i64) -> Result<()> {
+        let event = self.begin_event("check", target, None, now)?;
+        self.end_event(event, "done", text, now)
+    }
+
+    fn dismissed(&self, topic: &str) -> Result<Vec<String>> {
+        let list: String = self.db.query_row(
+            "SELECT dismissed FROM schedules WHERE kind='discover' AND target=?1",
+            [topic],
+            |r| r.get(0),
+        )?;
+        Ok(serde_json::from_str(&list)?)
+    }
+
+    /// The reports that are neither in the last complete search nor discarded before.
+    pub fn new_reports<'a>(&self, topic: &str, pages: &'a Collection) -> Result<Vec<&'a Report>> {
+        let known = self.search(topic)?.complete.unwrap_or_default();
+        let dismissed = self.dismissed(topic)?;
+        let mut found = vec![];
+        for report in pages.reports() {
+            if !known.reports().any(|old| old == report) && !dismissed.contains(&mark(report)?) {
+                found.push(report);
+            }
+        }
+        Ok(found)
     }
 
     pub fn collection_lock(&self, topic: &str) -> Result<Option<File>> {
@@ -264,8 +335,7 @@ impl Library {
     }
 
     fn target_lock(&self, kind: &str, target: &str) -> Result<Option<File>> {
-        let hash = digest(target.as_bytes());
-        let name = format!("{kind}-{hash}.lock");
+        let name = lock_name(kind, target);
         let mut options = File::options();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
@@ -293,10 +363,6 @@ impl Library {
         Ok(self.db.prepare(
             "SELECT target FROM schedules WHERE kind=?2 AND due<=?1 AND pending IS NULL ORDER BY due"
         )?.query_map(params![now,kind], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
-    }
-
-    pub fn claim_topic(&self, topic: &str, runner_started: i64, now: i64) -> Result<Option<Job>> {
-        self.claim_topic_at(topic, runner_started, || now)
     }
 
     pub fn claim_topic_at(
@@ -364,10 +430,20 @@ impl Library {
                 kind
             ],
         )?;
-        tx.commit()?;
         if skip.is_some() {
+            tx.commit()?;
             return Ok(None);
         }
+        let (on, out) = match project.as_ref().map(|p| &p.source) {
+            Some(ProjectSource::Folder { .. }) => (TargetKind::Project, None),
+            Some(ProjectSource::GitHub { .. }) => (
+                TargetKind::Project,
+                Some(json!({"left":"GitHub", "what":"The repository name"})),
+            ),
+            None => (TargetKind::Topic, Some(discover::sent(target, &["GitHub"]))),
+        };
+        let event = self.begin_event("schedule", (on, target), out.as_ref(), now)?;
+        tx.commit()?;
         Ok(Some(Job {
             _lock: lock.context("Target busy")?,
             kind,
@@ -376,6 +452,7 @@ impl Library {
             version: state.version,
             revision: search.map_or(0, |s| s.revision),
             started: now,
+            event,
         }))
     }
 
@@ -387,11 +464,58 @@ impl Library {
             && !state.scope_changed
             && state.status.as_deref() == Some("Unfinished")
             && state.updated == Some(job.started)
-            && (0..180).contains(&(now - job.started)))
+            && (0..LONGEST).contains(&(now - job.started)))
     }
 
-    pub fn finish_topic(&self, job: Job, pages: Collection, now: i64) -> Result<()> {
-        self.finish_topic_at(job, pages, || Some(now))
+    /// Ends the line in Activity of a job that left no result. It changes nothing after a normal end.
+    pub fn end_entry(&self, entry: &Entry, outcome: &str, text: &str, now: i64) -> Result<()> {
+        self.db.execute(
+            "UPDATE events SET outcome=?4, text=?5, ended=?6
+             WHERE id=?1 AND kind='schedule' AND target=?2 AND started=?3 AND ended IS NULL",
+            params![entry.id, entry.target, entry.started, outcome, text, now],
+        )?;
+        Ok(())
+    }
+
+    /// Ends every scheduled read that no runner works on any more.
+    pub fn end_entries(&self, now: i64) -> Result<()> {
+        self.db.execute(
+            "UPDATE events SET outcome='failed', ended=?1,
+             text='NeedHound could not write to its library. Nothing was kept'
+             WHERE kind='schedule' AND ended IS NULL",
+            [now],
+        )?;
+        Ok(())
+    }
+
+    /// Names the search of Ask HN before the words of a topic go there.
+    pub fn add_topic_service(&self, job: &Job) -> Result<()> {
+        let services = ["GitHub", discover::ASK_HOST];
+        self.add_service(job.event, &discover::sent(&job.target, &services))
+    }
+
+    /// The projects and topics that a schedule reads at this moment.
+    pub fn reading(&self) -> Result<Vec<String>> {
+        Ok(self
+            .db
+            .prepare("SELECT target FROM events WHERE kind='schedule' AND ended IS NULL")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn refuse_late(&self, job: &Job, now: i64) -> Result<()> {
+        let (outcome, text) = if now - job.started >= LONGEST {
+            (
+                "failed",
+                "It took longer than three minutes. Nothing was kept",
+            )
+        } else {
+            (
+                "stopped",
+                "The schedule changed before this finished. Nothing was kept",
+            )
+        };
+        self.end_entry(&job.entry(), outcome, text, now)
     }
 
     pub fn finish_topic_at(
@@ -403,39 +527,44 @@ impl Library {
         ensure!(job.kind == "discover", "Expected topic");
         let tx = Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate)?;
         let Some(now) = clock() else { return Ok(()) };
-        let search = self.search(&job.target)?;
-        if !self.current_job(&job, now)? || search.revision != job.revision {
+        if !self.current_job(&job, now)? || self.search(&job.target)?.revision != job.revision {
+            self.refuse_late(&job, now)?;
+            tx.commit()?;
             return Ok(());
         }
-        let mut failures = vec![];
-        for (name, page) in [("GitHub", &pages.github), ("Ask HN", &pages.ask)] {
-            if Collection::needs(page) {
-                let reason = page
-                    .as_ref()
-                    .and_then(|p| p.error.as_deref())
-                    .unwrap_or("Not checked");
-                failures.push(format!("{name}: {reason}"));
-            }
-        }
+        let failed = [("GitHub", &pages.github), ("Ask HN", &pages.ask)]
+            .into_iter()
+            .find(|(_, page)| Collection::needs(page));
         let mut pending = None;
-        let status = if !failures.is_empty() {
+        let (status, outcome, text) = if let Some((name, page)) = failed {
             self.stop_schedule(&job.target, job.version)?;
-            format!("Paused. {}", failures.join(" · "))
+            let reason = match page.as_ref().and_then(|p| p.error.as_deref()) {
+                Some("Rate limited or denied") => "refused more requests for now",
+                Some("Incomplete or invalid response") => {
+                    "gave an answer that NeedHound cannot use"
+                }
+                _ => "could not be reached",
+            };
+            (
+                format!("Paused. {name} {reason}"),
+                "failed",
+                format!("{name} {reason}. The schedule is paused"),
+            )
         } else {
-            let dismissed: bool = tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM schedules, json_each(dismissed)
-                 WHERE kind='discover' AND target=?1 AND value=?2)",
-                params![job.target, fingerprint(&pages)?],
-                |r| r.get(0),
-            )?;
-            let previous = search.complete.context("Missing previous search")?;
-            if pages.reports().next().is_none() {
-                "No matches".into()
-            } else if previous.reports().eq(pages.reports()) || dismissed {
-                "No new evidence".into()
-            } else {
-                pending = Some(serde_json::to_string(&pages)?);
-                "Ready to review".into()
+            match self.new_reports(&job.target, &pages)?.len() {
+                _ if pages.reports().next().is_none() => {
+                    ("No matches".into(), "nothing", "No matching reports".into())
+                }
+                0 => ("No new evidence".into(), "nothing", "Nothing new".into()),
+                new => {
+                    pending = Some(serde_json::to_string(&pages)?);
+                    let text = if new == 1 {
+                        "1 new report waits for your review".into()
+                    } else {
+                        format!("{new} new reports wait for your review")
+                    };
+                    ("Ready to review".into(), "done", text)
+                }
             }
         };
         tx.execute(
@@ -443,9 +572,14 @@ impl Library {
              WHERE kind='discover' AND target=?1",
             params![job.target, status, now, pending],
         )?;
+        self.end_entry(&job.entry(), outcome, &text, now)?;
         tx.commit()?;
         Ok(())
     }
+}
+
+pub(super) fn lock_name(kind: &str, target: &str) -> String {
+    format!("{kind}-{}.lock", digest(target.as_bytes()))
 }
 
 fn digest(bytes: &[u8]) -> String {
@@ -455,8 +589,6 @@ fn digest(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn fingerprint(pages: &Collection) -> Result<String> {
-    Ok(digest(&serde_json::to_vec(
-        &pages.reports().collect::<Vec<_>>(),
-    )?))
+fn mark(report: &Report) -> Result<String> {
+    Ok(digest(&serde_json::to_vec(report)?))
 }

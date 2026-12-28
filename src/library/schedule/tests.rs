@@ -1,4 +1,5 @@
 use super::*;
+use crate::{demo, old_records::Outcome};
 use discover::{Page, Report};
 
 const TOPIC: &str = "webhook retries";
@@ -10,6 +11,7 @@ fn reports(title: &str) -> Collection {
         Some(Page {
             checked: "2026-12-10T08:00:00Z".into(),
             error: None,
+            people: vec![],
             reports,
         })
     };
@@ -40,19 +42,21 @@ fn v11_preserves_a_pending_topic_and_stopped_history_without_project_consent() -
     let mut db = enabled(dir.path())?;
     let project = db.link_folder("identity", &dir.path().join("private"), &["README.md"])?;
     let outcome = Outcome::Recommendation {
-        recommendation: demo::sample()?,
+        recommendation: Box::new(demo::sample()?),
     };
     let result = db
         .record_result(&project, &[1; 32], outcome, || Ok(()))?
         .unwrap();
     let idea = result.idea_id.as_ref().unwrap();
-    db.set_saved(Scope::Personal, idea, 1, true)?;
+    let save = serde_json::from_str(r#"{"revision":1,"version":0,"action":"save"}"#)?;
+    assert!(db.decide(idea, save)?);
     let before = db.personal()?;
     let due = START + STEP;
     let job = db.claim_topic(TOPIC, START, due)?.unwrap();
     db.finish_topic(job, reports("B"), due)?;
     let version = db.schedule(TOPIC)?.version;
     db.stop_schedule(TOPIC, version)?;
+    crate::library::tests::downgrade_to_v12(&db.db)?;
     db.db
         .execute_batch("DROP TABLE project_reviews; PRAGMA user_version=11")?;
     drop(db);
@@ -60,7 +64,7 @@ fn v11_preserves_a_pending_topic_and_stopped_history_without_project_consent() -
     assert_eq!(
         db.db
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
-        12
+        13
     );
     let state = db.schedule(TOPIC)?;
     assert!(state.pending && matches!(state.mode, Mode::Manual));
@@ -131,6 +135,7 @@ fn v10_search_and_link_are_not_consent_and_changed_scope_stops() -> Result<()> {
     let mut db = Library::open(dir.path())?;
     db.link_folder("identity", &dir.path().join("private"), &["README.md"])?;
     db.checkpoint(TOPIC, 0, &reports("A"))?;
+    crate::library::tests::downgrade_to_v12(&db.db)?;
     db.db.execute_batch(
         "DROP TABLE project_reviews; DROP TABLE schedules; PRAGMA user_version=10",
     )?;
@@ -139,7 +144,7 @@ fn v10_search_and_link_are_not_consent_and_changed_scope_stops() -> Result<()> {
     assert_eq!(
         db.db
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
-        12
+        13
     );
     assert_eq!(db.schedule(TOPIC)?.version, 0);
     assert!(db.due_topics(START)?.is_empty());

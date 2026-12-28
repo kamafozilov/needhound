@@ -1,28 +1,31 @@
-use super::{browsing::Reviews, runner, *};
-use crate::{discover::Fetch, github, summary::Snapshot};
-use axum::routing::post;
-use needhound::schedule::{Consent, ProjectConsent, ProjectSource, ReviewedProject};
-use serde::Serialize;
-use serde_json::{Value, json};
 use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::atomic::{AtomicBool, Ordering},
+    thread::JoinHandle,
     time::Duration,
 };
 
-pub(super) type Selector = dyn Fn(&str) -> Result<github::Target> + Send + Sync;
-pub(super) type Clock = dyn Fn() -> i64 + Send + Sync;
+use axum::routing::post;
+use needhound::{
+    Refusal,
+    schedule::{Consent, ProjectConsent, ProjectSource, ReviewedProject},
+};
+use serde::Serialize;
+use serde_json::{Value, json};
 
-const STALE: StatusCode = StatusCode::CONFLICT;
+use super::{
+    approvals::Approvals,
+    error::{BUSY, DISK_FULL, LOCAL, STALE},
+    runner, *,
+};
+use crate::summary;
 
 pub(super) struct Schedules {
-    store: Store,
-    fetch: Arc<Fetch>,
-    select: Arc<Selector>,
-    clock: Arc<Clock>,
     reviewed: Mutex<Vec<ReviewedProject>>,
-    offers: Reviews<Plan>,
-    drafts: Reviews<Draft>,
+    offers: Approvals<Plan>,
+    drafts: Approvals<Draft>,
     runner: Mutex<Option<Arc<Run>>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 pub(super) struct Run {
@@ -42,6 +45,23 @@ impl Run {
 
     pub(super) fn stop(&self) {
         self.active.store(false, Ordering::SeqCst);
+    }
+
+    #[cfg(test)]
+    pub(super) fn failure(&self) -> Option<&'static str> {
+        *lock(&self.failure)
+    }
+
+    fn fail(&self, db: &Library, error: Option<anyhow::Error>, now: i64) {
+        let full = error.is_some_and(|error| Error::from(error).code == DISK_FULL.code);
+        *lock(&self.failure) = Some(if full {
+            "Your disk is full. Nothing else was read. Free some space, then turn schedules on again."
+        } else {
+            "NeedHound could not read or write its library. Nothing else was read. Turn schedules on to try again."
+        });
+        self.stop();
+        // With a full disk this fails too. The next start of the runner tries it again.
+        let _ = db.end_entries(now);
     }
 }
 
@@ -73,90 +93,92 @@ impl Kind {
 }
 
 impl Schedules {
-    pub(super) fn new(
-        store: Store,
-        fetch: Arc<Fetch>,
-        select: Arc<Selector>,
-        clock: Arc<Clock>,
-    ) -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            store,
-            fetch,
-            select,
-            clock,
             reviewed: Mutex::default(),
-            offers: Reviews::new(),
-            drafts: Reviews::new(),
+            offers: Approvals::new(),
+            drafts: Approvals::new(),
             runner: Mutex::default(),
+            worker: Mutex::default(),
         }
     }
 
-    pub(super) fn reviewed(&self, project: ReviewedProject) -> ApiResult<()> {
-        let mut reviewed = self.reviewed.lock().map_err(|_| FAILURE)?;
+    pub(super) fn reviewed(&self, project: ReviewedProject) {
+        let mut reviewed = lock(&self.reviewed);
         reviewed.retain(|prior| prior.id != project.id);
         reviewed.push(project);
-        Ok(())
     }
 
-    fn current(&self, db: &Library, id: &str) -> ApiResult<Option<ReviewedProject>> {
-        let reviewed = self.reviewed.lock().map_err(|_| FAILURE)?;
-        Ok(reviewed
+    /// Without a project it forgets every one and stops the runner.
+    pub(super) fn forget(&self, project: Option<&str>) {
+        lock(&self.reviewed).retain(|one| project.is_some_and(|id| one.id != id));
+        if project.is_none()
+            && let Some(run) = lock(&self.runner).take()
+        {
+            run.stop();
+        }
+    }
+
+    pub(super) fn active(&self) -> bool {
+        lock(&self.runner)
+            .as_ref()
+            .is_some_and(|run| run.active.load(Ordering::SeqCst))
+    }
+
+    pub(super) fn current(&self, db: &Library, id: &str) -> Option<ReviewedProject> {
+        lock(&self.reviewed)
             .iter()
             .find(|r| r.id == id && db.reviewed_schedule(r).is_ok())
-            .cloned())
+            .cloned()
     }
 
-    fn status(&self) -> ApiResult<Value> {
-        let runner = self.runner.lock().map_err(|_| FAILURE)?;
+    pub(super) fn status(&self) -> Value {
+        let runner = lock(&self.runner);
         let Some(run) = runner.as_ref() else {
-            return Ok(json!({"active":false}));
+            return json!({"active":false});
         };
-        Ok(json!({
+        json!({
             "active": run.active.load(Ordering::SeqCst),
             "started": run.started,
-            "failure": *run.failure.lock().map_err(|_| FAILURE)?,
-        }))
+            "failure": *lock(&run.failure),
+        })
     }
 }
 
-pub(super) fn routes(schedules: Arc<Schedules>) -> Router {
+pub(super) fn routes(app: &Arc<App>) -> Router {
     Router::new()
-        .route("/schedule", get(list))
-        .route("/schedule/runner", put(runner))
+        .route("/public/schedule", get(list))
+        .route("/public/schedule/runner", put(runner))
         .route(
-            "/schedule/review",
+            "/public/schedule/review",
             put(review).post(enable).delete(cancel_review),
         )
-        .route("/schedule/stop", post(stop))
+        .route("/public/schedule/stop", post(stop))
         .route(
-            "/schedule/pending",
+            "/public/schedule/pending",
             put(inspect).post(resolve).delete(cancel_draft),
         )
-        .with_state(schedules)
+        .with_state(app.clone())
 }
 
-async fn blocking<T: Send + 'static>(
-    app: Arc<Schedules>,
-    operation: impl FnOnce(&Schedules, &Library) -> ApiResult<T> + Send + 'static,
-) -> ApiResult<Json<T>> {
-    task::spawn_blocking(move || {
-        let db = app.store.lock().map_err(|_| FAILURE)?;
-        operation(&app, &db).map(Json)
-    })
-    .await
-    .map_err(|_| FAILURE)?
-}
-
-async fn list(State(app): State<Arc<Schedules>>) -> ApiResult<Json<Value>> {
-    blocking(app, |app, db| {
+async fn list(State(app): State<Arc<App>>) -> ApiResult<Json<Value>> {
+    query(&app.clone(), move |db| {
         let mut targets = vec![];
-        for entry in db.activity().map_err(|_| FAILURE)? {
+        let projects = db.projects()?;
+        let runner = app.schedules.status();
+        let reading = db.reading()?;
+        for mut entry in db.activity()? {
+            let id = entry["project_id"].as_str().or(entry["name"].as_str());
+            let running = runner["active"] == true && reading.iter().any(|r| Some(&**r) == id);
+            entry["schedule"]["running"] = json!(running);
             let schedule = &entry["schedule"];
             let pending = schedule["pending"] == true;
             targets.push(match entry["project_id"].as_str() {
                 Some(id) => {
-                    let reviewed = app.current(db, id)?;
+                    let reviewed = app.schedules.current(db, id);
+                    let project = projects.iter().find(|p| p["id"] == id).ok_or(LOCAL)?;
                     json!({
+                        "mark": project["mark"], "root": project["root"], "state": project["state"],
                         "kind": Kind::Project, "target": id, "name": entry["name"],
                         "source": if entry["github"] == true { "github" } else { "folder" },
                         "schedule": schedule,
@@ -174,7 +196,7 @@ async fn list(State(app): State<Arc<Schedules>>) -> ApiResult<Json<Value>> {
                 }
             });
         }
-        Ok(json!({"runner": app.status()?, "targets": targets, "now": (app.clock)()}))
+        Ok(json!({"runner": runner, "targets": targets, "now": app.now()}))
     })
     .await
 }
@@ -186,39 +208,46 @@ struct Switch {
 }
 
 async fn runner(
-    State(app): State<Arc<Schedules>>,
-    Json(switch): Json<Switch>,
+    State(app): State<Arc<App>>,
+    Input(switch): Input<Switch>,
 ) -> ApiResult<Json<Value>> {
-    task::spawn_blocking(move || {
-        let directory = app
-            .store
-            .lock()
-            .map_err(|_| FAILURE)?
-            .directory()
-            .to_owned();
-        let mut runner = app.runner.lock().map_err(|_| FAILURE)?;
+    blocking(move || {
+        let mut runner = lock(&app.schedules.runner);
         if let Some(run) = runner.take() {
             run.stop();
         }
         if switch.active {
-            let db = private_library(&directory).map_err(|_| FAILURE)?;
-            let run = Run::new((app.clock)() + 1);
+            let db = private_library(&app.directory)?;
+            let run = Run::new(app.now() + 1);
             *runner = Some(run.clone());
-            let (fetch, select, clock) = (app.fetch.clone(), app.select.clone(), app.clock.clone());
-            std::thread::Builder::new()
+            let mut worker = lock(&app.schedules.worker);
+            let before = worker.take();
+            let app = app.clone();
+            let thread = std::thread::Builder::new()
                 .name("needhound-schedules".into())
-                .spawn(move || work(&db, &run, &*fetch, &*select, &*clock))
-                .map_err(|_| FAILURE)?;
+                .spawn(move || {
+                    // The last request of an earlier start may still be on its way.
+                    before.map(JoinHandle::join);
+                    let work = || work(&db, &run, &*app.fetch, &*app.select, &*app.clock);
+                    if catch_unwind(AssertUnwindSafe(work)).is_err() {
+                        run.fail(&db, None, app.now());
+                    }
+                    app.live.changed();
+                });
+            *worker = Some(thread.map_err(|_| LOCAL)?);
         }
         drop(runner);
-        app.status().map(Json)
+        app.live.changed();
+        Ok(Json(app.schedules.status()))
     })
     .await
-    .map_err(|_| FAILURE)?
 }
 
 pub(super) fn work(db: &Library, run: &Run, fetch: &Fetch, select: &Selector, clock: &Clock) {
     let active = || run.active.load(Ordering::SeqCst);
+    if let Err(error) = db.end_entries(clock()) {
+        return run.fail(db, Some(error), clock());
+    }
     let mut started = run.started;
     let mut slept = runner::suspended();
     while active() {
@@ -231,11 +260,8 @@ pub(super) fn work(db: &Library, run: &Run, fetch: &Fetch, select: &Selector, cl
             || !active() || runner::suspended().abs_diff(slept) > Duration::from_millis(100);
         let result = runner::topic_tick(db, started, fetch, clock, interrupted)
             .and_then(|()| runner::project_tick(db, started, select, clock, interrupted));
-        if result.is_err() {
-            if let Ok(mut failure) = run.failure.lock() {
-                *failure = Some("Stopped after a local error. Check Activity, then start again.");
-            }
-            run.stop();
+        if let Err(error) = result {
+            run.fail(db, Some(error), clock());
         }
         for _ in 0..50 {
             if !active() {
@@ -264,63 +290,62 @@ struct Ticket {
 }
 
 async fn review(
-    State(app): State<Arc<Schedules>>,
-    Json(choice): Json<Choice>,
+    State(app): State<Arc<App>>,
+    Input(choice): Input<Choice>,
 ) -> ApiResult<Json<Value>> {
-    blocking(app, move |app, db| {
-        let now = (app.clock)();
+    query(&app.clone(), move |db| {
+        let now = app.now();
         let (version, plan, view) = match choice.kind {
             Kind::Discover => {
-                let consent = db
-                    .review_schedule(&choice.target, choice.hours, now)
-                    .map_err(|_| STALE)?;
-                let view = serde_json::to_value(&consent).map_err(|_| FAILURE)?;
+                let consent = db.review_schedule(&choice.target, choice.hours, now)?;
+                let view = serde_json::to_value(&consent).map_err(|_| LOCAL)?;
                 (consent.version, Plan::Topic(consent), view)
             }
             Kind::Project => {
-                let reviewed = app.current(db, &choice.target)?.ok_or(STALE)?;
-                let consent = db
-                    .review_project_schedule(&reviewed, choice.hours, now)
-                    .map_err(|_| STALE)?;
-                let view = serde_json::to_value(&consent).map_err(|_| FAILURE)?;
+                let reviewed = app
+                    .schedules
+                    .current(db, &choice.target)
+                    .ok_or(BUSY.because("Read this project once first."))?;
+                let consent = db.review_project_schedule(&reviewed, choice.hours, now)?;
+                let view = serde_json::to_value(&consent).map_err(|_| LOCAL)?;
                 (consent.version, Plan::Project(consent), view)
             }
         };
         if version != choice.version {
             return Err(STALE);
         }
-        let nonce = app.offers.issue(choice.kind.key(&choice.target), plan)?;
+        let nonce = app
+            .schedules
+            .offers
+            .issue(choice.kind.key(&choice.target), plan)?;
         Ok(json!({"kind":choice.kind, "target":choice.target, "nonce":nonce, "consent":view}))
     })
     .await
 }
 
-async fn enable(
-    State(app): State<Arc<Schedules>>,
-    Json(ticket): Json<Ticket>,
-) -> ApiResult<Json<()>> {
-    blocking(app, move |app, db| {
-        let plan = app.offers.take(&ticket.nonce)?;
-        let now = (app.clock)();
+async fn enable(State(app): State<Arc<App>>, Input(ticket): Input<Ticket>) -> ApiResult<Json<()>> {
+    query(&app.clone(), move |db| {
+        let plan = app.schedules.offers.take(&ticket.nonce)?;
+        let now = app.now();
         match (ticket.kind, plan) {
             (Kind::Discover, Plan::Topic(consent)) if consent.scope.topic == ticket.target => {
-                db.enable_schedule(&consent, now)
+                db.enable_schedule(&consent, now)?;
             }
             (Kind::Project, Plan::Project(consent)) if consent.project.id == ticket.target => {
-                db.enable_project(&consent, || now)
+                db.enable_project(&consent, || now)?;
             }
             _ => return Err(STALE),
         }
-        .map_err(|_| STALE)
+        Ok(())
     })
     .await
 }
 
 async fn cancel_review(
-    State(app): State<Arc<Schedules>>,
-    Json(ticket): Json<Ticket>,
+    State(app): State<Arc<App>>,
+    Input(ticket): Input<Ticket>,
 ) -> ApiResult<StatusCode> {
-    app.offers.take(&ticket.nonce)?;
+    app.schedules.offers.take(&ticket.nonce)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -332,41 +357,50 @@ struct Target {
     version: i64,
 }
 
-async fn stop(State(app): State<Arc<Schedules>>, Json(stop): Json<Target>) -> ApiResult<Json<()>> {
-    blocking(app, move |_, db| {
+async fn stop(State(app): State<Arc<App>>, Input(stop): Input<Target>) -> ApiResult<Json<()>> {
+    query(&app, move |db| {
         match stop.kind {
-            Kind::Discover => db.stop_schedule(&stop.target, stop.version),
-            Kind::Project => db.stop_project(&stop.target, stop.version),
+            Kind::Discover => db.stop_schedule(&stop.target, stop.version)?,
+            Kind::Project => db.stop_project(&stop.target, stop.version)?,
         }
-        .map_err(|_| STALE)
+        Ok(())
     })
     .await
 }
 
 async fn inspect(
-    State(app): State<Arc<Schedules>>,
-    Json(choice): Json<Target>,
+    State(app): State<Arc<App>>,
+    Input(choice): Input<Target>,
 ) -> ApiResult<Json<Value>> {
-    blocking(app, move |app, db| {
+    query(&app.clone(), move |db| {
         let Target {
             kind,
             target,
             version,
         } = choice;
         let state = match kind {
-            Kind::Discover => db.schedule(&target),
-            Kind::Project => db.project_schedule(&target),
+            Kind::Discover => db.schedule(&target)?,
+            Kind::Project => db.project_schedule(&target)?,
+        };
+        if !state.pending {
+            return Err(Refusal::AlreadyReviewed.into());
         }
-        .map_err(|_| FAILURE)?;
-        if !state.pending || state.version != version {
+        if state.version != version {
             return Err(STALE);
         }
+        let mut changed = None;
         let view = match kind {
             Kind::Discover => {
-                super::discover::view(db.pending_collection(&target, version).map_err(|_| STALE)?)
+                let pages = db.pending_collection(&target, version)?;
+                let new = db.new_reports(&target, &pages)?;
+                let new: Vec<_> = new.iter().map(|report| report.id.clone()).collect();
+                let mut view = super::discover::view(pages);
+                view["new"] = json!(new);
+                view
             }
             Kind::Project => {
-                let draft = db.project_draft(&target, version).map_err(|_| STALE)?;
+                let draft = db.project_draft(&target, version)?;
+                changed = draft.changed;
                 let (repository, root) = match &draft.scope.source {
                     ProjectSource::GitHub { repository, .. } => (Some(repository), None),
                     ProjectSource::Folder { root, .. } => (None, Some(root)),
@@ -375,7 +409,7 @@ async fn inspect(
                     "repository":repository, "root":root})
             }
         };
-        let nonce = app.drafts.issue(
+        let nonce = app.schedules.drafts.issue(
             kind.key(&target),
             Draft {
                 kind,
@@ -385,7 +419,7 @@ async fn inspect(
         )?;
         Ok(
             json!({"kind":kind, "target":target, "nonce":nonce, "version":version,
-            "updated":state.updated, "view":view}),
+            "updated":state.updated, "changed":changed, "view":view}),
         )
     })
     .await
@@ -401,23 +435,20 @@ struct Resolution {
 }
 
 async fn resolve(
-    State(app): State<Arc<Schedules>>,
-    Json(choice): Json<Resolution>,
+    State(app): State<Arc<App>>,
+    Input(choice): Input<Resolution>,
 ) -> ApiResult<Json<Value>> {
-    blocking(app, move |app, db| {
-        let draft = app.drafts.take(&choice.nonce)?;
+    query(&app.clone(), move |db| {
+        let draft = app.schedules.drafts.take(&choice.nonce)?;
         if draft.kind != choice.kind || draft.target != choice.target {
             return Err(STALE);
         }
-        let now = (app.clock)();
+        let now = app.now();
         if draft.kind == Kind::Discover {
-            db.resolve_collection(&draft.target, draft.version, choice.keep, now)
-                .map_err(|_| STALE)?;
+            db.resolve_collection(&draft.target, draft.version, choice.keep, now)?;
             return Ok(Value::Null);
         }
-        let resolved = db
-            .resolve_project(&draft.target, draft.version, choice.keep, now)
-            .map_err(|_| STALE)?;
+        let resolved = db.resolve_project(&draft.target, draft.version, choice.keep, now)?;
         if !choice.keep {
             return Ok(Value::Null);
         }
@@ -426,28 +457,27 @@ async fn resolve(
                 repository,
                 repository_id,
                 ..
-            } => Some(json!({"repository":repository, "repository_id":repository_id.to_string(),
-                "commit":resolved.commit})),
+            } => Some(
+                json!({"repository":repository, "repository_id":repository_id.to_string(),
+                "commit":resolved.commit}),
+            ),
             ProjectSource::Folder { .. } => None,
         };
-        let snapshot = Snapshot::new(resolved.scope.files, resolved.facts, vec![]);
-        let context = crate::summary::Context {
-            project_id: draft.target.clone(),
-            draft: snapshot.draft.clone(),
-        };
-        let (_, key) = context
-            .inputs(&snapshot.facts, github.is_some())
-            .map_err(|_| FAILURE)?;
-        let recorded = db.recorded(&draft.target, &key).map_err(|_| FAILURE)?;
-        Ok(json!({"project_id":draft.target, "recorded":recorded, "snapshot":snapshot, "github":github}))
+        let key = summary::earlier_key(&draft.target, &resolved.facts, github.is_some())
+            .map_err(|_| LOCAL)?;
+        let recorded = db.recorded(&draft.target, &key)?;
+        Ok(
+            json!({"project_id":draft.target, "recorded":recorded, "github":github,
+            "snapshot":{"used":resolved.scope.files, "skipped":[], "facts":resolved.facts}}),
+        )
     })
     .await
 }
 
 async fn cancel_draft(
-    State(app): State<Arc<Schedules>>,
-    Json(ticket): Json<Ticket>,
+    State(app): State<Arc<App>>,
+    Input(ticket): Input<Ticket>,
 ) -> ApiResult<StatusCode> {
-    app.drafts.take(&ticket.nonce)?;
+    app.schedules.drafts.take(&ticket.nonce)?;
     Ok(StatusCode::NO_CONTENT)
 }

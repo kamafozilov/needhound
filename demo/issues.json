@@ -1,13 +1,14 @@
 {
-  "checkpoint": "issues-v1",
   "reports": [
     {
       "id": "orchard/site#17",
+      "heading": "Full rebuild after a README edit",
       "url": "https://github.example/orchard/site/issues/17",
       "text": "Our CI rebuilt the whole site after a README edit. We had to compare both runs by hand to find which file changed the cache key."
     },
     {
       "id": "harbor/worker#42",
+      "heading": "Cache lost after a runner upgrade",
       "url": "https://github.example/harbor/worker/issues/42",
       "text": "A runner upgrade invalidated our build cache. The logs only show a new key. Which tool version changed between jobs?"
     }
