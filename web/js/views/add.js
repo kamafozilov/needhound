@@ -1,7 +1,7 @@
 import { h, put, button, back, say, field, waiting, focus, redraw, icon } from '../ui.js'
 import { prepare, get } from '../api.js'
 import { need, store } from '../state.js'
-import { gate, step, RETURN } from '../gates.js'
+import { gate, step, RETURN, ready } from '../gates.js'
 import { reading, way } from '../reading.js'
 import { draft } from '../draft.js'
 
@@ -11,7 +11,7 @@ export const section = 'projects'
 export const title = () => 'Add a project'
 export const load = async ({ params, query }) => {
   if (params.source && !['folder', 'github'].includes(params.source)) throw Object.assign(new Error(), { status: 404 })
-  await need('projects', 'library'); const agents = await get('/agents'); draft.agentReady = agents.some(one => one.added)
+  await need('projects', 'library'); const agents = await get('/agents'); draft.agentReady = agents.some(ready)
   return { source: params.source }
 }
 export const render = ({ source }, ctx) => {

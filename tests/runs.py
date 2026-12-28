@@ -315,6 +315,41 @@ def cannot_start(s):
     s.absent("Share without a result")
 
 
+@check("A signed-out agent can be configured but cannot start a review", real_only=True)
+def sign_in_first(s):
+    change(s.home, "claude", signed=None)
+    s.page.evaluate("import('/assets/js/api.js').then(m => m.approve('/agents/check'))")
+    link(s)
+    pick(s, "Releases")
+    review(s)
+    s.see("Sign in to Claude Code first")
+    s.absent("Share without a result")
+    before = exact(s)
+    s.press("Open Agents")
+    change(s.home, "claude", signed="plan")
+    s.press("Check this computer")
+    s.see("Claude Code knows NeedHound now")
+    s.press("Back to the text")
+    s.see("Share this text once with Claude Code")
+    assert exact(s) == before
+    s.press("Allow one result")
+    choose(s, "Other")
+    assert not s.page.get_by_role("switch").is_checked()
+
+
+@check("Read again offers fresh files even while the last read is in memory", real_only=True)
+def read_again(s):
+    link(s)
+    path = s.home / "code/Harbor/README.md"
+    path.write_text("A later edit before the review.")
+    s.press("Read again")
+    s.see("Read Harbor again")
+    s.absent("A later edit")
+    s.press("Read", "Choose the text")
+    s.see("A later edit before the review.")
+    s.absent("Removing a bad release")
+
+
 @check("Another run is open", real_only=True)
 def another_run(s):
     ready(s)
@@ -537,6 +572,32 @@ def own_agent(s):
     record(s, "Not enough evidence", (), "my-agent 1.4.0, as it named itself")
 
 
+@check("An immediate result after Let it read shows the new idea", real_only=True)
+def immediate(s):
+    link(s)
+    pick(s, "Releases")
+    review(s)
+    choose(s, "Other")
+    share(s, press="Share and copy the prompt")
+    s.see("only if result_allowed is true")
+    agent = s.agent("fast-client")
+
+    def answer():
+        _, read = agent.read()
+        returns(agent, read, ideas(read, "Check for missing release notes"))
+
+    thread = threading.Thread(target=answer, daemon=True)
+    thread.start()
+    s.see("A program wants to read this")
+    s.rest(800)
+    s.network(delay=200)
+    s.press("Let it read")
+    thread.join(10)
+    s.see("1 new idea for Harbor")
+    s.see("Check for missing release notes")
+    s.absent("The ideas were removed")
+
+
 # S53. Working
 
 @check("The agent works, a result is refused, and new ideas come", real_only=True)
@@ -645,6 +706,16 @@ def compares(s):
     s.see("2 results to compare")
     address = s.path()
     s.shot("S54.3")
+    s.go("/projects/" + s.rivet)
+    s.see("Results to compare")
+    s.press("Results")
+    s.see("2 to compare")
+    s.absent("Ideas removed")
+    s.page.locator("main a[href*='/results/']").first.click()
+    s.see("Results to compare")
+    s.absent("The ideas in this result were removed")
+    assert s.control("Compare Show what").get_attribute("href").startswith("/updates/")
+    s.open(address)
     s.press("Compare Show what")
     s.see("What should happen?")
     s.press("Separate idea")
