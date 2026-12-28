@@ -99,6 +99,7 @@ def nothing_starts_without_a_click(desk):
     for name in NAMES:
         assert desk.stages(name)[0] == "Not found by NeedHound"
         expect(desk.card(name)).to_contain_text("NeedHound looks only where the terminal that started it looks.")
+        expect(desk.card(name).get_by_role("link", name=f"Install {NAMES[name]}")).to_be_visible()
         assert not desk.card(name).get_by_role("button").count(), "It offers a program that is not there"
     desk.look("S55.3")
     names.rename(desk.home / "bin")

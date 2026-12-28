@@ -4,7 +4,7 @@ import { h, put, button, go, link, icon, card, say, facts, focus, redraw, waitin
 import { prepare, approve, cancel } from './api.js'
 import { refresh, store } from './state.js'
 import { draft } from './draft.js'
-import { gate, step, steps, RETURN } from './gates.js'
+import { gate, step, steps, RETURN, ready } from './gates.js'
 import { size, count, at, now, list } from './format.js'
 
 const SHARE = () => gate('later', 'Share the text you choose', h('p', 'You see the exact text first.'))
@@ -116,7 +116,7 @@ export const reading = (root, ctx, { leave, backTo, again }) => {
 // A linked project is read again from its page. The answer says which first step fits.
 export const readAgain = async (root, ctx, project, { leave, stay } = {}) => {
   const flow = reading(root, ctx, { leave, backTo: project.name, again: () => readAgain(root, ctx, project, { leave, stay }) })
-  const agents = store.agents; draft.agentReady = agents ? agents.some(one => one.added) : undefined
+  const agents = store.agents; draft.agentReady = agents?.some(ready)
   const offer = await prepare(`/projects/${project.id}/read`)
   offer.repository ? flow.check(offer) : flow.choose({ ...offer, kind: 'folder', project_id: project.id })
 }

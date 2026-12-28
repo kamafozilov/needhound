@@ -21,7 +21,7 @@ pub(super) use desk::{Runs, current, start, stop_where};
 /// How long a review waits for the agent, and how long the agent then has.
 const WAITING: i64 = 600;
 const WORKING: i64 = 900;
-const PROMPT: &str = "Use the needhound tools. Call read_context, follow its task, then call submit_result once. Do not use other tools.";
+const PROMPT: &str = "Use the needhound tools. Call read_context and follow its task. Call submit_result once only if result_allowed is true. Otherwise answer here. Do not use other tools.";
 
 /// A review as the person saw it. Nothing can read it before they approve it.
 pub(super) struct Offer {

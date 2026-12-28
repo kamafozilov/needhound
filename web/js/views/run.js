@@ -2,7 +2,7 @@ import { h, put, button, go, act, link, back, icon, page, card, time, say, seg, 
 import { get, prepare, approve, cancel } from '../api.js'
 import { need, refresh, store, changes } from '../state.js'
 import { idea } from '../model.js'
-import { gate, step, steps, AGENTS, RETURN, reader } from '../gates.js'
+import { gate, step, steps, AGENTS, RETURN, reader, configured, ready } from '../gates.js'
 import { draft } from '../draft.js'
 import { ideaRows, rowsHead } from '../rows.js'
 import { bytes, size, weight, count, at, left, now, list, sentence } from '../format.js'
@@ -15,14 +15,11 @@ const projectOf = id => store.projects.find(one => one.id === id)
 const way = at => steps('Steps of a run', ['Choose', 'Review and share', 'Agent run'], at)
 const PLAN = { claude: ['Claude Code uses your own plan. NeedHound cannot see your limits or charges.', 'Type /usage in Claude Code to check.'], codex: ['Codex uses your own plan. NeedHound cannot see your limits or charges.', 'Type /status in Codex to check.'], other: ['Your agent may use a paid plan. NeedHound cannot see its limits or charges.', 'Check them in that agent.'] }
 
-// An agent that was checked is ready if its settings name this NeedHound and do not turn it off. Without a check, it is ready
-// if it was here before.
-const ready = agent => agent?.added == null ? Boolean(agent?.seen) : agent.added && !agent.off && agent.command_matches !== false
-
 export const load = async ({ params, query }) => {
   await need('library', 'projects')
   if (params.id) {
     const run = await get(`/runs/${params.id}`), { kind, topic, reference } = run.result ?? {}
+    if (run.ended && store.state.run?.id === run.id) await need('library', 'projects')
     const seen = kind === 'candidate' && await get(`/public/discover/${encodeURIComponent(topic)}`).catch(() => null)
     return { run, checked: Boolean(seen && seen.analyses.find(one => one.reference === reference)?.assessment) }
   }
@@ -49,14 +46,14 @@ const fresh = (data, ctx) => {
     [kind === 'project' ? gate('later', 'Read your files once', h('p', 'You approve the exact files again.')) : gate('later', 'Choose two or three reports'), gate('later', 'Share the text you choose', h('p', 'You see the exact text first.')), RETURN()]))
   memory.chosen ??= new Set(kind === 'project' ? read.items.filter(one => one.state === 'shared').map(one => one.id) : [])
   memory.question ??= ''
-  memory.agent ??= data.agents.find(one => ready(one) && one.signed_in !== false)?.agent ?? 'claude'
+  memory.agent ??= (data.agents.find(ready) ?? data.agents.find(configured))?.agent ?? 'claude'
   let offer = null, allow = false, trouble = null, shown = null, since = -Infinity
   // The same record that goes into the text.
   const record = () => { const { raw } = item; return { idea_id: item.id, revision: item.revision, decision: item.history[0]?.state ?? 'active', decision_version: item.version, recorded_at: raw.recorded_at, ...(raw.analysis ? { discover: raw.analysis.reply } : { project_id: raw.project_id, recommendation: raw.recommendation }) } }
 
   const chosen = () => kind === 'project' ? read.items.filter(one => memory.chosen.has(one.id)) : kind === 'discover' ? picked.reports : [item]
   const used = () => chosen().reduce((sum, one) => sum + weight(one.excerpt ?? one.text ?? JSON.stringify(record(), null, 2)), 0) + weight(memory.question)
-  const from = kind === 'project' ? gate('open', 'You allowed one read', h('p', `${list(read.files)}, ${at(read.at)}. ${count(read.items.length, 'item')} found.`)) : kind === 'discover' ? gate('open', 'You searched public reports', h('p', `You chose ${count(picked.reports.length, 'report')}.`)) : gate('open', 'This idea is in your library', h('p', `Revision ${item.revision}.`))
+  const from = kind === 'project' ? gate('open', 'You allowed one read', h('p', `${list(read.files)}, ${at(read.at)}. ${count(read.items.length, 'item')} found. `, link('Read again', `/projects/${project.id}?next=read`))) : kind === 'discover' ? gate('open', 'You searched public reports', h('p', `You chose ${count(picked.reports.length, 'report')}.`)) : gate('open', 'This idea is in your library', h('p', `Revision ${item.revision}.`))
 
   const choose = () => {
     const question = h('textarea.input', { rows: 3, maxlength: 1000, 'data-keep': 'question', placeholder: kind === 'project' ? 'For example: Why does our CI cache miss?' : 'For example: Is there a tool that already does this?', oninput: event => { memory.question = event.target.value; totals() } })
@@ -106,12 +103,13 @@ const fresh = (data, ctx) => {
   const share = () => {
     const agent = data.agents.find(one => one.agent === memory.agent), name = AGENTS[memory.agent], known = memory.agent === 'other' || ready(agent), busy = store.state.run
     const opens = memory.agent === 'claude' ? 'open Claude Code' : memory.agent === 'codex' ? 'copy the command' : 'copy the prompt'
-    const choice = seg('Agent', [['claude', 'Claude Code'], ['codex', 'Codex'], ['other', 'Other']], memory.agent, value => { memory.agent = value; draw() })
+    const choice = seg('Agent', [['claude', 'Claude Code'], ['codex', 'Codex'], ['other', 'Other']], memory.agent, value => { if (value !== memory.agent) allow = false; memory.agent = value; draw() })
     const result = h('input.switch', { type: 'checkbox', role: 'switch', checked: allow, 'data-keep': 'allow', onchange: event => { allow = event.target.checked; draw() } })
     draft.back = { name: home[0], agent: memory.agent, href: `/runs/new?${kind === 'project' ? 'project' : kind === 'discover' ? 'topic' : 'idea'}=${encodeURIComponent(kind === 'project' ? project.id : kind === 'discover' ? data.topic : item.id)}&step=text` }
     let ask; shown = around()
     if (offer.blocked || store.state.settings.sharing_blocked) ask = [gate('now', 'Sharing is blocked', [h('p', 'You blocked sharing in Settings. Nothing leaves NeedHound until you allow it again.'), h('div.row-btns', go('Open sharing settings', '/settings/sharing', { kind: 'main' }))]), RETURN()]
     else if (busy) ask = [gate('now', 'Another run is open', [h('p', `${AGENTS[busy.agent]} still has access to the text for ${busy.target.name}. Only one run can be open.`), h('div.row-btns', go('Open that run', `/runs/${busy.id}`, { kind: 'main' }), button('Stop that run', async () => { try { await approve(`/runs/${busy.id}/stop`) } catch (error) { if (error.code !== 'stale') notice(error.message, { kind: 'alert' }) } await refresh('state'); draw() }))]), RETURN()]
+    else if (!known && configured(agent)) ask = [gate('now', `Sign in to ${name} first`, [choice, h('p', `The last check found you signed out. Run `, h('span.mono', memory.agent), ' in a terminal to sign in, then choose Check this computer in Agents. Nothing was shared.'), h('div.row-btns', go('Open Agents', '/settings/agents?back=text', { kind: 'main' }))]), RETURN()]
     else if (!known) ask = [gate('now', `Connect ${name} first`, [choice, h('p', `${name} does not know NeedHound yet. Your text stays here while you connect it.`), h('div.row-btns', go(`Connect ${name}`, '/settings/agents?back=text', { kind: 'main' }))]), RETURN()]
     else ask = [
       gate('now', `Share this text once with ${name === 'Your agent' ? 'your agent' : name}`, [choice, h('p', PLAN[memory.agent][0], ' ', PLAN[memory.agent][1], ' If you have extra credits, a run may use them.'), h('p', memory.agent === 'other' ? 'Your agent' : name, ' may send the text to its provider. It also keeps its own tools, and NeedHound cannot limit them.'), memory.agent === 'other' && h('p', 'It needs the NeedHound tools. ', link('See how to connect it', '/settings/agents?back=text'))]),
@@ -149,7 +147,7 @@ const fresh = (data, ctx) => {
   put(root, choose())
   if (ctx.query.get('step') === 'text') review()
   // What the choice depends on can change by itself. A click that was already on its way must not share.
-  const around = () => JSON.stringify([store.state.run?.id, store.state.settings.sharing_blocked, data.agents.map(ready)])
+  const around = () => JSON.stringify([store.state.run?.id, store.state.settings.sharing_blocked, data.agents.map(one => [configured(one), ready(one)])])
   ctx.changed = async () => {
     if (!offer) return
     data.agents = await get('/agents').catch(() => data.agents)
@@ -173,13 +171,17 @@ const open = (first, ctx, checked) => {
   const reload = async () => {
     const mine = ++turn, next = await get(`/runs/${run.id}`).catch(() => null)
     if (!next || mine !== turn || (run.ended && JSON.stringify(next) === JSON.stringify(run))) return
-    if (next.ended) { await need('library', 'projects').catch(() => {}); if (mine !== turn) return }
+    if (next.ended && next.result?.kind === 'ideas') {
+      try { await refresh('library', 'projects') }
+      catch { if (mine === turn) notice('The run ended, but its ideas could not load. Open the run again.', { kind: 'alert' }); return }
+      if (mine !== turn) return
+    }
     show(next, next.state !== run.state)
   }
   const send = async (method, path, body, gone) => {
     turn++
     // The run is read again after the shared state, because the agent may have moved on since this answer.
-    try { let next = await method(`/runs/${run.id}${path}`, body); await refresh('state'); next = await get(`/runs/${run.id}`); turn++; show(next, next.state !== run.state); return true }
+    try { await method(`/runs/${run.id}${path}`, body); await refresh('state'); await reload(); return true }
     catch (error) { turn++; await reload(); notice(error.code !== 'stale' ? error.message : run.ended ? 'This run already ended.' : gone, { kind: 'alert' }) }
   }
   const change = (body, gone) => send(prepare, '', body, gone)
