@@ -508,6 +508,15 @@ fn local_proposals_need_separate_reports_and_a_fresh_human_check() -> Result<()>
     b.excerpt = "A duplicate arrives when the response is lost.".into();
     pages.github.as_mut().unwrap().reports = vec![a.clone()];
     pages.ask.as_mut().unwrap().reports = vec![b.clone()];
+    pages.github.as_mut().unwrap().reports[0].url =
+        "https://github.com/example/sample-sandbox/issues/51".into();
+    let probe = needhound::discover::Search {
+        complete: Some(pages),
+        ..Default::default()
+    };
+    assert!(probe.proposals(TOPIC, &[])?.is_empty());
+    let mut pages = probe.complete.unwrap();
+    pages.github.as_mut().unwrap().reports[0] = a.clone();
     db.checkpoint(TOPIC, 1, &pages)?;
     let app = Fixture::new(db)?;
     let first = app.get(SAVED);
