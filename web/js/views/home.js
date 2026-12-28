@@ -12,8 +12,8 @@ export const section = 'home'
 export const title = () => 'Home'
 const NEWEST = 8, SOME = 5
 export const load = async () => {
-  const [log] = await Promise.all([get('/activity'), need('library', 'projects', 'schedule')])
-  return { log }
+  const [log, topics] = await Promise.all([get('/activity'), get('/public/discover'), need('library', 'projects', 'schedule')])
+  return { log, topics }
 }
 const ideas = () => store.library.ideas.map(raw => idea(raw, store.library.projects))
 
@@ -21,7 +21,7 @@ const ideas = () => store.library.ideas.map(raw => idea(raw, store.library.proje
 const stat = (glyph, name, value, text, href, waits) => h('a.stat', { href, class: waits && 'is-on', 'data-keep': `stat-${name}` }, h('span.stat-name', icon(glyph), name), h('span.stat-value', number(value)), h('span.stat-note.clip', text))
 const latestOf = (items, word) => { const last = items.map(item => item.decided).filter(Boolean).sort().at(-1); return last ? [`${word} `, time(last, at)] : `${word} on a date that was not recorded` }
 
-export const render = ({ log }, ctx) => {
+export const render = ({ log, topics }, ctx) => {
   const root = h('div.fill')
   let { events } = log, fresh = 0
   const items = open(ideas()), shown = items.slice(0, NEWEST), heading = h('span.card-note', { role: 'status' })
@@ -64,12 +64,21 @@ export const render = ({ log }, ctx) => {
       set.length ? h('ul.lines', set.sort((a, b) => a.schedule.due - b.schedule.due).slice(0, 4).map(one => h('li', h('a.line', { href: '/schedule', 'data-keep': `plan-${one.target}` }, badge({ mark: one.kind === 'project' ? one.mark : null }), h('span.line-main', h('span.clip', one.name), h('small', every(one.schedule.hours))), h('span.line-end', on ? time(one.schedule.due, due) : 'Off')))))
         : h('p.card-text', 'None. NeedHound reads only when you ask.'))
   }
+  const discover = () => {
+    if (!topics.length) return null
+    const rank = one => one.pending ? 0 : one.proposals ? 1 : 2
+    return card('Discover', { more: link('All topics', '/discover') }, h('ul.lines', topics.toSorted((a, b) => rank(a) - rank(b)).slice(0, SOME).map(one => {
+      const topic = encodeURIComponent(one.topic), open = `/discover/${topic}`
+      const note = one.pending ? 'New reports to review' : one.proposals ? count(one.proposals, 'proposal to check', 'proposals to check') : one.partial ? 'Search incomplete' : one.unchanged ? 'Same reports as last time' : 'No new local proposal'
+      return h('li.line', badge({}), h('span.line-main', h('a.quiet-link.clip', { href: open }, one.topic), h('small', note)), go(one.pending ? 'Review' : one.proposals || one.partial ? 'Open' : 'Search again', one.pending ? `/schedule/discover/${topic}` : one.proposals || one.partial ? open : `${open}?next=search`, { kind: 'slim' }))
+    })))
+  }
   const KIND = { read: ['file', 'Read'], search: ['discover', 'Search'], run: ['agent', 'Agent run'], check: ['check', 'Your check'], schedule: ['calendar', 'Scheduled read'], project: ['folder', 'Project change'] }
   const latest = () => events.length > 0 && card('Latest activity', { more: link('Activity', '/activity') },
     h('ul.lines', events.slice(0, 4).map(one => h('li', h('a.line', { href: one.link, 'data-keep': `event-${one.id}` }, h('span.line-mark', icon(KIND[one.kind][0])), h('span.line-main', h('span.clip', `${KIND[one.kind][1]}, ${one.target.name}`), one.ended ? h('small.clip', { title: one.text }, one.text) : busy(one.text)), h('span.line-end', time(one.started, brisk)))))))
   const draw = () => {
     const all = ideas(), rest = all.filter(waits).length
-    redraw(live, band()); redraw(strip, numbers(all)); redraw(side, projects(), reads(), latest())
+    redraw(live, band()); redraw(strip, numbers(all)); redraw(side, discover(), (store.projects.length || !topics.length) && projects(), reads(), latest())
     put(heading, `${number(rest)} to decide`)
     redraw(acts, fresh > 0 && button(`Show ${count(fresh, 'update')}`, () => ctx.reload(), { glyph: 'again', keep: 'updates' }), go('Search public reports', '/discover', { glyph: 'discover' }), go('Add a project', '/add', { glyph: 'plus', kind: 'main' }))
   }
@@ -78,6 +87,7 @@ export const render = ({ log }, ctx) => {
     const before = JSON.stringify([store.library, store.projects])
     await refresh('library', 'schedule', 'projects')
     events = (await get('/activity').catch(() => null))?.events ?? events
+    topics = await get('/public/discover').catch(() => topics)
     if (!ctx.active()) return
     if (!list && JSON.stringify([store.library, store.projects]) !== before) return ctx.reload({ hold: true })
     list?.sync()
@@ -90,9 +100,9 @@ export const render = ({ log }, ctx) => {
   const linked = store.projects.length, decided = store.library.ideas.length
   const first = one => { const [state, action, href] = nextStep(one), off = one.state !== 'linked'; return h('li.line', badge({ mark: one.mark, off: one.state === 'disconnected' }, true), h('span.line-main', h('span', one.name), h('small', off ? state : one.last_read ? ['Read ', time(one.last_read, at)] : 'Not read yet')), go(action, href, { keep: `get-${one.id}`, 'aria-label': `${action} for ${one.name}` })) }
   const main = list ? card('Newest ideas', { more: heading, kind: 'is-list', foot: link('See all ideas', '/ideas') }, list)
-    : decided ? card('Newest ideas', {}, empty('done', 'You decided on every idea', 'New ideas appear here after your agent looks at a project or at public reports.', go('Saved ideas', '/library/saved', { keep: 'saved' }), go('Dismissed ideas', '/library/dismissed')))
+    : decided ? card('Newest ideas', {}, empty('done', 'You decided on every idea', 'Check a proposal in Discover or ask your agent for more ideas.', go('Saved ideas', '/library/saved', { keep: 'saved' }), go('Dismissed ideas', '/library/dismissed')))
     : linked ? card('Get your first ideas', { foot: linked > NEWEST && link(`All ${number(linked)} projects`, '/projects') }, h('p.card-text', 'Your projects are linked. Choose what your agent may read to get the first ideas.'), h('ul.lines.is-tall', store.projects.slice(0, NEWEST).map(first)))
-    : card('Where should NeedHound look?', { more: link('See an example', '/example') }, h('ul.starts', start('folder', 'Improve a project', 'Link a folder or a public GitHub repository and get ideas with evidence. You approve every read first.', '/add', 'Add a project'), start('discover', 'Find something new', 'Search public reports for a need that nobody has met yet. You see every request first.', '/discover', 'Search public reports')))
+    : card('Where should NeedHound look?', { more: link('See an example', '/example') }, h('ul.starts', start('folder', 'Improve a project', 'Link a folder or a public GitHub repository and get ideas with evidence. You approve every read first.', '/add', 'Add a project'), start('discover', 'Find something new', 'Check local proposals from public reports. No project or agent required.', '/discover', 'Search public reports')))
   draw()
   return put(root, page({ title: 'Home', acts }, live, strip, h('div.home-grid', main, side)))
 }

@@ -495,6 +495,88 @@ fn saved_topic(path: &std::path::Path) -> Result<Library> {
     Ok(db)
 }
 
+#[test]
+fn local_proposals_need_separate_reports_and_a_fresh_human_check() -> Result<()> {
+    let dir = tempdir()?;
+    let mut db = saved_topic(dir.path())?;
+    let mut pages = db.search(TOPIC)?.complete.unwrap();
+    let mut a = pages.github.as_ref().unwrap().reports[0].clone();
+    let mut b = pages.ask.as_ref().unwrap().reports[0].clone();
+    a.title = "Webhook retries cause duplicates".into();
+    b.title = "Duplicate webhook deliveries".into();
+    a.excerpt = "A duplicate arrives with the same event identifier.".into();
+    b.excerpt = "A duplicate arrives when the response is lost.".into();
+    pages.github.as_mut().unwrap().reports = vec![a.clone()];
+    pages.ask.as_mut().unwrap().reports = vec![b.clone()];
+    db.checkpoint(TOPIC, 1, &pages)?;
+    let app = Fixture::new(db)?;
+    let first = app.get(SAVED);
+    let proposal = &first["proposals"][0];
+    assert_eq!(proposal["reply"]["title"], "Duplicate guard for webhooks");
+    assert_eq!(proposal["reply"]["reports"][0]["quote"], a.excerpt);
+    assert_eq!(proposal["reply"]["reports"][1]["quote"], b.excerpt);
+    assert_eq!(proposal["agent"], Value::Null);
+    assert_eq!(app.get("/api/library")["ideas"], json!([]));
+    assert_eq!(app.get(SAVED)["analyses"], json!([]));
+    let path = format!("{SAVED}/{}/check", proposal["reference"].as_str().unwrap());
+    let mut check = json!({"revision":2,"assessment":{"kind":"supported","independent":true,
+        "same_need":true,"gap_confirmed":false,"source":"Relay guide","observation":"No duplicate check"}});
+    app.refuse("PUT", &path, check.clone(), "invalid");
+    check["assessment"]["gap_confirmed"] = json!(true);
+    check["revision"] = json!(1);
+    app.refuse("PUT", &path, check.clone(), "stale");
+    check["revision"] = json!(2);
+    let result = app.call("PUT", &path, check.clone(), StatusCode::OK);
+    app.refuse("PUT", &path, check, "already_reviewed");
+    let library = app.get("/api/library");
+    assert_eq!(library["ideas"][0]["id"], result["id"]);
+    assert_eq!(library["ideas"][0]["analysis"]["local"], true);
+    assert_eq!(app.calls(), 0);
+    drop(app);
+
+    let mut db = Library::open(dir.path())?;
+    db.checkpoint(TOPIC, 2, &pages)?;
+    let same = db.search(TOPIC)?;
+    let records = db.analyses(TOPIC, &same)?;
+    assert!(same.unchanged && same.proposals(TOPIC, &records)?.is_empty());
+    let reviewed = db.review_reports(Selection {
+        topic: TOPIC.into(),
+        revision: 3,
+        ids: vec![a.id.clone(), b.id.clone()],
+    })?;
+    assert!(db.previous_analysis(&reviewed)?.is_none());
+
+    b.excerpt = "Duplicate events also share the same payload.".into();
+    b.digest = "changed".into();
+    pages.ask.as_mut().unwrap().reports = vec![b.clone()];
+    db.checkpoint(TOPIC, 3, &pages)?;
+    let next = db.search(TOPIC)?;
+    assert_eq!(next.changed, vec![b.id.clone()]);
+    let updated = serde_json::to_value(next.proposals(TOPIC, &records)?)?;
+    assert_ne!(updated[0]["reference"], proposal["reference"]);
+    assert!(
+        updated[0]["reply"]["proposal"]
+            .as_str()
+            .unwrap()
+            .contains("identical content")
+    );
+    db.checkpoint(TOPIC, 4, &pages)?;
+    let repeated = db.search(TOPIC)?;
+    assert!(repeated.unchanged);
+    assert_eq!(
+        serde_json::to_value(repeated.proposals(TOPIC, &records)?)?[0]["reference"],
+        updated[0]["reference"]
+    );
+
+    pages.ask.as_mut().unwrap().people = vec![vec![a.id, b.id]];
+    db.checkpoint(TOPIC, 5, &pages)?;
+    assert!(db.search(TOPIC)?.proposals(TOPIC, &[])?.is_empty());
+    pages.ask = None;
+    db.checkpoint(TOPIC, 6, &pages)?;
+    assert!(db.search(TOPIC)?.proposals(TOPIC, &[])?.is_empty());
+    Ok(())
+}
+
 /// Two chosen reports, and a correct candidate about them.
 fn chosen(db: &Library) -> Result<(Reviewed, Value)> {
     let search = db.search(TOPIC)?;

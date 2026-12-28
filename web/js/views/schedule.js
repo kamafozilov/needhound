@@ -114,7 +114,7 @@ const set = (target, ctx) => {
       [trouble && say(trouble, { kind: 'alert', actions: button('Prepare it again', ask) }), scope],
       [gate('open', project ? 'You allowed a read like this' : 'You approved a search like this', h('p', replacing ? `Now: ${every(plan.hours).toLowerCase()}.` : 'In this session.')),
         gate('now', 'Repeat it on a schedule', [seg('How often', [[6, 'Every 6 hours'], [24, 'Every 24 hours'], [168, 'Every 7 days']], hours, value => { hours = value; ask(); draw() }), h('p', 'First read: ', offer ? [h('span.strong', time(offer.consent.first, due)), active ? '.' : ', if schedules are on by then.'] : trouble ? 'not ready.' : 'preparing.'), h('p', 'Nothing is shared with an agent. Missed times are not repeated.'), h('div.row-btns', button(replacing ? 'Replace the schedule' : 'Set the schedule', turnOn, { kind: 'main', disabled: !offer, keep: 'turn-on' }), button('Cancel', () => { if (offer) cancel('/public/schedule/review', { kind: target.kind, target: target.target, nonce: offer.nonce }).catch(() => {}); ctx.go('/schedule') }, { kind: 'quiet' }))]),
-        gate(active ? 'open' : 'later', active ? 'Schedules are running' : 'Turn schedules on', h('p', active ? 'One switch for every schedule.' : 'A separate step, after this one.')), gate('later', 'Share with an agent', h('p', 'Always asked again, for each result.'))]))
+        gate(active ? 'open' : 'later', active ? 'Schedules are running' : 'Turn schedules on', h('p', active ? 'One switch for every schedule.' : 'A separate step, after this one.')), project ? gate('later', 'Share with an agent', h('p', 'Always asked again, for each result.')) : gate('later', 'Review new reports', h('p', 'Keep them in Discover to look for local proposals. Sharing with an agent is optional.'))]))
   }
   draw(); if (ready) ask()
   return root
@@ -143,7 +143,7 @@ const pending = ({ target, pending: offer }, ctx) => {
       [off && say('This schedule is off now. The result it left still waits for you.'), trouble && say(trouble, { kind: 'alert', actions: button('Look again', look) }), what()],
       [gate('open', 'You allowed this schedule', h('p', off ? 'It is off now.' : `${every(target.schedule.hours)}.`)),
         gate('now', project ? 'Read the same files again' : 'Keep these reports', [h('p', project ? 'NeedHound stored only that something changed, never the text. To use it, allow one new read of the same files.' : 'They join the topic in Discover. Nothing is shared.'), h('div.row-btns', button(project ? 'Read and review' : 'Keep in Discover', () => settle(true), { kind: 'main', keep: 'keep' }), button('Discard', () => settle(false)), button('Later', () => { cancel('/public/schedule/pending', { kind: target.kind, target: target.target, nonce: offer.nonce }).catch(() => {}); ctx.go('/schedule') }, { kind: 'quiet' }))]),
-        gate('later', 'Choose what to share'), RETURN()]))
+        project ? [gate('later', 'Choose what to share'), RETURN()] : gate('later', 'Review local proposals', h('p', 'If the reports point to a shared problem, check the evidence in Discover. You decide whether the gap is real.'))]))
   draw()
   return root
 }

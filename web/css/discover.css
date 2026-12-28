@@ -1,6 +1,13 @@
 .search-box form { padding: var(--s5) var(--s5) var(--s4); } .search-box h2 { font-size: var(--t3); margin-bottom: var(--s3); }
 .search-line { display: grid; grid-template-columns: minmax(0, 560px) auto; gap: 0 var(--s2); align-items: start; justify-content: start; } .search-line .field { display: contents; } .search-line .field > .label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } .search-line .input { height: 40px; font-size: 15px; } .search-line .btn { grid-column: 2; grid-row: 1; height: 40px; } .search-line :is(.help, .wrong) { grid-column: 1 / -1; }
 .search-note { display: flex; align-items: center; gap: 7px; margin-top: var(--s4); padding-top: var(--s3); border-top: 1px solid var(--line); }
+.topic-examples, .clues { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--s4); margin-top: var(--s2); color: var(--faint); }
+.suggestion { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); padding: var(--s4); }
+.suggestion + .suggestion { border-top: 1px solid var(--line); }
+.suggestion h3 { margin-bottom: 4px; font-size: var(--t3); }
+.suggestion p { max-width: 84ch; color: var(--soft); }
+.suggestion .btn { flex: none; }
+@media (max-width: 799px) { .suggestion { flex-direction: column; align-items: start; } }
 .is-topic { grid-template-columns: minmax(0, 1.25fr) 90px 150px minmax(0, 1.35fr) 84px; } .is-topic .cell .clip { display: block; color: var(--ink); }
 .how { display: grid; grid-template-columns: repeat(3, 1fr); } .how li { display: flex; gap: 11px; padding: var(--s4); color: var(--soft); } .how li + li { border-left: 1px solid var(--line); } .how .strong { color: var(--ink); } .how b { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--press); font-size: 12px; font-weight: 600; color: var(--ink); }
 @media (max-width: 899px) { .is-topic { grid-template-columns: minmax(0, 1fr) 84px 84px; } .is-topic > :nth-child(3) { display: none; } .is-topic > :nth-child(4) { grid-column: 1 / -1; grid-row: 2; padding-left: 39px; } .is-topic.ledger-head > :nth-child(4) { display: none; } }

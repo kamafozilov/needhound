@@ -2,6 +2,8 @@ use super::*;
 use crate::packet::Placed;
 use sha2::{Digest, Sha256};
 
+mod proposals;
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
@@ -292,6 +294,7 @@ impl Assessment {
 #[derive(Serialize)]
 pub struct Analysis {
     pub reference: String,
+    pub local: bool,
     reviewed: Reviewed,
     reply: Reply,
     received: String,
@@ -338,8 +341,10 @@ impl Library {
         while let Some(row) = rows.next()? {
             let reviewed: Reviewed = serde_json::from_str(&row.get::<_, String>(1)?)?;
             let current = reviewed.matches(search);
+            let reference: String = row.get(0)?;
             results.push(Analysis {
-                reference: row.get(0)?,
+                local: reference.starts_with("local-"),
+                reference,
                 reviewed,
                 reply: serde_json::from_str(&row.get::<_, String>(2)?)?,
                 received: row.get(3)?,
@@ -408,8 +413,11 @@ impl Library {
         assessment.validate()?;
         let search = self.search(topic)?;
         ensure!(search.revision == revision, Refusal::Stale);
-        let result = self
-            .analyses(topic, &search)?
+        let mut results = self.analyses(topic, &search)?;
+        if reference.starts_with("local-") {
+            results.extend(search.proposals(topic, &results)?);
+        }
+        let result = results
             .into_iter()
             .find(|a| {
                 a.reference == reference && a.current && matches!(a.reply, Reply::Candidate(_))
@@ -419,6 +427,21 @@ impl Library {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if result.local {
+            result.reply.validate(&result.reviewed)?;
+            ensure!(result.reviewed.current(&tx)?, Refusal::Stale);
+            tx.execute(
+                "INSERT INTO discover_analyses(reference, topic, fingerprint, reviewed, reply)
+                 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(reference) DO NOTHING",
+                params![
+                    reference,
+                    topic,
+                    reference.as_bytes(),
+                    serde_json::to_string(&result.reviewed)?,
+                    serde_json::to_string(&result.reply)?
+                ],
+            )?;
+        }
         let changes = tx.execute(
             "UPDATE discover_analyses SET assessment=?1, assessed=CURRENT_TIMESTAMP,
              idea_id=CASE WHEN ?2 THEN lower(hex(randomblob(16))) END

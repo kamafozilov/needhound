@@ -230,6 +230,47 @@ def reviews(s):
     assert not requests(s), requests(s)
 
 
+@check("A local proposal is not an idea until the person checks the gap", empty=True)
+def local_proposal(s):
+    reviewed = "2026-12-12T12:00:00Z"
+    def source(key, title, excerpt, url):
+        return {"checked": reviewed, "error": None, "reports": [
+            dict(id=key, title=title, excerpt=excerpt, url=url, published=reviewed, digest=key)]}
+    pages = {
+        "github": source("github:90", "Duplicate webhook delivery", "The event identifier stays the same after a duplicate.",
+                         "https://github.com/parcelkit/parcelkit/issues/90"),
+        "ask": source("hn:48", "Webhook retries arrive twice", "Our webhook ran twice after a timeout.",
+                      "https://news.ycombinator.com/item?id=48"),
+    }
+    with database(s) as db:
+        db.execute("INSERT INTO discover VALUES (?, 1, NULL, ?, 0)", ("webhook retries", json.dumps(pages)))
+        db.commit()
+    s.open("/")
+    s.see("1 proposal to check")
+    s.press("webhook retries")
+    s.see("Duplicate guard for webhooks")
+    state(s, "local-proposal")
+    s.press("Review proposal")
+    s.see("Proposal, not an agent result")
+    s.absent("Agent’s claim")
+    assert s.page.locator(".proof mark").count() == 2
+    assert not s.get("/library")["ideas"]
+    state(s, "local-check")
+    confirm(s)
+    s.type("What did you check", "Parcelkit documentation")
+    s.type("What did you find", "It retries but does not prevent duplicates.")
+    s.press("Save my check")
+    s.see("This is now an idea on Home")
+    s.page.get_by_role("button", name="Save", exact=True).click()
+    s.see("Remove from Saved")
+    s.open(HOOKS)
+    s.see("No new local proposal")
+    s.absent("Review proposal")
+    s.open("/library/saved")
+    s.see("Duplicate guard for webhooks")
+    assert not requests(s)
+
+
 @check("A scheduled result comes first", HOOKS)
 def scheduled(s):
     s.page.evaluate("""async () => {

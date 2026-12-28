@@ -90,6 +90,7 @@ async fn open(
             return Err(NOT_FOUND.because("This topic is not in your library."));
         }
         let analyses = db.analyses(&topic, &search)?;
+        let proposals = search.proposals(&topic, &analyses)?;
         let schedule = db.schedule(&topic)?;
         let ended = match stage.is_none() && unsaved.is_none() {
             true => db.unfinished_search(&topic, &search)?,
@@ -102,7 +103,8 @@ async fn open(
         );
         Ok(json!({
             "topic": topic, "revision": search.revision, "unchanged": search.unchanged,
-            "schedule": schedule, "analyses": analyses, "stage": stage,
+            "schedule": schedule, "analyses": analyses, "proposals": proposals,
+            "changed": if search.unchanged || search.partial.is_some() { &[] } else { search.changed.as_slice() }, "stage": stage,
             "stopped": stopped, "interrupted": interrupted, "unsaved": unsaved,
             "partial": search.partial.map(view), "complete": search.complete.map(view)
         }))
