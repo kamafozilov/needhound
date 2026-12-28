@@ -7,7 +7,7 @@ NeedHound is a web app that runs on your own Mac or Linux computer. It has two j
 - **Find something new.** Search public reports for a problem people keep running into. No project required.
 - **Improve a project.** Link a folder or a public GitHub repository and look for improvements its own text supports.
 
-You can search, read reports and explore a fictional example without an agent. To turn evidence into new ideas, use your own Claude Code, Codex or another compatible MCP client. You choose what it can read and whether it can return a result. NeedHound never starts a model run for you.
+You can search, review evidence and explore a fictional example without an agent. For project ideas or an optional review of public reports, use your own Claude Code, Codex or another compatible MCP client. You choose what it can read and whether it can return a result. NeedHound never starts a model run for you.
 
 ## Install
 
@@ -46,16 +46,18 @@ NeedHound does not start by itself when you log in. It tries to reuse its addres
 
 1. Choose **Find something new** or open **Discover**. Enter a public topic such as `webhook retries` and choose **Review the search**. Nothing has gone out yet.
 2. Check the words and destinations. **Search once** asks GitHub for up to 10 open issues and Algolia for up to 20 Ask HN posts.
-3. Look for two or three independent reports of the same problem. Select them and choose **Continue**, then [ask your agent](#ask-your-agent). If there is not enough evidence, try another topic or come back later.
-4. If the agent returns a candidate, check the reports and the closest existing solution yourself. Record what you checked and what it missed. Only a supported candidate becomes an idea. Saving it does not create a project.
+3. If **Local proposals** appears, choose **Review proposal**. These suggestions come from English rules that look for a common problem and a specific detail in each of two reports. They need no agent. They can miss problems, mistake copies for independent reports, or suggest something that already exists.
+4. Check the original reports, their dates and the closest existing solution. Choose **The gap is real** only if different people describe the same need and the solution still misses it. Confirm all three points, record what you checked and what you found, then choose **Save my check**. Only a supported proposal becomes an idea. Choose **Save** to keep it under **Ideas**, **Saved**. This does not create a project.
 
-To look again, open the topic in **Discover** and choose **Search again**, or [set a schedule](#repeat-a-search-or-read). You review new reports before sharing anything.
+No match? Try a narrower task. You can also select two or three independent reports, choose **Continue** and [ask your agent](#ask-your-agent). Check any candidate it returns the same way.
+
+To look again, open the topic in **Discover** and choose **Search again**, or [set a schedule](#repeat-a-search-or-read). The same reports do not give you a new idea each time.
 
 ## Get ideas for a project
 
 1. Choose **Add a project**. Pick a folder, type its path, or enter a public GitHub repository as `owner/name`. For GitHub, approve **Check repository** first and check the commit it found.
 2. Select files and choose **Link and read**. NeedHound reads them once. This does not send them to an agent.
-3. Choose **Choose the text**. Select passages or dependency names that show a problem, then [ask your agent](#ask-your-agent). A project result can include up to three ideas or say why there is not enough evidence.
+3. Open **Choose the text**. Select passages or dependency names that show a problem, then [ask your agent](#ask-your-agent). Reading alone does not generate a project recommendation. A project result can include up to three ideas or say why there is not enough evidence.
 
 On Linux, the folder window needs `zenity`. You can always type the path instead.
 
@@ -78,7 +80,9 @@ A result that may match an idea you already have waits under **To review** on Ho
 
 ## Repeat a search or read
 
-After a complete search or project read, choose **Set a schedule**. Review what it will read every 6 hours, 24 hours or 7 days. Turn schedules on in **Schedule**. The switch is off each time NeedHound starts. The computer must be awake and NeedHound running. Missed times are skipped. Changes wait for your review. Schedules do not run agents or generate ideas automatically.
+After a complete search or project read, choose **Set a schedule**. Review what it will read every 6 hours, 24 hours or 7 days. Turn schedules on in **Schedule**. The switch is off each time NeedHound starts. The computer must be awake and NeedHound running. Missed times are skipped.
+
+Changes wait for your review. For a topic, choose **Keep in Discover** to look for proposals in the new reports, or **Discard** to keep the previous search. Schedules do not run agents or add ideas automatically.
 
 ## What is read, shared and stored
 
