@@ -3,6 +3,7 @@ use std::{
     io::ErrorKind,
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
 use anyhow::{Context, Result, anyhow};
@@ -245,11 +246,12 @@ impl ServerHandler for Server {
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let (bridge, caller) = (self.0.clone(), caller(&context));
-        // NeedHound shows that the agent is connected. The list does not wait for that.
-        task::spawn_blocking(move || {
-            let mut link = bridge.link.lock().unwrap_or_else(PoisonError::into_inner);
-            let _ = bridge.enter(&mut link, &caller);
+        let register = task::spawn_blocking(move || {
+            if let Ok(mut link) = bridge.link.try_lock() {
+                let _ = bridge.enter(&mut link, &caller);
+            }
         });
+        let _ = tokio::time::timeout(Duration::from_secs(1), register).await;
         Ok(ListToolsResult::with_all_items(vec![
             read_tool(),
             submit_tool(),
