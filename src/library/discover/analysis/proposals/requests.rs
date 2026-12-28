@@ -232,6 +232,7 @@ fn constraint(r: &Request<'_>) -> Option<String> {
     if r.quote != r.source.report.title {
         return None;
     }
+    let terms = words(&format!("{} {}", r.action, r.detail));
     r.source
         .report
         .excerpt
@@ -245,10 +246,17 @@ fn constraint(r: &Request<'_>) -> Option<String> {
                 && !line.contains("http")
         })
         .find(|line| {
+            let text = words(line);
             contains(
-                &words(line),
+                &text,
                 "should|must|needs to|have to|has to|without|cannot|so that",
-            )
+            ) && !contains(&text, "pr|pull request|commit|unit tests|test coverage")
+                && terms.split_whitespace().any(|word| {
+                    word.len() >= 3
+                        && !listed(PREPOSITIONS, word)
+                        && !listed("the|and|all|one|any|each", word)
+                        && contains(&text, word)
+                })
         })
         .map(str::to_owned)
 }

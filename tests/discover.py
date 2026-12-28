@@ -277,9 +277,10 @@ def local_proposal(s):
 @check("Separate feature requests supply a shared task and two exact constraints", empty=True)
 def repeated_request(s):
     date = "2026-12-12T12:00:00Z"
+    detail = "Sorting specimens should keep the selected filters."
     reports = [
         dict(id="github:91", url="https://github.com/sample/atlas/issues/91", title="Sort specimens by location",
-             excerpt="The collection should keep the selected filters.", published=date, digest="a"),
+             excerpt=f"A related PR should include tests and documentation. {detail}", published=date, digest="a"),
         dict(id="github:92", url="https://github.com/sample/museum/issues/92", title="Sort specimens by date",
              excerpt="We need a separate control for date order.", published=date, digest="b"),
     ]
@@ -289,9 +290,11 @@ def repeated_request(s):
         db.commit()
     s.open("/discover/museum%20inventory")
     s.see("Sort specimens by location or date")
+    s.see(detail)
+    s.absent("A related PR", ".suggestion")
     s.press("Review proposal")
     s.see("Both passages describe the same action")
-    assert s.page.locator(".proof mark").all_text_contents() == [reports[0]["excerpt"], reports[1]["title"]]
+    assert s.page.locator(".proof mark").all_text_contents() == [detail, reports[1]["title"]]
     assert not s.get("/library")["ideas"]
     assert not requests(s)
 
