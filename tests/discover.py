@@ -266,8 +266,33 @@ def local_proposal(s):
     s.open(HOOKS)
     s.see("No new local proposal")
     s.absent("Review proposal")
+    s.press("Refine topic")
+    s.see("Review the search")
+    assert s.page.get_by_label("Topic", exact=True).input_value() == "webhook retries"
     s.open("/library/saved")
     s.see("Duplicate guard for webhooks")
+    assert not requests(s)
+
+
+@check("Separate feature requests supply a shared task and two exact constraints", empty=True)
+def repeated_request(s):
+    date = "2026-12-12T12:00:00Z"
+    reports = [
+        dict(id="github:91", url="https://github.com/sample/atlas/issues/91", title="Sort specimens by location",
+             excerpt="The collection should keep the selected filters.", published=date, digest="a"),
+        dict(id="github:92", url="https://github.com/sample/museum/issues/92", title="Sort specimens by date",
+             excerpt="We need a separate control for date order.", published=date, digest="b"),
+    ]
+    pages = {"github": {"checked": date, "reports": reports}, "ask": {"checked": date, "reports": []}}
+    with database(s) as db:
+        db.execute("INSERT INTO discover VALUES (?, 1, NULL, ?, 0)", ("museum inventory", json.dumps(pages)))
+        db.commit()
+    s.open("/discover/museum%20inventory")
+    s.see("Sort specimens by location or date")
+    s.press("Review proposal")
+    s.see("Both passages describe the same action")
+    assert s.page.locator(".proof mark").all_text_contents() == [reports[0]["excerpt"], reports[1]["title"]]
+    assert not s.get("/library")["ideas"]
     assert not requests(s)
 
 

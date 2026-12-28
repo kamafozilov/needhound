@@ -586,6 +586,102 @@ fn local_proposals_need_separate_reports_and_a_fresh_human_check() -> Result<()>
     Ok(())
 }
 
+#[test]
+fn shared_issue_titles_need_distinct_related_steps() -> Result<()> {
+    let dir = tempdir()?;
+    let db = saved_topic(dir.path())?;
+    let mut search = db.search(TOPIC)?;
+    let github = search.complete.as_mut().unwrap().github.as_mut().unwrap();
+    let mut a = github.reports[0].clone();
+    a.title = "Compare bids".into();
+    a.excerpt = "Group bids by supplier name.".into();
+    let mut b = a.clone();
+    b.id = "github:10001".into();
+    b.digest = "second".into();
+    b.url = "https://github.com/example/desk/issues/1".into();
+    b.excerpt = "Show the lowest price per supplier.".into();
+    github.reports = vec![a, b];
+    let result = serde_json::to_value(search.proposals("procurement", &[])?)?;
+    assert!(
+        result[0]["reply"]["proposal"]
+            .as_str()
+            .unwrap()
+            .contains("supplier name")
+    );
+    assert!(
+        result[0]["reply"]["proposal"]
+            .as_str()
+            .unwrap()
+            .contains("lowest price")
+    );
+    search
+        .complete
+        .as_mut()
+        .unwrap()
+        .github
+        .as_mut()
+        .unwrap()
+        .reports[1]
+        .excerpt = "Preview the related template.".into();
+    assert!(search.proposals("procurement", &[])?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn repeated_actions_need_different_details_not_a_matching_topic() -> Result<()> {
+    let dir = tempdir()?;
+    let mut db = saved_topic(dir.path())?;
+    let mut pages = db.search(TOPIC)?.complete.unwrap();
+    let mut a = pages.github.as_ref().unwrap().reports[0].clone();
+    let mut b = pages.ask.as_ref().unwrap().reports[0].clone();
+    a.title = "A slow step in my studio".into();
+    b.title = "Organizing a reference collection".into();
+    a.excerpt = "Every week I manually catalogue specimens by collection date.".into();
+    b.excerpt = "I need to catalogue specimens by region.".into();
+    pages.github.as_mut().unwrap().reports = vec![a];
+    pages.ask.as_mut().unwrap().reports = vec![b];
+    db.checkpoint(TOPIC, 1, &pages)?;
+    let first = db.search(TOPIC)?;
+    let result = serde_json::to_value(first.proposals(TOPIC, &[])?)?;
+    let reply = &result[0]["reply"];
+    assert_eq!(reply["title"], "Catalogue specimens");
+    let proposal = reply["proposal"].as_str().unwrap();
+    for detail in ["Automate", "collection date", "region"] {
+        assert!(proposal.contains(detail));
+    }
+    assert!(!proposal.contains(TOPIC));
+    let app = Fixture::new(db)?;
+    let path = format!("{SAVED}/{}/check", result[0]["reference"].as_str().unwrap());
+    app.call(
+        "PUT", &path,
+        json!({"revision":2,"assessment":{"kind":"insufficient_evidence","reason":"Check a current tool"}}),
+        StatusCode::OK,
+    );
+    assert_eq!(app.get(SAVED)["proposals"], json!([]));
+    assert_eq!(app.get("/api/library")["ideas"], json!([]));
+    drop(app);
+    let mut db = Library::open(dir.path())?;
+    let records = db.analyses(TOPIC, &first)?;
+    for (index, (text, expect)) in [
+        ("I need to catalogue specimens by region.", false),
+        ("I need to catalogue specimens by collection date.", false),
+        ("I do not want to catalogue specimens by region.", false),
+        ("I need to catalogue photographs by region.", false),
+        ("I need to catalogue specimens by habitat.", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let report = &mut pages.ask.as_mut().unwrap().reports[0];
+        report.excerpt = text.into();
+        report.digest = index.to_string();
+        db.checkpoint(TOPIC, 2 + index as i64, &pages)?;
+        let proposals = db.search(TOPIC)?.proposals(TOPIC, &records)?;
+        assert_eq!(!proposals.is_empty(), expect, "{text}");
+    }
+    Ok(())
+}
+
 /// Two chosen reports, and a correct candidate about them.
 fn chosen(db: &Library) -> Result<(Reviewed, Value)> {
     let search = db.search(TOPIC)?;
@@ -826,6 +922,40 @@ fn scheduled_failures_pause_and_stop_prevents_the_next_request() -> Result<()> {
         time = offer.first;
     }
     assert!(db.analyses(TOPIC, &db.search(TOPIC)?)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_best_match_edit_waits_for_review_before_it_can_change_a_proposal() -> Result<()> {
+    let dir = tempdir()?;
+    let mut db = saved_topic(dir.path())?;
+    let mut pages = db.search(TOPIC)?.complete.unwrap();
+    let edited = &mut pages.github.as_mut().unwrap().reports[0];
+    let id = edited.id.clone();
+    edited.excerpt = "An older version of the same report.".into();
+    edited.digest = "old".into();
+    db.checkpoint(TOPIC, 1, &pages)?;
+    let start = 1_800_000_000;
+    let offer = db.review_schedule(TOPIC, 6, start)?;
+    assert!(offer.scope.github.contains("best 10 matches"));
+    assert!(offer.scope.ask.contains("best 20 Ask HN matches"));
+    db.enable_schedule(&offer, start)?;
+    let fetch = fixture("removed".into(), |_| {});
+    topic_tick(&db, start, &fetch, || offer.first, || false)?;
+    let state = db.schedule(TOPIC)?;
+    assert!(state.pending);
+    let pending = db.pending_collection(TOPIC, state.version)?;
+    let changes = db.new_reports(TOPIC, &pending)?;
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].id, id);
+    assert_eq!(db.search(TOPIC)?.revision, 2);
+    db.resolve_collection(TOPIC, state.version, true, offer.first)?;
+    assert_eq!(db.search(TOPIC)?.changed, vec![id]);
+    let next = offer.first + 6 * 3600;
+    topic_tick(&db, start, &fetch, || next, || false)?;
+    let state = db.schedule(TOPIC)?;
+    assert!(!state.pending);
+    assert_eq!(state.status.as_deref(), Some("No new evidence"));
     Ok(())
 }
 

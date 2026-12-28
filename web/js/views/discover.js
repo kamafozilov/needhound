@@ -1,4 +1,4 @@
-import { h, put, button, go, back, outside, icon, time, say, field, notice, quietNotice, badge, card, empty, page as frame, redraw, waiting, focus, act } from '../ui.js'
+import { h, put, button, go, back, outside, icon, time, say, field, notice, quietNotice, badge, card, empty, page as frame, redraw, waiting, focus, act, link } from '../ui.js'
 import { get, prepare, approve, cancel } from '../api.js'
 import { need, refresh, store } from '../state.js'
 import { gate, step } from '../gates.js'
@@ -102,7 +102,7 @@ const start = ({ list, prefill }, ctx) => {
   }
   const page = () => frame({ title: 'Discover', note: 'Find product ideas in public reports. No project or agent required.' },
     h('section.card.search-box', h('form', { onsubmit: submit }, h('h2', 'Find a need worth a new project'), h('div.search-line', topic, h('button.btn.main', { type: 'submit', 'data-keep': 'review' }, icon('search'), 'Review the search')),
-      h('div.topic-examples.small', 'Try a topic:', ['webhook retries', 'CSV import', 'photo backup', 'time tracking'].map(text => act(text, () => { input.value = text; topic.wrong(''); input.focus() }, { 'aria-label': `Fill in ${text}` }))),
+      !list.length && !store.library.ideas.length && !prefill && h('div.topic-examples.small', 'Try a topic:', ['webhook retries', 'CSV import', 'photo backup', 'export highlights'].map(text => act(text, () => { input.value = text; topic.wrong(''); input.focus() }, { 'aria-label': `Fill in ${text}` }))),
       h('p.small.faint.search-note', icon('shield', 14), 'Nothing is sent yet. You see the exact request first.'))),
     list.length ? h('section.card', h('header.card-head', h('h2', 'Your topics'), h('span.card-note', number(list.length))), h('div.entry.is-topic.ledger-head', { 'aria-hidden': 'true' }, ['Topic', 'Found', 'Last check', 'Result', ''].map(name => h('span', name))), h('ul.ledger', { 'aria-label': 'Your topics', class: list.length > 24 && 'is-long' }, list.map(row)))
       : card('How it works', { foot: 'Your topics stay here after the first search.' }, h('ol.how', [['Search once', 'for a task people struggle with on GitHub and Ask HN.'], ['Review a proposal', 'when local rules find matching problems in two reports.'], ['Check the gap', 'before saving an idea. Set a schedule to look for new evidence.']].map(([one, two], index) => h('li', h('b', String(index + 1)), h('p', h('span.strong', one), ' ', two))))))
@@ -198,7 +198,7 @@ const results = (first, ctx, again) => {
     const options = topic.proposals ?? [], changed = topic.changed ?? []
     if (topic.schedule?.pending) return say('Review your scheduled search before using its reports. The results below are from your last approved search.', { actions: go('Review new reports', `/schedule/discover/${encodeURIComponent(topic.topic)}`, { kind: 'main' }) })
     if (topic.partial || current().leads.length < 2) return null
-    if (!options.length) return say(topic.unchanged ? 'No new evidence. Your earlier checks are unchanged.' : 'Local rules need two separate reports about the same problem, each with a concrete detail. Try a narrower task or choose reports for an optional agent review.', { title: 'No new local proposal' })
+    if (!options.length) return say([topic.unchanged ? 'No new evidence. ' : 'No fresh pair described the same task in enough detail. ', link('Refine topic', `/discover?topic=${encodeURIComponent(topic.topic)}`), ' with an action like “export highlights”, or pick two reports for optional agent review.'], { title: 'No new local proposal' })
     return card('Local proposals', { note: 'Rule matches, not verified needs', kind: 'suggestions' }, options.map(one => {
       const { reply, reviewed, reference } = one
       const fresh = reviewed.reports.some(report => changed.includes(report.id))

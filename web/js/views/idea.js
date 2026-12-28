@@ -33,7 +33,7 @@ const cut = (text, quote) => {
   const more = act('Show all', () => { const full = body.classList.toggle('is-cut'); more.textContent = full ? 'Show all' : 'Show less'; more.setAttribute('aria-expanded', String(!full)) }, { 'aria-expanded': 'false', 'data-keep': `all-${text.slice(0, 20)}` })
   return [body, more]
 }
-const proof = (source, item) => h('li.proof', h('div.proof-head', h('h3', source.label), source.url && outside(source.kind === 'report' ? 'Open the report' : 'Open the file', source.url)),
+const proof = (source, item) => h('li.proof', h('div.proof-head', h('h3', item.local && source.quote === source.label ? mark(source.label, source.quote) : source.label), source.url && outside(source.kind === 'report' ? 'Open the report' : 'Open the file', source.url)),
   h('blockquote', cut(source.text, source.quote)), h('p.proof-foot', said(item.example ? 'report' : source.kind), h('span', source.where), source.date && time(source.date, value => mid(when(value).split(',')[0]))))
 
 // The content of one idea. A Discover candidate and the example use it as well.
