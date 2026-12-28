@@ -146,7 +146,8 @@ jobs:
           mkdir "$home"
           rust="$(rustc +stable --print sysroot)/bin"
           env -i HOME="$home" PATH="$rust:/usr/bin:/bin:/usr/sbin:/sbin" \
-            cargo install --locked --git "$SOURCE" --rev "$REVISION"
+            cargo install --locked --git "$SOURCE" --rev "$REVISION" needhound@0.2.0
+          test "$("$home/.cargo/bin/needhound" --version)" = "needhound 0.2.0"
       - name: Go from the first start to a saved project idea and a saved Discover idea
         run: python tests/journey.py "$RUNNER_TEMP/Dana’s home/.cargo/bin/needhound" "$RUNNER_TEMP/Dana’s home" "$RUNNER_TEMP/journey"
       - name: Open the same library through a link to the home folder

@@ -1,5 +1,6 @@
 """Crash the background library, reopen it from a terminal, then close that terminal."""
 
+import fcntl
 import os
 import pty
 import re
@@ -68,6 +69,36 @@ def read(terminal, pattern):
     return match
 
 
+def older_service(home):
+    library = home / ".needhound"
+    library.mkdir(mode=0o700)
+    os.chdir(library)
+    with socket.socket(socket.AF_UNIX) as server, (library / "desktop.lock").open("wb") as lock:
+        os.fchmod(lock.fileno(), 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        server.bind("desktop.sock")
+        server.listen()
+        server.settimeout(5)
+        for action in ("start", "stop"):
+            with subprocess.Popen([BINARY, action], env={"HOME": home, "PATH": home},
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as command:
+                server.accept()[0].close()
+                with server.accept()[0] as client:
+                    client.settimeout(5)
+                    client.sendall(b"NH01" + struct.pack(">H", 12345))
+                    if action == "stop":
+                        assert client.recv(1) == b"X"
+                        client.sendall(b"!")
+                        fcntl.flock(lock, fcntl.LOCK_UN)
+                out, error = command.communicate(timeout=5)
+                if action == "start":
+                    assert command.returncode and "needhound stop" in error and not out, (out, error)
+                else:
+                    assert command.returncode == 0 and "has stopped" in out, (out, error)
+    os.chdir(home)
+    (library / "desktop.sock").unlink()
+
+
 def verify(home):
     for name in ("open", "xdg-open"):
         stub = home / name
@@ -75,6 +106,7 @@ def verify(home):
         stub.chmod(0o700)
     control = home / ".needhound" / "desktop.sock"
 
+    older_service(home)
     cli(home, "start", "--no-open")
     crashed = worker(home)
     os.kill(crashed, signal.SIGKILL)

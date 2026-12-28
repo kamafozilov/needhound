@@ -4,24 +4,26 @@
 
 NeedHound is a web app that runs on your own Mac or Linux computer. It has two jobs:
 
-- **Improve a project.** Link a folder or a public GitHub repository and get features, improvements and technologies that its own text supports.
-- **Find something new.** Search public reports for a need that nobody has met yet.
+- **Find something new.** Search public reports for a problem people keep running into. No project required.
+- **Improve a project.** Link a folder or a public GitHub repository and look for improvements its own text supports.
 
-Each idea says who has the problem, what shows it, the closest existing solution and the gap that is left. It is a direction to explore, not a build plan. The thinking is done by your own Claude Code or Codex, after you have read and approved the exact text it gets.
-
-<!-- Screenshot: Home with ideas to decide -->
+You can search, read reports and explore a fictional example without an agent. To turn evidence into new ideas, use your own Claude Code, Codex or another compatible MCP client. You choose what it can read and whether it can return a result. NeedHound never starts a model run for you.
 
 ## Install
 
+Already have NeedHound? [Stop and back it up first](docs/install.md#update). The new dashboard updates the library the first time it opens.
+
 You need [Rust](https://rustup.rs) 1.91 or newer and a C compiler. On a Mac, `xcode-select --install` gives you the compiler. On Ubuntu or Debian, use `sudo apt install build-essential`.
 
+Install the dashboard from the default branch:
+
 ```sh
-cargo install --locked --git https://github.com/kamafozilov/needhound
+cargo install --locked --git https://github.com/kamafozilov/needhound needhound@0.2.0
 ```
 
-This downloads the source, builds one program and puts it in `~/.cargo/bin`. It takes a few minutes.
+The version check stops Cargo from installing the old 0.1.0 app if the default branch still has it. To install the version you have checked out instead, run `cargo install --locked --path .` from the repository root.
 
-There is no release to download yet. To build an archive for a computer without Rust, see [packages](docs/install.md).
+Cargo builds one program and normally puts it in `~/.cargo/bin`. Run `needhound --version` and look for `needhound 0.2.0`. If your terminal cannot find it or shows an older version, check `command -v needhound` and try `~/.cargo/bin/needhound --version`. There is no published release yet. For a computer without Rust, see [packages](docs/install.md#packages).
 
 ## Start
 
@@ -38,45 +40,45 @@ NeedHound starts in the background, prints its address and opens your browser. Y
 | `needhound status` | Shows the address |
 | `needhound stop` | Stops NeedHound. Closing the browser tab does not |
 
-NeedHound does not start by itself when you log in.
+NeedHound does not start by itself when you log in. It tries to reuse its address after a restart. If a bookmark stops working, run `needhound status` for the current address and reload the page.
 
-## Connect Claude Code or Codex
+## Find a new idea without a project
 
-1. Open **Settings**, then **Agents**, and choose **Check this computer**. NeedHound looks for both programs and asks each one for its version, sign-in and settings. They may contact their provider for that.
-2. Choose **Add to Claude Code** or **Add to Codex**. The page shows the command before it runs. NeedHound never changes another entry with the name `needhound`.
+1. Choose **Find something new** or open **Discover**. Enter a public topic such as `webhook retries` and choose **Review the search**. Nothing has gone out yet.
+2. Check the words and destinations. **Search once** asks GitHub for up to 10 open issues and Algolia for up to 20 Ask HN posts.
+3. Look for two or three independent reports of the same problem. Select them and choose **Continue**, then [ask your agent](#ask-your-agent). If there is not enough evidence, try another topic or come back later.
+4. If the agent returns a candidate, check the reports and the closest existing solution yourself. Record what you checked and what it missed. Only a supported candidate becomes an idea. Saving it does not create a project.
 
-Any other MCP client can use the command `needhound mcp`. Your agent starts it, not you.
-
-<!-- Screenshot: Settings, Agents -->
+To look again, open the topic in **Discover** and choose **Search again**, or [set a schedule](#repeat-a-search-or-read). You review new reports before sharing anything.
 
 ## Get ideas for a project
 
-1. Choose **Add a project**. Pick a folder, type its path, or type a public repository as `owner/name`.
-2. Select files and choose **Link and read**. NeedHound reads them once.
-3. Choose the text that shows a real problem, and add a question if you like.
-4. Read exactly what your agent will get. Allow one result if you want ideas back, then share.
-5. Start your agent with the prompt that NeedHound gives you. Its ideas appear in NeedHound.
-
-<!-- Screenshot: the step that shows the exact text -->
+1. Choose **Add a project**. Pick a folder, type its path, or enter a public GitHub repository as `owner/name`. For GitHub, approve **Check repository** first and check the commit it found.
+2. Select files and choose **Link and read**. NeedHound reads them once. This does not send them to an agent.
+3. Choose **Choose the text**. Select passages or dependency names that show a problem, then [ask your agent](#ask-your-agent). A project result can include up to three ideas or say why there is not enough evidence.
 
 On Linux, the folder window needs `zenity`. You can always type the path instead.
 
-## Find a new idea
+## Ask your agent
 
-1. Open **Discover** and type a public topic, such as `webhook retries`. NeedHound shows the exact search first.
-2. **Search once** sends the topic to two public searches. It gets up to 10 open GitHub issues and up to 20 Ask HN posts that match your words best.
-3. Select up to three reports and share them with your agent, as for a project.
-4. If it returns a candidate, check it yourself. Only your check turns it into an idea.
+1. Install [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://learn.chatgpt.com/docs/codex/cli). Run `claude` or `codex` and sign in there. Start NeedHound from a terminal where that command works.
+2. In **Settings**, **Agents**, choose **Check this computer**. NeedHound asks the installed clients for their version, sign-in and settings. They may contact their providers.
+3. Review the command before choosing **Add to Claude Code** or **Add to Codex**. Use a fresh client session after adding it. For another MCP client, add the local command shown under **Another MCP client**. The client starts `needhound mcp`, not you.
+4. With your reports or project text selected, add an optional question. Choose **Review the exact text**. Read it and check which agent will receive it. Your agent can send the text to its provider and may use your plan or credits.
+5. Turn on **Allow one result** if you want an answer in NeedHound. It is off by default. Without return permission, read the answer in your client instead.
+6. Share only when ready. For Codex, paste the command in a terminal. Claude Code can open from a [registered link](https://code.claude.com/docs/en/deep-links). If it does not open, copy the fallback command into a terminal. Check the prompt and press Enter to start.
 
-<!-- Screenshot: the reports of a topic -->
+You can stop a run in NeedHound. This cannot recall text the client has read or stop spending in that client.
 
 ## Decide
 
-**Save** and **Dismiss** ideas, or mark them as implemented. You can undo each of these. NeedHound never changes your files.
+**Save** and **Dismiss** ideas, or mark them as implemented. You can undo each of these. NeedHound never edits your project files.
 
 A result that may match an idea you already have waits under **To review** on Home. You decide whether it is the same need. That choice is permanent.
 
-You can repeat a read or a search every 6 hours, 24 hours or 7 days in **Schedule**. Schedules run only while NeedHound runs, and only after you turn them on. The switch is off after each start. What they find waits for you, and nothing goes to an agent.
+## Repeat a search or read
+
+After a complete search or project read, choose **Set a schedule**. Review what it will read every 6 hours, 24 hours or 7 days. Turn schedules on in **Schedule**. The switch is off each time NeedHound starts. The computer must be awake and NeedHound running. Missed times are skipped. Changes wait for your review. Schedules do not run agents or generate ideas automatically.
 
 ## What is read, shared and stored
 
@@ -89,17 +91,17 @@ You can repeat a read or a search every 6 hours, 24 hours or 7 days in **Schedul
 | **Stored** | Ideas, the text they cite, reports, decisions, folder paths, topics and a list of what was read or shared. All of it is in `~/.needhound` |
 | **Never stored** | The full text of your files or of a review, and the accounts or keys of your agent |
 
-Opening a page contacts nothing. NeedHound has no server, no account and no statistics, and it starts no model.
+Opening a page contacts only the local app. NeedHound has no hosted service, user accounts or usage tracking.
 
 NeedHound hides text that looks like a password or a key, but it can miss one. Read the text before you share it.
 
 ## Update or remove
 
-To update, run `needhound stop` and then the install command again. Your library stays.
+Follow the [update and recovery steps](docs/install.md#update) for your installation. If you used `serve` or `run-schedules`, those commands are gone. Use the browser for both.
 
-To remove NeedHound:
+To remove a Cargo installation:
 
-1. In **Settings**, **Agents**, choose **Remove from Claude Code** and **Remove from Codex**.
+1. In **Settings**, **Agents**, remove NeedHound from any clients you connected.
 2. Run `needhound stop`, then `cargo uninstall needhound`.
 3. To delete your library too, delete the folder `~/.needhound`. This cannot be undone.
 

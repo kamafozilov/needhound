@@ -27,6 +27,7 @@ use tokio::{
 use crate::{loopback::Loopback, web};
 
 const SOCKET: &str = "desktop.sock";
+const PROTOCOL: &[u8; 4] = b"NH02";
 const LIMIT: Duration = Duration::from_secs(10);
 const RETRY: Duration = Duration::from_millis(25);
 const GRACE: Duration = Duration::from_secs(2);
@@ -236,7 +237,7 @@ async fn launch(action: Action, service: File) -> Result<()> {
         None
     };
     let stop = matches!(action, Action::Stop);
-    let result = timeout(LIMIT, contact(child.as_mut(), stop))
+    let result = timeout(LIMIT, contact(child.as_mut(), &action))
         .await
         .context(silent)
         .and_then(|inner| inner);
@@ -301,7 +302,7 @@ fn peer(socket: &UnixStream) -> Result<u32> {
     Ok(pid as u32)
 }
 
-async fn contact(mut child: Option<&mut Child>, stop: bool) -> Result<u16> {
+async fn contact(mut child: Option<&mut Child>, action: &Action) -> Result<u16> {
     let mut socket = loop {
         if let Some(child) = child.as_mut()
             && child.try_wait()?.is_some()
@@ -335,7 +336,18 @@ async fn contact(mut child: Option<&mut Child>, stop: bool) -> Result<u16> {
     );
     let mut greeting = [0; 4];
     socket.read_exact(&mut greeting).await?;
-    ensure!(&greeting == b"NH01", "Unknown desktop protocol");
+    if &greeting == b"NH01" {
+        ensure!(
+            !matches!(action, Action::Start { .. }),
+            "An older NeedHound is still running. Run needhound stop, back up ~/.needhound, then run needhound again."
+        );
+        if matches!(action, Action::Status) {
+            eprintln!("An older NeedHound is still running.");
+        }
+    } else {
+        ensure!(&greeting == PROTOCOL, "Unknown desktop protocol");
+    }
+    let stop = matches!(action, Action::Stop);
     let port = socket.read_u16().await?;
     if !stop {
         let mut http = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await?;
@@ -434,7 +446,7 @@ async fn taken(port: u16) -> bool {
 }
 
 async fn respond(mut socket: UnixStream, port: u16) -> Result<bool> {
-    socket.write_all(b"NH01").await?;
+    socket.write_all(PROTOCOL).await?;
     socket.write_u16(port).await?;
     let command = socket.read_u8().await?;
     ensure!(matches!(command, b'?' | b'X'), "Unknown desktop request");

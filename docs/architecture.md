@@ -222,7 +222,7 @@ From a clean checkout on x86-64 Linux with glibc or on a Mac with Apple silicon,
 
 ```sh
 python3 packaging/build.py
-sh tests/package.sh target/needhound-0.1.0-linux-x86_64.tar.gz
+sh tests/package.sh target/needhound-0.2.0-linux-x86_64.tar.gz
 ```
 
 The [builder](../packaging/build.py) runs `cargo +stable build --release --locked`, remaps build paths and writes a versioned archive and its SHA-256 file to `target/`. The archive holds the program, the [instructions](install.md), a [shell helper](../packaging/manage.sh) and the licences of NeedHound, Rust, every locked dependency, and each typeface and icon set in `web/`. The build fails if a dependency has no licence file. File order, modes, timestamps and ownership are fixed. Compare checksums with the same toolchain and inputs, not across compiler or system upgrades.
