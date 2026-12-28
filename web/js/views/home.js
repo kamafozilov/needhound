@@ -65,9 +65,10 @@ export const render = ({ log, topics }, ctx) => {
         : h('p.card-text', 'None. NeedHound reads only when you ask.'))
   }
   const discover = () => {
-    if (!topics.length) return null
+    const next = topics.filter(one => one.pending || one.proposals || one.partial || !one.analyses)
+    if (!next.length) return null
     const rank = one => one.pending ? 0 : one.proposals ? 1 : 2
-    return card('Discover', { more: link('All topics', '/discover') }, h('ul.lines', topics.toSorted((a, b) => rank(a) - rank(b)).slice(0, SOME).map(one => {
+    return card('Discover', { more: link('All topics', '/discover') }, h('ul.lines', next.toSorted((a, b) => rank(a) - rank(b)).slice(0, SOME).map(one => {
       const topic = encodeURIComponent(one.topic), open = `/discover/${topic}`
       const note = one.pending ? 'New reports to review' : one.proposals ? count(one.proposals, 'proposal to check', 'proposals to check') : one.partial ? 'Search incomplete' : one.unchanged ? 'Same reports as last time' : 'No new local proposal'
       return h('li.line', badge({}), h('span.line-main', h('a.quiet-link.clip', { href: open }, one.topic), h('small', note)), go(one.pending ? 'Review' : one.proposals || one.partial ? 'Open' : 'Search again', one.pending ? `/schedule/discover/${topic}` : one.proposals || one.partial ? open : `${open}?next=search`, { kind: 'slim' }))

@@ -105,7 +105,7 @@ def journey(browser):
         s.open("/")
         s.line(FOUND).locator("[data-keep^='row-']").focus()
         s.key("s")
-        s.see("Saved")
+        s.line(FOUND).get_by_text("Saved", exact=True).wait_for()
 
     change(HOME, "claude", entry=added)
     assert terminal().startswith(f"NeedHound is running at\n{address}"), "The address changed"
