@@ -188,7 +188,7 @@ fn a_discarded_report_stays_away_and_only_new_reports_are_named() -> Result<()> 
     assert_eq!(found["text"], "1 new report waits for your review");
     assert_eq!(
         found["out"],
-        json!({"left":"GitHub", "what":"The words “webhook retries”"})
+        json!({"left":"GitHub and hn.algolia.com", "what":"The words “webhook retries”"})
     );
     assert_eq!(found["link"], "/schedule/discover/webhook%20retries");
     let offer = inspect(&app, "discover", TOPIC);

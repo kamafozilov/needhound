@@ -19,12 +19,12 @@ const baseResults = () => {
 const baseEvents = () => [
   ['run', 'Rivet', 0, 12, 1, 0, 12, 4, 'done', '1 idea returned', { left: 'Claude Code', bytes: 1284 }, 'rivet'],
   ['read', 'Rivet', 0, 11, 40, 0, 11, 40, 'done', 'README.md and package.json, 6 items found', null, 'rivet'],
-  ['search', 'webhook retries', 0, 9, 0, 0, 9, 2, 'done', '10 GitHub issues and 12 Ask HN posts checked', { left: 'GitHub', what: 'The words “webhook retries”' }, null],
+  ['search', 'webhook retries', 0, 9, 0, 0, 9, 2, 'done', '3 GitHub issues and 3 Ask HN posts matched', { left: 'GitHub and hn.algolia.com', what: 'The words “webhook retries”' }, null],
   ['check', 'webhook retries', -1, 15, 30, -1, 15, 30, 'done', 'You confirmed the gap. It became an idea', null, null],
   ['run', 'webhook retries', -1, 15, 2, -1, 15, 10, 'done', '1 candidate returned', { left: 'Claude Code', bytes: 2210 }, null],
   ['read', 'harborlight/tide', -1, 9, 12, -1, 9, 12, 'done', 'README.md and Cargo.toml at commit ' + hex('tide-c', 7), { left: 'GitHub', what: 'The repository name' }, 'tide'],
   ['run', 'harborlight/tide', -3, 9, 0, -3, 9, 4, 'done', '1 idea returned', { left: 'Claude Code', bytes: 903 }, 'tide'],
-  ['search', 'email previews', -7, 9, 0, -7, 9, 1, 'done', '10 GitHub issues and 12 Ask HN posts checked', { left: 'GitHub', what: 'The words “email previews”' }, null],
+  ['search', 'email previews', -7, 9, 0, -7, 9, 1, 'done', '3 GitHub issues and 3 Ask HN posts matched', { left: 'GitHub and hn.algolia.com', what: 'The words “email previews”' }, null],
   ['run', 'Rivet', -11, 17, 0, -11, 17, 5, 'nothing', 'Not enough evidence', { left: 'Codex', bytes: 212 }, 'rivet']
 ].map(([kind, target, d1, h1, m1, d2, h2, m2, outcome, text, out, project], index) => ({ id: `e${index}`, kind, target: { kind: project ? 'project' : 'topic', id: project ? data.projects().find(one => one.name.toLowerCase().includes(project)).id : target, name: target }, started: data.at(d1, h1, m1), ended: data.at(d2, h2, m2), outcome, text, left_computer: Boolean(out), out, link: kind === 'run' ? `/runs/old${index}` : project ? `/projects/${data.projects().find(one => one.name.toLowerCase().includes(project)).id}` : `/discover/${encodeURIComponent(target)}` }))
 
@@ -132,7 +132,7 @@ const collect = async ({ topic, retry, query, ask }) => {
   const bad = ['github', 'ask'].filter(key => pages[key].error)
   if (!bad.length) Object.assign(entry, { complete: entry.partial, partial: null })
   entry.stage = null; db.collecting = []
-  event('search', topicTarget(topic), bad.length ? 'partial' : 'done', bad.length ? 'GitHub failed. Ask HN finished' : 'GitHub and Ask HN finished', { left: 'GitHub', what: `The words “${topic}”` }, `/discover/${encodeURIComponent(topic)}`)
+  event('search', topicTarget(topic), bad.length ? 'partial' : 'done', bad.length ? 'GitHub failed. Ask HN finished' : 'GitHub and Ask HN finished', { left: [query && 'GitHub', ask && 'hn.algolia.com'].filter(Boolean).join(' and '), what: `The words “${topic}”` }, `/discover/${encodeURIComponent(topic)}`)
   touch()
 }
 
@@ -257,7 +257,7 @@ on('PUT', '/public/discover', (_, { topic, retry }) => {
   if (!/^[A-Za-z0-9 -]{1,64}$/.test(topic) || !topic.trim()) fail(422, 'invalid', 'Use up to 64 English letters, digits, spaces and hyphens.', 'topic')
   const name = topic.trim().toLowerCase().replace(/\s+/g, ' '), known = db.topics[name]
   if (known?.schedule.pending) fail(423, 'pending_review', 'Scheduled reports for this topic are waiting. Review them first.')
-  return { nonce: offer('search', { topic: name }), plan: { topic: name, revision: known?.revision ?? 0, retry: Boolean(retry), ask: !retry || needs(known?.partial?.ask), query: retry && !needs(known?.partial?.github) ? null : `${name} in:title,body is:issue is:public sort:created-desc` } }
+  return { nonce: offer('search', { topic: name }), plan: { topic: name, revision: known?.revision ?? 0, retry: Boolean(retry), ask: retry && !needs(known?.partial?.ask) ? null : name, query: retry && !needs(known?.partial?.github) ? null : `"${name}" is:issue is:open is:public in:title,body` } }
 })
 on('POST', '/public/discover', async (_, body) => { use(body.nonce, 'search'); await collect(body.plan); return null })
 on('DELETE', '/public/discover', (_, body) => { delete db.offers[body.nonce]; return null })
@@ -282,7 +282,7 @@ on('PUT', '/public/schedule/review', (_, { kind, target, version, hours }) => {
   if ((schedule.version ?? 0) !== version || ![6, 24, 168].includes(hours)) fail(409, 'stale', STALE)
   if (item && !item.eligible) fail(423, 'busy', 'Read this project once first.')
   const first = now() + hours * 3600
-  return { kind, target, nonce: offer('schedule', { target, hours }), consent: { version, hours, first, ...(item ? { project: { id: target, revision: 1, scope: { files: item.files, source: item.source === 'github' ? { kind: 'git_hub', repository: item.repository, repository_id: item.repository_id, branch: item.branch } : { kind: 'folder', root: item.root, rules: item.rules.map(name => ({ name })) } } } } : { scope: { query: `${target} in:title,body is:issue is:public sort:created-desc` } }) } }
+  return { kind, target, nonce: offer('schedule', { target, hours }), consent: { version, hours, first, ...(item ? { project: { id: target, revision: 1, scope: { files: item.files, source: item.source === 'github' ? { kind: 'git_hub', repository: item.repository, repository_id: item.repository_id, branch: item.branch } : { kind: 'folder', root: item.root, rules: item.rules.map(name => ({ name })) } } } } : { scope: { query: `"${target}" is:issue is:open is:public in:title,body`, words: target } }) } }
 })
 on('POST', '/public/schedule/review', (_, { kind, target, nonce: id }) => { const found = use(id, 'schedule'), schedule = scheduleOf(kind, target); Object.assign(schedule, { mode: 'review_first', hours: found.hours, due: now() + found.hours * 3600, version: (schedule.version ?? 0) + 1, status: null, scope_changed: false }); touch(); return null })
 on('DELETE', '/public/schedule/review', (_, body) => { delete db.offers[body.nonce]; return null })

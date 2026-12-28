@@ -21,7 +21,11 @@ const ready = agent => agent?.added == null ? Boolean(agent?.seen) : agent.added
 
 export const load = async ({ params, query }) => {
   await need('library', 'projects')
-  if (params.id) return { run: await get(`/runs/${params.id}`) }
+  if (params.id) {
+    const run = await get(`/runs/${params.id}`), { kind, topic, reference } = run.result ?? {}
+    const seen = kind === 'candidate' && await get(`/public/discover/${encodeURIComponent(topic)}`).catch(() => null)
+    return { run, checked: Boolean(seen && seen.analyses.find(one => one.reference === reference)?.assessment) }
+  }
   const id = query.get('project'), topic = query.get('topic'), one = query.get('idea')
   const agents = await get('/agents')
   if (id) {
@@ -33,7 +37,7 @@ export const load = async ({ params, query }) => {
   const raw = store.library.ideas.find(item => item.id === one); if (!raw) throw Object.assign(new Error(), { status: 404, what: 'idea' })
   return { kind: 'idea', item: idea(raw, store.library.projects), agents }
 }
-export const render = (data, ctx) => data.run ? open(data.run, ctx) : fresh(data, ctx)
+export const render = (data, ctx) => data.run ? open(data.run, ctx, data.checked) : fresh(data, ctx)
 
 // 1. Choose, then 2. review the exact text and share it.
 const fresh = (data, ctx) => {
@@ -41,7 +45,7 @@ const fresh = (data, ctx) => {
   const home = kind === 'project' ? [project.name, `/projects/${project.id}`] : kind === 'discover' ? [data.topic, `/discover/${encodeURIComponent(data.topic)}`] : [item.title, `/ideas/${item.id}`]
   const memory = kind === 'project' ? read : kind === 'discover' ? picked : draft.ideas.get(item.id) ?? draft.ideas.set(item.id, {}).get(item.id)
   if (!memory) return put(root, step({ crumb: back(home[0], home[1]), aside: way(0), title: kind === 'project' ? 'Read the files again first' : 'Choose reports first', note: 'Nothing was shared.' },
-    h('section.card', h('div.empty', h('span.empty-mark', icon('timer', 20)), h('p', kind === 'project' ? 'NeedHound keeps the text of your files in memory for 30 minutes and never writes it down. That time is over, or NeedHound restarted.' : 'Your choice of reports was kept in memory only, and it is gone.'), h('div.row-btns', kind === 'project' ? go('Read again', `/projects/${project.id}?next=read`, { kind: 'main' }) : go('Choose reports', home[1], { kind: 'main' })))),
+    h('section.card', h('div.empty', h('span.empty-mark', icon('timer', 20)), h('p', kind === 'project' ? 'NeedHound keeps the text of your files for 30 minutes and never writes it down. A reload, another tab or a restart ends that sooner.' : 'Your choice of reports is kept in this tab only. A reload or a restart of NeedHound ends it.'), h('div.row-btns', kind === 'project' ? go('Read again', `/projects/${project.id}?next=read`, { kind: 'main' }) : go('Choose reports', home[1], { kind: 'main' })))),
     [kind === 'project' ? gate('later', 'Read your files once', h('p', 'You approve the exact files again.')) : gate('later', 'Choose two or three reports'), gate('later', 'Share the text you choose', h('p', 'You see the exact text first.')), RETURN()]))
   memory.chosen ??= new Set(kind === 'project' ? read.items.filter(one => one.state === 'shared').map(one => one.id) : [])
   memory.question ??= ''
@@ -157,7 +161,7 @@ const fresh = (data, ctx) => {
 }
 
 // An open or finished run
-const open = (first, ctx) => {
+const open = (first, ctx, checked) => {
   const root = h('div.fill'); let run = first
   const target = () => run.state === 'removed' ? { project: ['Projects', '/projects'], topic: ['Discover', '/discover'] }[run.target.kind] ?? ['Home', '/'] : run.target.kind === 'project' ? [run.target.name, `/projects/${run.target.id}`] : run.target.kind === 'topic' ? [run.target.name, `/discover/${encodeURIComponent(run.target.id)}`] : [run.target.name, `/ideas/${run.target.id}`]
   const name = () => AGENTS[run.agent], inside = () => name() === 'Your agent' ? 'your agent' : name(), who = () => reader(run)
@@ -237,9 +241,10 @@ const open = (first, ctx) => {
   const LATE = 'A second, different result was refused. The first one is kept.'
   const story = (ideas, wait) => {
     const { kind, same, topic, reference, idea_id: id } = run.result ?? {}, page = target()
-    const next = { candidate: () => go('Check the candidate', `/discover/${encodeURIComponent(topic)}/${reference}`, { kind: 'main' }), note: () => go('Read the note', `/ideas/${id}`, { kind: 'main' }) }[kind]
+    const next = { candidate: () => go(checked ? 'Open your check' : 'Check the candidate', `/discover/${encodeURIComponent(topic)}/${reference}`, { kind: 'main' }), note: () => go('Read the note', `/ideas/${id}`, { kind: 'main' }) }[kind]
     if (same) return [run.late ? 'A different result was refused' : 'The same result as before', `${run.late ? 'You already had a result for exactly this text, so NeedHound kept that one. Change the text to ask for another.' : 'Your agent returned a result that you already have. Nothing new was saved.'}${kind === 'insufficient_evidence' ? ` It says: ${run.result.reason}` : ''}`,
       [next?.() ?? (ideas.length === 1 ? go('Open that result', `/ideas/${ideas[0].id}`, { kind: 'main' }) : go('Open that result', kind === 'insufficient_evidence' && run.target.kind === 'project' ? `${page[1]}/results/${reference}` : page[1], { kind: 'main' }))]]
+    if (run.state === 'done' && checked) return ['You checked this candidate', 'Your answer is saved with the reports.', [next()]]
     if (run.state === 'done' && next) return [kind === 'note' ? 'One note on your idea' : 'One candidate to check', kind === 'note' ? 'The note is the agent’s claim. NeedHound did not check it.' : 'Your agent returned a possible idea. Check it yourself before it becomes one.', [next()]]
     if (wait.length) return [`${count(wait.length, 'result')} to compare`, `You already have ideas for ${run.target.name}. Compare each result with them, then join it to one or keep it as a new idea.`, null]
     if (run.state === 'done') return ['The ideas were removed', 'They are no longer in your library.', [again()]]

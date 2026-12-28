@@ -2,7 +2,8 @@ use super::*;
 use crate::public::{Endpoint, Error};
 use serde_json::json;
 
-pub(super) const PATH: &str = "/search/issues?q=%22webhook%20retries%22%20is%3Aissue%20is%3Aopen%20is%3Apublic%20in%3Atitle%2Cbody&sort=created&order=desc&per_page=10";
+pub(super) const PATH: &str = "/search/issues?q=%22webhook%20retries%22%20is%3Aissue%20is%3Aopen%20is%3Apublic%20in%3Atitle%2Cbody&per_page=10";
+pub(super) const ASK: &str = "/api/v1/search?query=webhook%20retries&tags=ask_hn&hitsPerPage=20&typoTolerance=false&attributesToRetrieve=title,story_text,created_at_i,author,_tags&attributesToHighlight=%5B%5D";
 const COPY: &str = "I replay a webhook from staging and send a second receipt to the customer.";
 
 fn issue(n: u64, title: &str, body: &str) -> Value {
@@ -12,6 +13,14 @@ fn issue(n: u64, title: &str, body: &str) -> Value {
         "url": format!("https://api.github.com/repos/example/relay/issues/{n}"),
         "repository_url": "https://api.github.com/repos/example/relay",
         "html_url": format!("https://github.com/example/relay/issues/{n}")
+    })
+}
+
+pub(super) fn post(n: u64, title: &str, text: &str) -> Value {
+    json!({
+        "objectID": n.to_string(), "title": title, "story_text": text,
+        "created_at_i": 1_797_163_200 + n, "author": format!("profile-marker-{n}"),
+        "_tags": ["story", format!("author_profile-marker-{n}"), format!("story_{n}"), "ask_hn"]
     })
 }
 
@@ -55,39 +64,65 @@ pub(super) fn fixture(
                     {"state":"closed","title":"Closed marker"}
                 ]})
             }
-            (Endpoint::Ask, "/v0/askstories.json") => {
-                if mode == "interrupt" {
-                    std::thread::park();
+            (Endpoint::Ask, path) => {
+                match mode.as_str() {
+                    "interrupt" => std::thread::park(),
+                    "offline" => return Err(Error::Unavailable),
+                    "ask_limited" => return Err(Error::Limited),
+                    "ask_moved" => return Err(Error::NotPublic),
+                    "ask_text" => return Ok(b"<html>Down for repairs</html>".into()),
+                    _ => {}
                 }
-                json!([5, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
-            }
-            (Endpoint::Ask, "/v0/item/5.json") => {
-                if mode == "offline" {
-                    return Err(Error::Unavailable);
+                if path.contains("unrelated") {
+                    return Ok(json!({"hits":[]}).to_string().into_bytes());
                 }
-                if mode == "removed" {
-                    Value::Null
-                } else {
-                    json!({"id":5,"type":"story","title":"Ask HN: How do you test webhook retries safely?",
-                        "time":1797163200,"text":format!("<p>{}</p>", COPY.to_lowercase()),"by":"profile-marker"})
+                assert_eq!(path, ASK);
+                let mut hits = vec![
+                    post(
+                        5,
+                        "Ask HN: How do you test webhook retries safely?",
+                        &COPY.to_lowercase(),
+                    ),
+                    post(
+                        5,
+                        "Ask HN: How do you test webhook retries safely?",
+                        &COPY.to_lowercase(),
+                    ),
+                    post(
+                        6,
+                        "Ask HN: Can I trace webhook retries across queues?",
+                        "Three workers log the same request with different IDs. I can&#x27;t follow the chain.",
+                    ),
+                    post(7, "Show HN: webhook retries", "Try it"),
+                    post(
+                        11,
+                        "Ask HN: Delayed webhook retries",
+                        "See https://github.com/example/relay/issues/19",
+                    ),
+                    post(
+                        12,
+                        "Ask HN: What do you use for payments?",
+                        &format!(
+                            "One webhook.<p>{}<p>No retries.",
+                            "Another subject. ".repeat(30)
+                        ),
+                    ),
+                ];
+                match mode.as_str() {
+                    "removed" => hits.retain(|hit| hit["objectID"] != "5"),
+                    "ask_many" => {
+                        hits = (1..=21)
+                            .map(|n| post(n, "Ask HN: Webhook retries?", ""))
+                            .collect()
+                    }
+                    "ask_comment" => hits[2]["_tags"] = json!(["comment"]),
+                    "ask_id" => hits[2]["objectID"] = json!("6/../../elsewhere"),
+                    "ask_time" => hits[2]["created_at_i"] = json!("yesterday"),
+                    _ => {}
                 }
+                json!({"hits":hits})
             }
-            (Endpoint::Ask, "/v0/item/6.json") => json!({"id":6,"type":"story","time":1797249600,
-                "title":"Ask HN: Can I trace webhook retries across queues?",
-                "text":"<p>Three workers log the same request with different IDs. I can&#x27;t follow the chain.</p>"}),
-            (Endpoint::Ask, "/v0/item/7.json") => {
-                json!({"id":7,"type":"story","title":"Show HN: webhook retries"})
-            }
-            (Endpoint::Ask, "/v0/item/8.json") => json!({"id":8,"type":"comment"}),
-            (Endpoint::Ask, "/v0/item/9.json") => json!({"id":9,"deleted":true}),
-            (Endpoint::Ask, "/v0/item/10.json") => json!({"id":10,"dead":true}),
-            (Endpoint::Ask, "/v0/item/11.json") => json!({"id":11,"type":"story","time":1797163200,
-                "title":"Ask HN: Delayed webhook retries", "text":"See https://github.com/example/relay/issues/19"}),
-            (
-                Endpoint::Ask,
-                "/v0/item/12.json" | "/v0/item/13.json" | "/v0/item/14.json" | "/v0/item/15.json",
-            ) => Value::Null,
-            _ => panic!("unexpected request"),
+            (Endpoint::Blob, _) => panic!("unexpected request"),
         };
         Ok(data.to_string().into_bytes())
     })

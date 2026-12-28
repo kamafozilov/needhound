@@ -36,6 +36,13 @@ LAYOUT = r"""() => {
     if (node.clientWidth && node.scrollWidth > node.clientWidth + 1 && look.overflowX === 'visible' && look.display !== 'inline'
       && node.matches('button, a, p, h1, h2, h3, dt, dd, label, .btn, .seg, small') && !node.querySelector('.sr'))
       found.push(['text spills out', name(node), node.scrollWidth - node.clientWidth])
+    if (/auto|scroll/.test(look.overflowY) && node.scrollWidth > node.clientWidth + 1 && !node.matches('pre, textarea'))
+      found.push(['list scrolls sideways', name(node), node.scrollWidth - node.clientWidth])
+    if (node.matches('.count')) {
+      const icon = node.parentElement.querySelector('svg'), sign = icon && box(icon)
+      const wide = icon && Math.min(place.right, sign.right) - Math.max(place.left, sign.left), high = icon && Math.min(place.bottom, sign.bottom) - Math.max(place.top, sign.top)
+      if (icon && wide > 0 && high > 0 && wide * high > sign.width * sign.height / 4) found.push(['number hides its icon', name(node), `${Math.round(wide)}x${Math.round(high)}`])
+    }
     if (node.matches('.btn, .seg > *') && place.height > 60 && look.whiteSpace === 'nowrap') found.push(['button too tall', name(node), Math.round(place.height)])
   }
   const parts = [...front.querySelectorAll('button, a, input, textarea, .badge, .label, h1, h2, h3, p, time, dd, dt')]

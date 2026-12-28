@@ -20,7 +20,7 @@ For a **public GitHub repository**, replace the first two steps with a read-only
 
 [Discover](../README.md#find-a-new-idea) collects and reopens leads. A separate agent review can return a candidate or explain why the evidence falls short. The user checks independence, the shared need and the alternative before recording a supported idea for Home. Live quality evaluation is still planned.
 
-Start with recent Ask HN discussions and public GitHub issues. Show the selected services and any outgoing public query before searching. No repository or sign-in is required. Never derive a query from private context or reuse project credentials.
+Start with Ask HN discussions and public GitHub issues. Show the selected services and any outgoing public query before searching. No repository or sign-in is required. Never derive a query from private context or reuse project credentials.
 
 Require at least two independent reports of the same difficulty, a checked alternative and a specific gap. Copies of one incident count once. Votes alone don't qualify. Keep weak leads in Discover with the reason they fell short. Review the outgoing evidence before sharing it with an agent. Only supported ideas reach Home. Saving one does not create a project.
 

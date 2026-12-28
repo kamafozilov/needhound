@@ -472,6 +472,12 @@ def neighbours(s):
     s.open("/library/saved")
     s.page.locator(IDEAS).first.click()
     s.see("1 of 3")
+    # An address opened by itself follows Ideas, so its number is the one that Ideas shows.
+    s.open("/ideas")
+    s.page.locator(IDEAS).first.wait_for()
+    many = s.page.locator(IDEAS).count()
+    s.open(s.page.locator(IDEAS).last.get_attribute("href"))
+    s.see(f"{many} of {many}")
 
 
 @check("S08 and S09 What changed and every decision")
@@ -766,6 +772,8 @@ def gap_restart(s):
     s.press("Mark as closed")
     s.see("NeedHound restarted")
     s.see("Rivet 5.2 release notes")
+    words, copy = (s.page.locator("dialog[open]").last.locator(part).last.bounding_box() for part in (".dialog > p", "pre"))
+    assert copy["y"] - words["y"] - words["height"] >= 12, "The text to copy touches the words above it"
 
 
 # S12 The library

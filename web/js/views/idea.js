@@ -1,7 +1,7 @@
 import { h, put, button, go, act, outside, tabs, back, icon, badge, kind, page, card, empty, said, mark, facts, time, say, dialog, field, notice, copy, focus, redraw } from '../ui.js'
 import { approve } from '../api.js'
 import { need, refresh, store } from '../state.js'
-import { idea, open, gone, moved, target, cite, TEXTS, DECIDED } from '../model.js'
+import { idea, open, waits, gone, moved, target, cite, TEXTS, DECIDED } from '../model.js'
 import { decide, fresh } from '../decide.js'
 import { when, at as on, weight, mid } from '../format.js'
 import { origin } from '../draft.js'
@@ -22,7 +22,7 @@ export const load = async ({ params }) => {
   if (!item) throw Object.assign(new Error('idea'), { status: 404, what: 'idea' })
   // Previous and next follow the list that the idea was opened from. A decided idea leaves that list, except in the lists of decided ideas.
   const listed = origin.ids.includes(item.id) && origin.ids.map(id => all.find(one => one.id === id)).filter(Boolean)
-  return { item, list: listed ? listed.filter(one => one === item || origin.href.startsWith('/library/') || !gone(one)) : open(all), page: params.page }
+  return { item, list: listed ? listed.filter(one => one === item || origin.href.startsWith('/library/') || !gone(one)) : open(all).filter(one => one === item || waits(one)), page: params.page }
 }
 
 // Long text is cut to six lines with a button, so the page stays readable.

@@ -60,11 +60,11 @@ const review = (offer, { onback, ondone, known, failed, from = 'Change the topic
     store.state.run?.target.kind === 'topic' && store.state.run.target.id === plan.topic && say('An agent has a run open for reports of this topic. A new search ends that run, and no result can come back from it.', { actions: go('Open that run', `/runs/${store.state.run.id}`) }),
     trouble && say(trouble, { kind: 'alert', actions: button('Prepare it again', async () => { try { current = await prepare('/public/discover', { topic: plan.topic, retry: plan.retry }); trouble = null; draw() } catch (error) { notice(error.message, { kind: 'alert' }) } }) }),
     card('What is sent', {}, h('ul.ticks',
-      service('GitHub issues', [h('span.mono.query', plan.query ?? ''), 'The newest 10 public issues for these words.'], 'api.github.com', !plan.query),
-      service('Ask HN', 'The first 12 posts of the public Ask HN list. NeedHound looks for your topic in them on this computer, so Ask HN never receives it.', 'hacker-news.firebaseio.com', !plan.ask))),
-    h('p.small.faint', 'Both services see your IP address, as with any website. NeedHound sends no name, account or project.')],
+      service('GitHub issues', [h('span.mono.query', plan.query ?? ''), 'The 10 open public issues that match these words best.'], 'api.github.com', !plan.query),
+      service('Ask HN', [h('span.mono.query', plan.ask ?? ''), 'Up to 20 Ask HN posts that match these words best. The search of Hacker News is run by Algolia, so these words go to Algolia.'], 'hn.algolia.com', !plan.ask))),
+    h('p.small.faint', 'Both services get only the words shown here, and see your IP address, as with any website. NeedHound sends no name, account or project.')],
   [known ? gate('open', 'You searched this before', h('p', known)) : null,
-    gate('now', one ? `Contact ${one} once` : 'Search once', [h('p', 'It takes a few seconds, or over two minutes if a service is slow. You can stop it.'), h('div.row-btns', button(plan.retry ? 'Try again once' : 'Search once', send, { kind: 'main', keep: 'send', disabled: Boolean(trouble) }), button('Cancel', drop, { kind: 'quiet' }))]),
+    gate('now', one ? `Contact ${one} once` : 'Search once', [h('p', 'It takes a few seconds, or up to 20 seconds if a service is slow. You can stop it.'), h('div.row-btns', button(plan.retry ? 'Try again once' : 'Search once', send, { kind: 'main', keep: 'send', disabled: Boolean(trouble) }), button('Cancel', drop, { kind: 'quiet' }))]),
     gate('later', 'Choose reports to share', h('p', 'Nothing goes to an agent with this step.')), RETURN(), gate('later', 'Check the gap yourself', h('p', 'Only you can turn a result into an idea.'))]))
   draw()
   return root
@@ -157,7 +157,7 @@ const results = (first, ctx, again) => {
   const reading = (lead, index) => {
     const full = one => h('article.report', h('h3', one.title), h('p.small.faint', origin(one), ', ', time(one.published, day)), h('p.report-text', one.excerpt), one.excerpt.endsWith('…') && h('p.small.faint', 'The excerpt is cut here. Open the original for the rest.'),
       h('div.report-foot', outside('Open the original', one.url), lead.length > 1 && !closed() && h('label.pick', h('input.box', { type: 'radio', name: `lead-${index}`, checked: picked.has(one.id), 'data-keep': `use-${one.id}`, onchange: () => toggle(one, lead, true) }), h('span', 'Use this report'))))
-    return h('div.reading', { id: `lead-${index}` }, lead.length > 1 && h('p.reading-note', icon('info'), h('span', 'Grouped because the reports link to each other or share the same words. An idea needs separate people.')), lead.map(full),
+    return h('div.reading', { id: `lead-${index}` }, lead.length > 1 && h('p.reading-note', icon('info'), h('span', 'Grouped because the reports link to each other, share the same words or come from one person. An idea needs separate people.')), lead.map(full),
       narrow.matches && h('div.row-btns.report-walk', index > 0 && button('Previous report', () => show(index - 1), { kind: 'slim', glyph: 'up' }), index < current().leads.length - 1 && button('Next report', () => show(index + 1), { kind: 'slim', glyph: 'down' }), button('Close', () => { opened = null; draw(); focus(root.querySelector(`[data-lead="${index}"]`)) }, { kind: 'slim quiet' })))
   }
   const leadRow = (lead, index) => {
@@ -165,7 +165,7 @@ const results = (first, ctx, again) => {
     return h('li.tip', { class: [on && 'is-picked', here && 'is-open'].filter(Boolean).join(' ') || null },
       closed() ? h('span.line-mark', icon('report')) : h('label.lead-tick', h('input.box', { type: 'checkbox', checked: on, 'data-keep': `pick-${index}`, onchange: event => toggle(report, lead, event.target.checked), 'aria-label': `Choose: ${report.title}` })),
       h('div.lead-text', h('h3', h('button.lead-open', { type: 'button', 'aria-expanded': String(here), 'aria-controls': `lead-${index}`, 'data-keep': `open-${index}`, 'data-lead': index, onclick: () => { opened = here && narrow.matches ? null : index; draw() } }, lead[0].title)),
-        h('p.small.faint', origin(report), ', ', time(report.published, day), lead.length > 1 && `. ${lead.length} reports of one incident count as one`), !(here && narrow.matches) && h('p.lead-cut', report.excerpt)),
+        h('p.small.faint', origin(report), ', ', time(report.published, day), lead.length > 1 && `. ${lead.length} reports of one incident or person count as one`), !(here && narrow.matches) && h('p.lead-cut', report.excerpt)),
       here && narrow.matches && reading(lead, index))
   }
   const coverage = () => {
@@ -207,7 +207,7 @@ const results = (first, ctx, again) => {
       !ended && older && view === 'complete' && say(`This is the last complete search. A newer one from ${at((topic.partial.ask ?? topic.partial.github).checked)} is not complete.`, { actions: button('Show the newer search', () => turn('partial')) })].filter(Boolean)
     if (!now.leads.length) {
       const checked = !failed.length && now.github && now.ask
-      return frame(head, notes, !both && h('section.card', checked ? empty('search', 'No matching reports', `Checked ${at(now.github.checked)}: the newest GitHub issues for these words, and the first 12 Ask HN posts. This does not mean nobody has the problem. Try fewer or simpler words.`, go('Try another topic', `/discover?topic=${encodeURIComponent(topic.topic)}`, { kind: 'main' }))
+      return frame(head, notes, !both && h('section.card', checked ? empty('search', 'No matching reports', `Checked ${at(now.github.checked)}: the 10 GitHub issues and the 20 Ask HN posts that match these words best. This does not mean nobody has the problem. Try fewer or simpler words.`, go('Try another topic', `/discover?topic=${encodeURIComponent(topic.topic)}`, { kind: 'main' }))
         : empty('search', 'No matching reports so far', 'The search is not complete, so there may be more.')), earlier())
     }
     if (!narrow.matches) opened = Math.min(opened ?? 0, now.leads.length - 1)

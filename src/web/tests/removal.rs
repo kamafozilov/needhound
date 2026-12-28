@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{fixture::*, runs::*, *};
+use super::{fixture::*, runs::*, sources::ASK, *};
 use crate::agent::Link;
 
 const API: &str = "/api/removal";
@@ -317,7 +317,7 @@ fn a_search_that_loses_its_topic_asks_no_more_and_saves_nothing() -> Result<()> 
         let data = private()?;
         let (app, gate) = gated(data.path())?;
         let ticket = app.review_search();
-        gate.close("/v0/item/6.json");
+        gate.close(ASK);
         std::thread::scope(|scope| {
             let search = scope.spawn(|| {
                 let path = "/api/public/discover";
@@ -330,7 +330,7 @@ fn a_search_that_loses_its_topic_asks_no_more_and_saves_nothing() -> Result<()> 
             gate.open();
             search.join().unwrap();
         });
-        assert_eq!(app.calls(), 4);
+        assert_eq!(app.calls(), 2);
         assert_eq!(rows(data.path()), Vec::<String>::new());
         assert_eq!(app.get("/api/state")["collecting"], json!([]));
         until("the lock file to go", || locks(data.path()) == 0);
@@ -343,9 +343,9 @@ fn a_scheduled_job_that_loses_its_target_ends_without_a_trace() {
     std::thread::scope(|scope| {
         for (removed, at) in [
             ("project", "/git/blobs/"),
-            ("topic", "/v0/item/6.json"),
+            ("topic", ASK),
             ("everything", "/git/blobs/"),
-            ("everything", "/v0/item/6.json"),
+            ("everything", ASK),
         ] {
             scope.spawn(move || scheduled_job(removed, at).unwrap());
         }
@@ -355,7 +355,7 @@ fn a_scheduled_job_that_loses_its_target_ends_without_a_trace() {
 fn scheduled_job(removed: &str, at: &'static str) -> Result<()> {
     let data = private()?;
     let (app, gate) = gated(data.path())?;
-    let topic = at.starts_with("/v0");
+    let topic = at == ASK;
     let id = if topic {
         app.search();
         app.enable(&app.offer("discover", TOPIC, 0));

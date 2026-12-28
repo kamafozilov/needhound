@@ -153,7 +153,7 @@ def first_day(walk):
 
     sent = walk.requests()
     walk.set_up(TOPIC)
-    walk.state("S41.1c", "is:issue is:open", "It never receives the topic", "Both services see it", "First read: ")
+    walk.state("S41.1c", "is:issue is:open", "webhook retries to hn.algolia.com", "Both services see it", "First read: ")
     walk.later(301)
     walk.press("Set the schedule")
     walk.state("S41.4", "This review expired. Nothing was turned on.")
@@ -183,6 +183,9 @@ def first_day(walk):
 
     walk.switch(True)
     walk.state("S40.4", "Schedules are running", "Not run yet")
+    walk.open("/")
+    expect(walk.main).to_contain_text(re.compile("(Today|Tomorrow) at "))
+    walk.open("/schedule")
     walk.slot()
     for name in (TOPIC, TIDE, FOLDER):
         expect(walk.plan(name)).to_contain_text("Nothing new", timeout=30000)

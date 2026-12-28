@@ -40,7 +40,7 @@ const page = ({ project, results, agents, next, tab }, ctx) => {
     const reasons = results.filter(one => one.reason), only = results.length > 0 && reasons.length === results.length
     const notes = [
       off && say('NeedHound does not read it, schedule it or share it. A new read that you approve connects it again.', { title: 'This project is disconnected', actions: button('Reconnect', start) }),
-      lost && folder && say(`It is not at ${item.root} any more. If you moved it, show NeedHound the new place and keep the ideas.`, { kind: 'alert', title: 'The folder was not found', actions: [go('Locate folder', `${home}/manage?next=locate`), button('Try to read again', start, { kind: 'quiet' })] }),
+      lost && folder && say(`The folder that NeedHound knows is not at ${item.root}. It was moved, deleted or replaced, for example by a new clone. Show NeedHound the folder to use, and the ideas stay.`, { kind: 'alert', title: 'The folder was not found', actions: [go('Locate folder', `${home}/manage?next=locate`), button('Try to read again', start, { kind: 'quiet' })] }),
       lost && !folder && say('It may be private, renamed or deleted. Your ideas are safe.', { kind: 'alert', title: 'GitHub did not show this repository', actions: button('Check again', start) }),
       !off && plan.pending && say('Review it before you start a new read.', { title: 'A scheduled read is waiting', actions: go('Review', `/schedule/project/${project.id}`, { kind: 'main' }) }),
       run && say(run.state === 'working' ? 'Your agent is working on this project now.' : 'It waits for your agent to start.', { title: 'A run is open', actions: go('Open the run', `/runs/${run.id}`, { kind: 'main' }) }),

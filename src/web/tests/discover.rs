@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::{
     fixture::{Calls, Fixture, TOPIC},
-    sources::{PATH, fixture},
+    sources::{ASK, PATH, fixture, post},
     *,
 };
 use crate::web::runner::topic_tick;
@@ -66,7 +66,7 @@ fn only_exact_review_can_read_public_sources_once() -> Result<()> {
     let plan = app.review_search();
     app.call("POST", API, plan.clone(), StatusCode::NO_CONTENT);
     app.refuse("POST", API, plan, "used");
-    assert_eq!(app.calls(), 13);
+    assert_eq!(app.calls(), 2);
     let result = app.get(SAVED);
     assert!(!result.to_string().contains("marker"));
     assert_eq!(result["stage"], Value::Null);
@@ -95,7 +95,7 @@ fn a_running_search_names_the_real_stage() -> Result<()> {
     let (go, wait) = mpsc::channel::<()>();
     let wait = Arc::new(Mutex::new(wait));
     let log = move |path: &str| {
-        if path == PATH || path == "/v0/askstories.json" {
+        if path == PATH || path == ASK {
             at.send(()).unwrap();
             wait.lock().unwrap().recv().unwrap();
         }
@@ -156,11 +156,7 @@ fn events(path: &std::path::Path) -> Result<Vec<(String, Option<String>)>> {
 
 #[test]
 fn stop_prevents_the_next_request_and_keeps_what_finished() -> Result<()> {
-    for (at, sent, github) in [
-        (PATH, 1, false),
-        ("/v0/askstories.json", 2, true),
-        ("/v0/item/6.json", 4, true),
-    ] {
+    for (at, sent, github) in [(PATH, 1, false), (ASK, 2, true)] {
         let dir = tempdir()?;
         let Held { app, reached, go } = held(dir.path(), at)?;
         std::thread::scope(|scope| {
@@ -191,7 +187,7 @@ fn stop_prevents_the_next_request_and_keeps_what_finished() -> Result<()> {
         let body = json!({"topic":TOPIC, "retry":true});
         let plan = app.call("PUT", API, body, StatusCode::OK);
         assert_eq!(plan["plan"]["query"].is_null(), github);
-        assert_eq!(plan["plan"]["ask"], true);
+        assert_eq!(plan["plan"]["ask"], TOPIC);
     }
     Ok(())
 }
@@ -199,7 +195,7 @@ fn stop_prevents_the_next_request_and_keeps_what_finished() -> Result<()> {
 #[test]
 fn a_new_search_can_start_while_the_stopped_one_still_waits_for_an_answer() -> Result<()> {
     let dir = tempdir()?;
-    let Held { app, reached, go } = held(dir.path(), "/v0/item/12.json")?;
+    let Held { app, reached, go } = held(dir.path(), ASK)?;
     std::thread::scope(|scope| {
         let first = scope.spawn(|| app.search());
         reached.recv().unwrap();
@@ -255,7 +251,7 @@ fn a_repeat_that_stops_before_a_source_finishes_changes_nothing() -> Result<()> 
 #[test]
 fn a_restart_keeps_the_finished_source_and_waits_for_a_new_approval() -> Result<()> {
     let dir = tempdir()?;
-    let Held { app, reached, go } = held(dir.path(), "/v0/item/6.json")?;
+    let Held { app, reached, go } = held(dir.path(), ASK)?;
     std::thread::scope(|scope| -> Result<()> {
         scope.spawn(|| app.search());
         reached.recv()?;
@@ -263,7 +259,7 @@ fn a_restart_keeps_the_finished_source_and_waits_for_a_new_approval() -> Result<
         go.send(())?;
         Ok(())
     })?;
-    assert_eq!(app.calls(), 4, "A request left after NeedHound stopped");
+    assert_eq!(app.calls(), 2);
     drop(app);
 
     let app = Fixture::new(Library::open(dir.path())?)?;
@@ -279,7 +275,7 @@ fn a_restart_keeps_the_finished_source_and_waits_for_a_new_approval() -> Result<
     let plan = app.call("PUT", API, body, StatusCode::OK);
     assert_eq!(plan["plan"]["query"], Value::Null);
     app.call("POST", API, plan, StatusCode::NO_CONTENT);
-    assert_eq!(app.calls(), 12, "GitHub was asked again");
+    assert_eq!(app.calls(), 1, "GitHub was asked again");
     let saved = app.get(SAVED);
     assert_eq!(saved["interrupted"], Value::Null);
     assert_eq!(saved["complete"]["leads"].as_array().unwrap().len(), 5);
@@ -287,7 +283,7 @@ fn a_restart_keeps_the_finished_source_and_waits_for_a_new_approval() -> Result<
 }
 
 #[test]
-fn ask_hn_never_receives_the_topic() -> Result<()> {
+fn each_service_receives_only_the_words_on_the_screen() -> Result<()> {
     let dir = tempdir()?;
     let asked = Arc::new(Mutex::new(vec![]));
     let log = asked.clone();
@@ -299,18 +295,82 @@ fn ask_hn_never_receives_the_topic() -> Result<()> {
             log.lock().unwrap().push(path.to_owned());
         },
     )?;
+    let plan = app.review_search();
+    assert_eq!(plan["plan"]["ask"], TOPIC);
+    assert_eq!(
+        plan["plan"]["query"],
+        "\"webhook retries\" is:issue is:open is:public in:title,body"
+    );
+    let mut changed = app.review_search();
+    changed["plan"]["ask"] = json!("other words");
+    app.refuse("POST", API, changed, "stale");
+    assert_eq!(app.calls(), 0);
     app.search();
-    app.call("POST", API, app.review_search(), StatusCode::NO_CONTENT);
-    let asked = asked.lock().unwrap();
-    let (github, ask): (Vec<_>, Vec<_>) = asked.iter().partition(|path| *path == PATH);
-    assert_eq!((github.len(), ask.len()), (2, 24));
-    for path in ask {
-        let item = path
-            .strip_prefix("/v0/item/")
-            .and_then(|rest| rest.strip_suffix(".json"));
-        assert!(
-            path == "/v0/askstories.json" || item.is_some_and(|id| id.parse::<u64>().is_ok()),
-            "Ask HN received {path}"
+    assert_eq!(*asked.lock().unwrap(), [PATH, ASK]);
+
+    let topic = json!({"topic":"-csv end-to-end -- tests-"});
+    let plan = app.call("PUT", API, topic, StatusCode::OK);
+    assert_eq!(plan["plan"]["ask"], "csv end-to-end tests");
+    Ok(())
+}
+
+#[test]
+fn a_failed_ask_hn_search_says_why_and_only_that_search_is_repeated() -> Result<()> {
+    let invalid = "Incomplete or invalid response";
+    for (mode, error) in [
+        ("offline", "Unavailable"),
+        ("ask_limited", "Rate limited or denied"),
+        ("ask_moved", invalid),
+        ("ask_text", invalid),
+        ("ask_many", invalid),
+        ("ask_comment", invalid),
+        ("ask_id", invalid),
+        ("ask_time", invalid),
+    ] {
+        let dir = tempdir()?;
+        let app = Fixture::with(Library::open(dir.path())?, mode, unused(), |_| {})?;
+        app.search();
+        let saved = app.get(SAVED);
+        assert_eq!(saved["partial"]["ask"]["error"], error, "{mode}");
+        assert_eq!(saved["partial"]["ask"]["count"], 0, "{mode}");
+        assert_eq!(saved["partial"]["github"]["count"], 4, "{mode}");
+        assert_eq!(app.calls(), 2, "{mode}: a request was repeated");
+        drop(app);
+
+        let app = Fixture::new(Library::open(dir.path())?)?;
+        let body = json!({"topic":TOPIC, "retry":true});
+        let plan = app.call("PUT", API, body, StatusCode::OK);
+        assert_eq!(
+            (&plan["plan"]["query"], &plan["plan"]["ask"]),
+            (&Value::Null, &json!(TOPIC))
+        );
+        app.call("POST", API, plan, StatusCode::NO_CONTENT);
+        assert_eq!(app.calls(), 1, "{mode}");
+        assert_eq!(app.get(SAVED)["complete"]["ask"]["count"], 3, "{mode}");
+        let last = app.get("/api/activity")["events"][0]["out"].clone();
+        assert_eq!(
+            last,
+            json!({"left":"hn.algolia.com", "what":"The words “webhook retries”"})
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn activity_names_ask_hn_only_when_the_words_went_there() -> Result<()> {
+    for (at, services) in [(PATH, "GitHub"), (ASK, "GitHub and hn.algolia.com")] {
+        let dir = tempdir()?;
+        let Held { app, reached, go } = held(dir.path(), at)?;
+        std::thread::scope(|scope| {
+            scope.spawn(|| app.search());
+            reached.recv().unwrap();
+            let stop = format!("{SAVED}/stop");
+            app.call("POST", &stop, json!({}), StatusCode::NO_CONTENT);
+            go.send(()).unwrap();
+        });
+        assert_eq!(
+            app.get("/api/activity")["events"][0]["out"]["left"],
+            services
         );
     }
     Ok(())
@@ -636,7 +696,7 @@ fn suspend_during_collection_blocks_followup_and_late_write() -> Result<()> {
 }
 
 #[test]
-fn scheduled_failures_pause_and_stop_during_an_item_prevents_the_next_request() -> Result<()> {
+fn scheduled_failures_pause_and_stop_prevents_the_next_request() -> Result<()> {
     let dir = tempdir()?;
     let db = saved_topic(dir.path())?;
     let before = serde_json::to_string(&db.search(TOPIC)?.complete)?;
@@ -650,7 +710,7 @@ fn scheduled_failures_pause_and_stop_during_an_item_prevents_the_next_request() 
         let log = calls.clone();
         let fetch = fixture(mode.into(), move |path| {
             log.lock().unwrap().push(path.to_string());
-            if mode == "stop" && path == "/v0/item/5.json" {
+            if mode == "stop" && path == PATH {
                 other.lock().unwrap().stop_schedule(TOPIC, version).unwrap();
             }
         });
@@ -661,9 +721,8 @@ fn scheduled_failures_pause_and_stop_during_an_item_prevents_the_next_request() 
         assert_eq!(
             log.len(),
             match mode {
-                "limited" => 1,
-                "complete" => 13,
-                _ => 3,
+                "limited" | "stop" => 1,
+                _ => 2,
             }
         );
         assert_eq!(state.pending, mode == "complete");
@@ -676,5 +735,97 @@ fn scheduled_failures_pause_and_stop_during_an_item_prevents_the_next_request() 
         time = offer.first;
     }
     assert!(db.analyses(TOPIC, &db.search(TOPIC)?)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_schedule_for_the_old_request_sends_nothing_until_it_is_approved_again() -> Result<()> {
+    let github = "api.github.com/search/issues";
+    let firebase =
+        "hacker-news.firebaseio.com · /v0/askstories.json and up to 12 /v0/item/{id}.json posts";
+    for order in ["newest 10 by creation date", "best 10 matches"] {
+        let dir = tempdir()?;
+        let db = saved_topic(dir.path())?;
+        let start = 1_800_000_000;
+        let offer = db.review_schedule(TOPIC, 6, start)?;
+        assert_eq!(offer.scope.words, TOPIC);
+        db.enable_schedule(&offer, start)?;
+        let old = json!({"topic":TOPIC, "github":format!("{github} · {order}"),
+            "query":offer.scope.query, "ask":firebase});
+        rusqlite::Connection::open(dir.path().join("needhound.sqlite3"))?
+            .execute("UPDATE schedules SET scope=?1", [old.to_string()])?;
+        assert!(db.schedule(TOPIC)?.scope_changed);
+        let nothing = |_: crate::public::Endpoint, path: &str| -> crate::public::Result<Vec<u8>> {
+            panic!("Sent {path} without an approval")
+        };
+        topic_tick(&db, start, &nothing, || offer.first, || false)?;
+        let state = db.schedule(TOPIC)?;
+        assert!(matches!(state.mode, Mode::Manual) && !state.pending);
+        assert_eq!(state.status.as_deref(), Some("Scope changed. Review again"));
+        assert!(events(dir.path())?.is_empty());
+
+        let again = db.review_schedule(TOPIC, 6, offer.first)?;
+        db.enable_schedule(&again, offer.first)?;
+        let fetch = fixture("complete".into(), |_| {});
+        topic_tick(&db, offer.first, &fetch, || again.first, || false)?;
+        assert!(db.schedule(TOPIC)?.pending);
+    }
+    Ok(())
+}
+
+#[test]
+fn two_posts_of_one_person_count_once_and_the_name_is_not_kept() -> Result<()> {
+    let dir = tempdir()?;
+    let mut db = Library::open(dir.path())?;
+    let fetch = |endpoint, path: &str| match endpoint {
+        crate::public::Endpoint::Ask => {
+            let mut hits = [
+                post(
+                    21,
+                    "Ask HN: Do webhook retries hide failures?",
+                    "We lost two orders.",
+                ),
+                post(
+                    22,
+                    "Ask HN: Who owns webhook retries?",
+                    "Nobody looks at the queue.",
+                ),
+                post(
+                    23,
+                    "Ask HN: Are webhook retries enough?",
+                    "Our partner gave up after a day.",
+                ),
+            ];
+            hits[2]["author"] = hits[0]["author"].clone();
+            Ok(json!({"hits":hits}).to_string().into_bytes())
+        }
+        _ => fixture("complete".into(), |_| {})(endpoint, path),
+    };
+    let page = |github| Some(crate::discover::collect(&fetch, TOPIC, github));
+    let pages = Collection {
+        github: page(true),
+        ask: page(false),
+    };
+    db.checkpoint(TOPIC, 0, &pages)?;
+    let search = db.search(TOPIC)?;
+    let leads = search.complete.as_ref().unwrap().leads();
+    let ids = |lead: &Vec<&needhound::discover::Report>| {
+        lead.iter().map(|r| r.id.clone()).collect::<Vec<_>>()
+    };
+    assert!(leads.iter().any(|lead| ids(lead) == ["hn:21", "hn:23"]));
+    assert!(leads.iter().any(|lead| ids(lead) == ["hn:22"]));
+    let choose = |ids: [&str; 2]| {
+        db.review_reports(Selection {
+            topic: TOPIC.into(),
+            revision: search.revision,
+            ids: ids.map(Into::into).into(),
+        })
+    };
+    assert!(choose(["hn:21", "hn:23"]).is_err());
+    choose(["hn:21", "hn:22"])?;
+    let app = Fixture::new(Library::open(dir.path())?)?;
+    assert!(!app.get(SAVED).to_string().contains("marker"));
+    let file = std::fs::read(dir.path().join("needhound.sqlite3"))?;
+    assert!(!file.windows(14).any(|part| part == b"profile-marker"));
     Ok(())
 }

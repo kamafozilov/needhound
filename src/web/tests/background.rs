@@ -187,7 +187,7 @@ fn browser_runner_skips_missed_and_busy_slots_and_pauses_an_unlinked_folder() ->
         status(&db, "discover", TOPIC).as_deref() == Some("Ready to review")
             && status(&db, "project", &id).as_deref() == Some("Skipped busy target")
     });
-    assert_eq!(app.calls(), before + 13);
+    assert_eq!(app.calls(), before + 2);
     assert_eq!(app.runner(false), json!({"active":false}));
     assert_eq!(
         status(&db, "project", "folder-marker").as_deref(),

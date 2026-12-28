@@ -187,6 +187,15 @@ impl Library {
         )?)
     }
 
+    /// Names another service before a request to it leaves.
+    pub fn add_service(&self, id: i64, out: &Value) -> Result<()> {
+        self.db.execute(
+            "UPDATE events SET out=?2 WHERE id=?1 AND ended IS NULL",
+            params![id, out.to_string()],
+        )?;
+        Ok(())
+    }
+
     pub fn end_event(&self, id: i64, outcome: &str, text: &str, now: i64) -> Result<()> {
         self.db.execute(
             "UPDATE events SET outcome=?2, text=?3, ended=?4 WHERE id=?1 AND ended IS NULL",

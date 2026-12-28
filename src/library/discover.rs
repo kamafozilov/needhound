@@ -7,12 +7,15 @@ pub use analysis::{Analysis, Assessment, Candidate, Citation, Reply, Reviewed, S
 pub const GITHUB_HOST: &str = "api.github.com";
 pub const ISSUES_PATH: &str = "/search/issues";
 pub const ISSUE_LIMIT: usize = 10;
-pub const ASK_HOST: &str = "hacker-news.firebaseio.com";
-pub const ASK_PATH: &str = "/v0/askstories.json";
-pub const ASK_LIMIT: usize = 12;
+pub const ASK_HOST: &str = "hn.algolia.com";
+pub const ASK_PATH: &str = "/api/v1/search";
+pub const ASK_LIMIT: usize = 20;
 
-pub fn item_path(id: impl std::fmt::Display) -> String {
-    format!("/v0/item/{id}.json")
+/// What Activity says about a search: the words, and each service that they went to.
+pub fn sent(topic: &str, services: &[&str]) -> serde_json::Value {
+    serde_json::json!({
+        "left":services.join(" and "), "what":format!("The words “{topic}”")
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -22,6 +25,7 @@ pub struct PublicScope {
     pub github: String,
     pub query: String,
     pub ask: String,
+    pub words: String,
 }
 
 impl PublicScope {
@@ -39,14 +43,17 @@ impl PublicScope {
                 "Use up to 64 letters, digits, spaces and hyphens from the English alphabet."
             )
         );
+        // A hyphen in front of a word would ask the service for posts without that word.
+        let words = topic
+            .split(' ')
+            .map(|word| word.trim_matches('-'))
+            .filter(|word| !word.is_empty());
         Ok(Self {
             topic: topic.into(),
-            github: format!("{GITHUB_HOST}{ISSUES_PATH} · newest {ISSUE_LIMIT} by creation date"),
+            github: format!("{GITHUB_HOST}{ISSUES_PATH} · best {ISSUE_LIMIT} matches"),
             query: format!("\"{topic}\" is:issue is:open is:public in:title,body"),
-            ask: format!(
-                "{ASK_HOST} · {ASK_PATH} and up to {ASK_LIMIT} {} posts",
-                item_path("{id}")
-            ),
+            ask: format!("{ASK_HOST}{ASK_PATH} · best {ASK_LIMIT} Ask HN matches"),
+            words: words.collect::<Vec<_>>().join(" "),
         })
     }
 }
@@ -66,6 +73,9 @@ pub struct Page {
     pub checked: String,
     pub error: Option<String>,
     pub reports: Vec<Report>,
+    /// The IDs of reports that one person wrote. The name of that person is not kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<Vec<String>>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -85,6 +95,12 @@ impl Collection {
 
     pub fn leads(&self) -> Vec<Vec<&Report>> {
         let mut groups: Vec<Vec<&Report>> = vec![];
+        let pages = || self.ask.iter().chain(&self.github);
+        let one_person = |a: &Report, b: &Report| {
+            pages()
+                .flat_map(|page| &page.people)
+                .any(|ids| ids.contains(&a.id) && ids.contains(&b.id))
+        };
         for report in self.reports() {
             let mut group = vec![report];
             let linked = |a: &Report, b: &Report| {
@@ -103,6 +119,7 @@ impl Collection {
                             && other.excerpt.eq_ignore_ascii_case(&report.excerpt))
                         || linked(report, other)
                         || linked(other, report)
+                        || one_person(report, other)
                 }) {
                     group.extend(groups.remove(i));
                 }

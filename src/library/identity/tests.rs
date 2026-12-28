@@ -399,6 +399,7 @@ fn support(db: &mut Library, topic: &str, account: &str, text: &str) -> Result<S
             }
             .into(),
             error: None,
+            people: vec![],
             reports: vec![Report {
                 id: id.into(),
                 url: format!("https://example.invalid/{id}"),

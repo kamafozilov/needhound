@@ -305,6 +305,7 @@ fn discover_review_survives_upgrade_refresh_and_conflicting_retries() -> Result<
         Some(Page {
             checked: "first".into(),
             error: None,
+            people: vec![],
             reports,
         })
     };
@@ -503,6 +504,7 @@ fn v4_upgrade_keeps_the_library_and_rejects_stale_checkpoints() -> Result<()> {
         github: Some(discover::Page {
             checked: "2026-12-12T12:00:00Z".into(),
             error: None,
+            people: vec![],
             reports: vec![],
         }),
         ask: None,
@@ -515,6 +517,7 @@ fn v4_upgrade_keeps_the_library_and_rejects_stale_checkpoints() -> Result<()> {
     collection.ask = Some(discover::Page {
         checked: "2026-12-12T12:02:00Z".into(),
         error: None,
+        people: vec![],
         reports: vec![],
     });
     assert!(library.checkpoint("tools", 0, &collection).is_err());
@@ -849,5 +852,40 @@ fn unsupported_or_damaged_libraries_are_not_reinitialized() -> Result<()> {
         assert!(Library::open(dir.path()).is_err(), "{change}");
         assert_eq!(fs::read(db)?, original);
     }
+    Ok(())
+}
+
+#[test]
+fn an_action_waits_while_a_schedule_writes_on_a_slow_disk() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Library::open(dir.path())?;
+    let id = db.link_folder("old", Path::new("/code/tide"), &["README.md"])?;
+    let writes = |time: Duration| {
+        let path = dir.path().join("needhound.sqlite3");
+        let (locked, ready) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            let other = Connection::open(path).unwrap();
+            other.execute_batch("BEGIN IMMEDIATE").unwrap();
+            locked.send(()).unwrap();
+            std::thread::sleep(time);
+            other.execute_batch("COMMIT").unwrap();
+        });
+        ready.recv().unwrap();
+        writer
+    };
+    let place = |root: &str, identity: &str| Place::Folder {
+        root: root.into(),
+        identity: identity.into(),
+    };
+    let (old, new) = (place("/code/tide", "old"), place("/work/tide", "new"));
+    let writer = writes(Duration::from_millis(200));
+    db.move_project(&id, &old, &new)?;
+    writer.join().unwrap();
+    assert_eq!(db.project_place(&id)?, Some(new));
+
+    let writer = writes(Duration::from_secs(6));
+    db.set_setting("theme", &Theme::Dark)?;
+    writer.join().unwrap();
+    assert_eq!(db.settings()?.theme, Theme::Dark);
     Ok(())
 }

@@ -64,7 +64,8 @@ def verify(browser, output, size):
             page.get_by_label("Topic").fill(TOPIC)
             button("Review the search").click()
             expect(main).to_contain_text('"webhook retries" is:issue is:open is:public')
-            expect(main).to_contain_text("Ask HN never receives it")
+            expect(main).to_contain_text("these words go to Algolia")
+            expect(main).to_contain_text("hn.algolia.com")
             button("Cancel").click()
             button("Review the search").click()
             shot("search")
@@ -72,7 +73,7 @@ def verify(browser, output, size):
             button("Search once").click()
             expect(page.get_by_role("checkbox", name=REPORT)).to_have_count(5)
             expect(page.locator("main img")).to_have_count(0)
-            assert len(calls()) == 17
+            assert len(calls()) == 6
             shot("reports")
             for tick in range(4):
                 page.get_by_role("checkbox", name=REPORT).nth(tick).press("Space")
@@ -81,7 +82,7 @@ def verify(browser, output, size):
         with fixture(home) as url, tab(browser, url, size) as page:
             page.goto(f"{url}/discover/{TOPIC}")
             expect(page.get_by_role("checkbox", name=REPORT)).to_have_count(5)
-            assert len(calls()) == 17
+            assert len(calls()) == 6
             page.goto(f"{url}/discover/{TOPIC}?next=search")
             page.get_by_role("button", name="Search once", exact=True).click()
             expect(page.get_by_role("button", name="Try Ask HN again")).to_be_visible()
@@ -93,8 +94,8 @@ def verify(browser, output, size):
             assert len(calls()) == before
             page.get_by_role("button", name="Try again once").click()
             expect(page.locator("main")).to_contain_text("Same reports as last time")
-            assert len(calls()) == before + 12
-            assert all(path.startswith("/v0/") for path in calls()[before:])
+            assert len(calls()) == before + 1
+            assert calls()[-1].startswith("/api/v1/search?query=webhook%20retries&")
     print(f"{size[0]}x{size[1]}: pinned read, one search, offline history and retry of one source passed")
 
 
