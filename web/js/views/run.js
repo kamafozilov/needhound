@@ -53,7 +53,7 @@ const fresh = (data, ctx) => {
 
   const chosen = () => kind === 'project' ? read.items.filter(one => memory.chosen.has(one.id)) : kind === 'discover' ? picked.reports : [item]
   const used = () => chosen().reduce((sum, one) => sum + weight(one.excerpt ?? one.text ?? JSON.stringify(record(), null, 2)), 0) + weight(memory.question)
-  const from = kind === 'project' ? gate('open', 'You allowed one read', h('p', `${list(read.files)}, ${at(read.at)}. ${count(read.items.length, 'item')} found. `, link('Read again', `/projects/${project.id}?next=read`))) : kind === 'discover' ? gate('open', 'You searched public reports', h('p', `You chose ${count(picked.reports.length, 'report')}.`)) : gate('open', 'This idea is in your library', h('p', `Revision ${item.revision}.`))
+  const from = kind === 'project' ? gate('open', 'You allowed one read', h('p', `${list(read.files)}, ${at(read.at)}. ${count(read.items.length, 'item')} found. `, link('Read again', `/projects/${project.id}?next=files`))) : kind === 'discover' ? gate('open', 'You searched public reports', h('p', `You chose ${count(picked.reports.length, 'report')}.`)) : gate('open', 'This idea is in your library', h('p', `Revision ${item.revision}.`))
 
   const choose = () => {
     const question = h('textarea.input', { rows: 3, maxlength: 1000, 'data-keep': 'question', placeholder: kind === 'project' ? 'For example: Why does our CI cache miss?' : 'For example: Is there a tool that already does this?', oninput: event => { memory.question = event.target.value; totals() } })

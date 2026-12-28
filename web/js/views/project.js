@@ -55,7 +55,7 @@ const page = ({ project, results, agents, next, tab }, ctx) => {
     const acts = [!off && !lost && go(plan.mode === 'review_first' ? 'Change the schedule' : 'Set a schedule', `/schedule/project/${project.id}?set=1`, { glyph: 'calendar' }), !blocked && button('Get ideas', start, { kind: 'main', glyph: 'agent' })]
     const fact = (name, ...value) => h('div', h('dt', name), h('dd', value)), newest = results[0]
     const state = h('dl.strip',
-      fact('Last read', item.last_read ? time(item.last_read) : 'Not read yet', item.last_read && !item.eligible && !blocked && h('small', 'Before NeedHound last started'), !blocked && live(project.id) && h('small', link('Read again', `${home}?next=read`))),
+      fact('Last read', item.last_read ? time(item.last_read) : 'Not read yet', item.last_read && !item.eligible && !blocked && h('small', 'Before NeedHound last started'), !blocked && live(project.id) && h('small', link('Read again', `${home}?next=files`))),
       fact('Files', h('span.mono', item.files?.join(', ') || 'None yet')),
       fact('Last result', newest ? [time(newest.recorded), h('small', summary(newest))] : 'None yet'),
       fact('Schedule', plan.mode === 'review_first' ? every(plan.hours) : 'Read only when you ask'))
@@ -76,7 +76,7 @@ const page = ({ project, results, agents, next, tab }, ctx) => {
     })))
   const start = async () => {
     const item = store.projects.find(one => one.id === project.id)
-    if (next !== 'read' && item.state === 'linked' && live(project.id)) return ctx.go(`/runs/new?project=${project.id}`)
+    if (next !== 'files' && item.state === 'linked' && !item.last_error && !item.schedule.pending && live(project.id)) return ctx.go(`/runs/new?project=${project.id}`)
     try { await readAgain(root, ctx, item, { leave: () => { draw(); root.querySelector('h1').focus({ preventScroll: true }) } }) }
     catch (error) {
       if (error.code === 'pending_review') return ctx.go(`/schedule/project/${project.id}`)
@@ -87,7 +87,7 @@ const page = ({ project, results, agents, next, tab }, ctx) => {
   }
   ctx.changed = async () => { if (!root.querySelector('.project')) return; await refresh('library', 'projects'); if (!store.projects.some(one => one.id === project.id)) return ctx.reload(); results = await get(`/projects/${project.id}/results`); if (root.querySelector('.project')) draw() }
   draw()
-  if (next === 'read') start()
+  if (next === 'read' || next === 'files') start()
   return root
 }
 
