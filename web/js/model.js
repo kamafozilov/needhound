@@ -14,7 +14,7 @@ export const idea = (raw, projects = []) => {
   }
   if (analysis) {
     const { reply, reviewed, assessment } = analysis
-    return { ...base, kind: 'discover', type: 'new', title: reply.title, audience: reply.audience, need: reply.need, needLine: reply.need_line || brief(reply.need, NEED_LINE), gap: reply.gap, gapLine: reply.gap_line || brief(reply.gap, GAP_LINE), proposal: reply.proposal,
+    return { ...base, kind: 'discover', local: analysis.local, type: 'new', title: reply.title, audience: reply.audience, need: reply.need, needLine: reply.need_line || brief(reply.need, NEED_LINE), gap: reply.gap, gapLine: reply.gap_line || brief(reply.gap, GAP_LINE), proposal: reply.proposal,
       from: { name: 'Discover', topic: reviewed.selection.topic, reference: analysis.reference }, agent: analysis.agent ?? raw.agent, received: analysis.received,
       alternative: { name: reply.alternative, does: reply.existing_capability, comparison: reply.comparison },
       check: assessment && { ...assessment, at: analysis.assessed },

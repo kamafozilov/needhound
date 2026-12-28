@@ -1,7 +1,7 @@
-import { h, put, button, go, back, outside, icon, time, say, field, notice, quietNotice, badge, card, empty, page as frame, redraw, waiting, focus } from '../ui.js'
+import { h, put, button, go, back, outside, icon, time, say, field, notice, quietNotice, badge, card, empty, page as frame, redraw, waiting, focus, act, link } from '../ui.js'
 import { get, prepare, approve, cancel } from '../api.js'
 import { need, refresh, store } from '../state.js'
-import { gate, step, RETURN } from '../gates.js'
+import { gate, step } from '../gates.js'
 import { draft } from '../draft.js'
 import { removal } from '../removal.js'
 import { at, count, day, number, list as words } from '../format.js'
@@ -28,7 +28,8 @@ const arrived = async (topic, ctx) => {
   if (location.pathname === path(topic)) return
   const now = await get(route(topic)).catch(() => null)
   if (!now || now.stage || now.stopped) return
-  const text = now.unsaved ? `The search for “${topic}” could not be saved.` : now.partial ? `The search for “${topic}” is not complete.` : `The search for “${topic}” is finished.`
+  const summary = now.unchanged ? 'Same reports as last time.' : now.proposals?.length ? `${count(now.proposals.length, 'local proposal')} to review.` : 'No new local proposal.'
+  const text = now.unsaved ? `The search for “${topic}” could not be saved.` : now.partial ? `The search for “${topic}” is not complete.` : `The search for “${topic}” is finished. ${summary}`
   notice(text, { kind: now.unsaved ? 'alert' : '', action: ['Show', () => ctx.go(path(topic))] })
 }
 
@@ -65,7 +66,8 @@ const review = (offer, { onback, ondone, known, failed, from = 'Change the topic
     h('p.small.faint', 'Both services get only the words shown here, and see your IP address, as with any website. NeedHound sends no name, account or project.')],
   [known ? gate('open', 'You searched this before', h('p', known)) : null,
     gate('now', one ? `Contact ${one} once` : 'Search once', [h('p', 'It takes a few seconds, or up to 20 seconds if a service is slow. You can stop it.'), h('div.row-btns', button(plan.retry ? 'Try again once' : 'Search once', send, { kind: 'main', keep: 'send', disabled: Boolean(trouble) }), button('Cancel', drop, { kind: 'quiet' }))]),
-    gate('later', 'Choose reports to share', h('p', 'Nothing goes to an agent with this step.')), RETURN(), gate('later', 'Check the gap yourself', h('p', 'Only you can turn a result into an idea.'))]))
+    gate('later', 'Review local proposals', h('p', 'NeedHound looks for a shared problem and two specific clues. Nothing goes to an agent.')),
+    gate('later', 'Check the gap yourself', h('p', 'Only you can turn a result into an idea. An agent review is optional.'))]))
   draw()
   return root
 }
@@ -90,17 +92,20 @@ const start = ({ list, prefill }, ctx) => {
   }
   const row = one => {
     const found = store.library.ideas.filter(raw => raw.analysis?.reviewed.selection.topic === one.topic), idea = found[0], live = store.state.collecting.includes(one.topic)
-    const result = idea && !live ? [h('a.quiet-link.clip', { href: `/ideas/${idea.id}`, 'data-keep': `/ideas/${idea.id}`, title: idea.analysis.reply.title }, idea.analysis.reply.title), found.length > 1 && h('p.small.faint', `and ${count(found.length - 1, 'more idea')}`)]
-      : h('span.faint', live ? 'Not finished yet' : one.pending ? 'New reports are waiting for you' : one.partial || !one.checked ? 'The search is not complete yet' : !one.leads ? 'No matching reports' : one.leads < 2 ? 'One report is not enough for an idea' : one.analyses ? 'No idea from this search yet' : 'Not looked at with an agent yet')
+    const result = !live && !one.pending && one.proposals ? h('a.quiet-link', { href: path(one.topic) }, count(one.proposals, 'proposal to check', 'proposals to check'))
+      : idea && !live && !one.pending ? [h('a.quiet-link.clip', { href: `/ideas/${idea.id}`, 'data-keep': `/ideas/${idea.id}`, title: idea.analysis.reply.title }, idea.analysis.reply.title), found.length > 1 && h('p.small.faint', `and ${count(found.length - 1, 'more idea')}`)]
+      : h('span.faint', live ? 'Not finished yet' : one.pending ? 'New reports are waiting for you' : one.partial || !one.checked ? 'The search is not complete yet' : !one.leads ? 'No matching reports' : one.leads < 2 ? 'One report is not enough for an idea' : one.unchanged ? 'Same reports as last time' : 'No local proposal to check')
     const state = live ? waiting('Searching now') : one.failed.length ? h('p.small.is-bad', `${words(one.failed)} failed`) : h('p.small.faint', one.unfinished && one.checked ? 'A newer search did not finish' : one.scheduled ? 'On a schedule' : 'No schedule')
     return h('li.entry.is-topic', h('div.entry-name', badge({}, true), h('div', h('a.entry-title', { href: path(one.topic), 'data-keep': one.topic }, one.topic), state)),
       h('p.cell.nums', one.checked ? count(one.leads, 'report') : h('span.faint', 'None')), h('p.cell', one.checked ? time(one.checked) : h('span.faint', 'Not finished')), h('div.cell', result),
       h('div.entry-act', one.pending ? go('Review', `/schedule/discover/${encodeURIComponent(one.topic)}`, { kind: 'slim', keep: `do-${one.topic}`, 'aria-label': `Review: ${one.topic}` }) : go('Open', path(one.topic), { kind: 'slim', keep: `do-${one.topic}`, 'aria-label': `Open: ${one.topic}` })))
   }
-  const page = () => frame({ title: 'Discover', note: 'Find people who report the same problem in public, and the gap that no tool closes yet.' },
-    h('section.card.search-box', h('form', { onsubmit: submit }, h('h2', 'Find a need worth a new project'), h('div.search-line', topic, h('button.btn.main', { type: 'submit', 'data-keep': 'review' }, icon('search'), 'Review the search')), h('p.small.faint.search-note', icon('shield', 14), 'Nothing is sent yet. You see the exact request first.'))),
+  const page = () => frame({ title: 'Discover', note: 'Find product ideas in public reports. No project or agent required.' },
+    h('section.card.search-box', h('form', { onsubmit: submit }, h('h2', 'Find a need worth a new project'), h('div.search-line', topic, h('button.btn.main', { type: 'submit', 'data-keep': 'review' }, icon('search'), 'Review the search')),
+      !list.length && !store.library.ideas.length && !prefill && h('div.topic-examples.small', 'Try a topic:', ['webhook retries', 'CSV import', 'photo backup', 'export highlights'].map(text => act(text, () => { input.value = text; topic.wrong(''); input.focus() }, { 'aria-label': `Fill in ${text}` }))),
+      h('p.small.faint.search-note', icon('shield', 14), 'Nothing is sent yet. You see the exact request first.'))),
     list.length ? h('section.card', h('header.card-head', h('h2', 'Your topics'), h('span.card-note', number(list.length))), h('div.entry.is-topic.ledger-head', { 'aria-hidden': 'true' }, ['Topic', 'Found', 'Last check', 'Result', ''].map(name => h('span', name))), h('ul.ledger', { 'aria-label': 'Your topics', class: list.length > 24 && 'is-long' }, list.map(row)))
-      : card('How it works', { foot: 'Your topics stay here after the first search.' }, h('ol.how', [['Two or more people', 'describe the same problem in their own words.'], ['Your agent compares', 'their reports with the closest existing tool.'], ['You check the gap', 'before it becomes an idea.']].map(([one, two], index) => h('li', h('b', String(index + 1)), h('p', h('span.strong', one), ' ', two))))))
+      : card('How it works', { foot: 'Your topics stay here after the first search.' }, h('ol.how', [['Search once', 'for a task people struggle with on GitHub and Ask HN.'], ['Review a proposal', 'when local rules find matching problems in two reports.'], ['Check the gap', 'before saving an idea. Set a schedule to look for new evidence.']].map(([one, two], index) => h('li', h('b', String(index + 1)), h('p', h('span.strong', one), ' ', two))))))
   ctx.changed = async () => { list = await get('/public/discover'); await refresh('library'); if (!reviewing && ctx.active()) redraw(root, page()) }
   return put(root, page())
 }
@@ -165,7 +170,7 @@ const results = (first, ctx, again) => {
     return h('li.tip', { class: [on && 'is-picked', here && 'is-open'].filter(Boolean).join(' ') || null },
       closed() ? h('span.line-mark', icon('report')) : h('label.lead-tick', h('input.box', { type: 'checkbox', checked: on, 'data-keep': `pick-${index}`, onchange: event => toggle(report, lead, event.target.checked), 'aria-label': `Choose: ${report.title}` })),
       h('div.lead-text', h('h3', h('button.lead-open', { type: 'button', 'aria-expanded': String(here), 'aria-controls': `lead-${index}`, 'data-keep': `open-${index}`, 'data-lead': index, onclick: () => { opened = here && narrow.matches ? null : index; draw() } }, lead[0].title)),
-        h('p.small.faint', origin(report), ', ', time(report.published, day), lead.length > 1 && `. ${lead.length} reports of one incident or person count as one`), !(here && narrow.matches) && h('p.lead-cut', report.excerpt)),
+        h('p.small.faint', topic.changed?.includes(report.id) && h('span.strong', 'New evidence · '), origin(report), ', ', time(report.published, day), lead.length > 1 && `. ${lead.length} reports of one incident or person count as one`), !(here && narrow.matches) && h('p.lead-cut', report.excerpt)),
       here && narrow.matches && reading(lead, index))
   }
   const coverage = () => {
@@ -177,7 +182,7 @@ const results = (first, ctx, again) => {
     return h('li', h('a.line', { href: made ? `/ideas/${made.id}` : `${path(topic.topic)}/${one.reference}`, 'data-keep': one.reference }, h('span.line-mark', icon(made ? 'idea' : open ? 'target' : 'result')), h('span.line-main', h('span', one.reply.title ?? 'No idea'), h('small', made ? 'Your idea' : one.reply.kind !== 'candidate' ? 'The agent found too little evidence' : one.assessment ? (one.assessment.kind === 'solved' ? 'You found it already solved' : 'You found too little evidence') : 'Candidate, waiting for your check'), one.reviewed.question && h('small.clip', { title: one.reviewed.question }, `You asked: ${one.reviewed.question}`)), h('span.line-end', time(one.received, day)))) })))
   // One bar for the choice: which reports, and the way on.
   const bar = () => {
-    const chosen = reports().filter(one => picked.has(one.id)), known = topic.analyses.filter(one => one.current && String([...one.reviewed.selection.ids].sort()) === String(chosen.map(one => one.id).sort()))
+    const chosen = reports().filter(one => picked.has(one.id)), known = topic.analyses.filter(one => !one.local && one.current && String([...one.reviewed.selection.ids].sort()) === String(chosen.map(one => one.id).sort()))
     const share = () => { draft.topic = { ...(draft.topic?.topic === topic.topic && draft.topic), topic: topic.topic, revision: topic.revision, reports: chosen }; ctx.go(`/runs/new?topic=${encodeURIComponent(topic.topic)}`) }
     const text = (title, note) => h('div.action-text', h('h2', title), h('p.small', note))
     if (topic.partial) return h('section.action-bar', { 'aria-label': 'Your choice' }, moved && say('The search changed, so your choice was cleared.', { kind: 'alert' }), text('Finish the search first', 'You can choose reports when both sources have answered. Then no newer report is left out.'),
@@ -185,9 +190,24 @@ const results = (first, ctx, again) => {
     if (current().leads.length < 2) return h('section.action-bar', { 'aria-label': 'Your choice' }, text('Not enough for an idea', 'Only one independent report was found. Two people can share a need, one cannot show it.'), h('div.row-btns', go('Try other words', `/discover?topic=${encodeURIComponent(topic.topic)}`, { kind: 'main' })))
     return h('section.action-bar', { 'aria-label': 'Your choice' }, limit && say('Three reports at most. Remove one to choose another.'), moved && say('The search changed, so your choice was cleared. Choose again from the new reports.', { kind: 'alert' }),
       known.length > 0 && say(`You already have ${known.length > 1 ? `${known.length} results` : 'a result'} for exactly these reports. Another question gets its own result.`, { actions: go(known.length > 1 ? 'Open the newest' : 'Open that result', `${path(topic.topic)}/${known[0].reference}`, { kind: 'slim' }) }),
-      text('Which describe the same need?', !chosen.length ? 'Choose two or three reports from different people.' : chosen.length === 1 ? 'Choose a second, independent report.' : 'You see the exact text before you share it.'),
+      text('Which describe the same need?', !chosen.length ? 'Optional agent review: choose two or three reports from different people.' : chosen.length === 1 ? 'Choose a second, independent report.' : 'You see the exact text before you share it.'),
       h('div.row-btns', button('Continue', share, { kind: 'main', 'aria-disabled': String(chosen.length < 2), keep: 'continue', ...(chosen.length < 2 && { onclick: () => { hinted = true; notice(chosen.length ? 'One report is not enough. Choose a second, independent one.' : 'Choose two or three reports first.', { glyph: 'info' }) } }) })),
       chosen.length > 0 && h('ul.chips', { 'aria-label': `${chosen.length} of 3 reports chosen` }, chosen.map(one => h('li.chip', h('span.clip', { title: one.title }, one.title), button('', () => { picked.delete(one.id); limit = false; draw(); focus(root.querySelector('.chip .btn, [data-keep="continue"]')) }, { kind: 'slim icon', glyph: 'close', name: `Remove ${one.title}` })))))
+  }
+  const proposals = () => {
+    const options = topic.proposals ?? [], changed = topic.changed ?? []
+    if (topic.schedule?.pending) return say('Review your scheduled search before using its reports. The results below are from your last approved search.', { actions: go('Review new reports', `/schedule/discover/${encodeURIComponent(topic.topic)}`, { kind: 'main' }) })
+    if (topic.partial || current().leads.length < 2) return null
+    if (!options.length) return say([topic.unchanged ? 'No new evidence. ' : 'No fresh pair described the same task in enough detail. ', link('Refine topic', `/discover?topic=${encodeURIComponent(topic.topic)}`), ' with an action like “export highlights”, or pick two reports for optional agent review.'], { title: 'No new local proposal' })
+    return card('Local proposals', { note: 'Rule matches, not verified needs', kind: 'suggestions' }, options.map(one => {
+      const { reply, reviewed, reference } = one
+      const fresh = reviewed.reports.some(report => changed.includes(report.id))
+      const earlier = topic.analyses.some(old => old.local && old.reply.title === reply.title)
+      return h('article.suggestion', h('div', h('h3', reply.title), h('p', reply.proposal),
+        h('div.clues.small', earlier ? 'More evidence for a previous proposal' : 'Based on two reports',
+          reviewed.reports.map(report => outside(`${fresh && changed.includes(report.id) ? 'New evidence: ' : ''}${report.id.startsWith('hn:') ? 'Ask HN' : 'GitHub'}, ${day(report.published)}`, report.url)))),
+      go('Review proposal', `${path(topic.topic)}/${reference}`, { kind: 'main', 'aria-label': `Review proposal: ${reply.title}` }))
+    }))
   }
   const main = () => {
     const now = current(), older = topic.partial && topic.complete, ended = topic.stopped ? 'stopped' : topic.interrupted ? 'interrupted' : topic.unsaved ? 'unsaved' : null, some = kept().length > 0, had = words(kept())
@@ -213,7 +233,7 @@ const results = (first, ctx, again) => {
     if (!narrow.matches) opened = Math.min(opened ?? 0, now.leads.length - 1)
     const keys = event => { const at = event.target.dataset?.lead; if (at == null) return; const step = { ArrowDown: 1, ArrowUp: -1 }[event.key], next = step && root.querySelector(`[data-lead="${Number(at) + step}"]`); if (next) { event.preventDefault(); narrow.matches ? focus(next) : show(Number(at) + step) } }
     const walk = (glyph, name, by, off) => h('button.btn.icon.slim', { type: 'button', disabled: off, 'aria-label': name, title: name, 'data-keep': name, onclick: () => { opened += by; draw() } }, icon(glyph))
-    return frame({ ...head, kind: 'results' }, notes, h('div.reports',
+    return frame({ ...head, kind: 'results' }, notes, proposals(), h('div.reports',
       h('section.card.leads', h('header.card-head', h('h2', count(now.leads.length, 'separate report'))), h('ol', { onkeydown: keys }, now.leads.map(leadRow)), bar()),
       h('div.reports-side', !narrow.matches && h('section.card', { 'aria-label': 'Open report' }, h('header.card-head', h('h2', 'Report'), h('span.card-note', `${opened + 1} of ${now.leads.length}`), h('div.card-more', walk('up', 'Previous report', -1, opened < 1), walk('down', 'Next report', 1, opened >= now.leads.length - 1))), reading(now.leads[opened], opened)), earlier())))
   }

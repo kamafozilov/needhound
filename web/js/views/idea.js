@@ -33,7 +33,7 @@ const cut = (text, quote) => {
   const more = act('Show all', () => { const full = body.classList.toggle('is-cut'); more.textContent = full ? 'Show all' : 'Show less'; more.setAttribute('aria-expanded', String(!full)) }, { 'aria-expanded': 'false', 'data-keep': `all-${text.slice(0, 20)}` })
   return [body, more]
 }
-const proof = (source, item) => h('li.proof', h('div.proof-head', h('h3', source.label), source.url && outside(source.kind === 'report' ? 'Open the report' : 'Open the file', source.url)),
+const proof = (source, item) => h('li.proof', h('div.proof-head', h('h3', item.local && source.quote === source.label ? mark(source.label, source.quote) : source.label), source.url && outside(source.kind === 'report' ? 'Open the report' : 'Open the file', source.url)),
   h('blockquote', cut(source.text, source.quote)), h('p.proof-foot', said(item.example ? 'report' : source.kind), h('span', source.where), source.date && time(source.date, value => mid(when(value).split(',')[0]))))
 
 // The content of one idea. A Discover candidate and the example use it as well.
@@ -43,9 +43,10 @@ export const story = (item, { mine, below, side }) => {
   return h('div.columns', h('div.column-main',
     h('p.proposal', { class: weight(item.proposal) > 320 && 'is-long' }, item.proposal),
     h('div.card.case',
-      h('section.case-need', h('h2', 'The need'), h('p.case-line', item.needLine), !known && cut(item.need), h('p.has-it', icon('users'), h('span', h('span.faint', 'Who has it: '), item.audience || h('span.faint', 'Not recorded')))),
-      h('section', h('h2', 'Closest existing solution'), h('p.case-line', item.alternative.name), cut(item.alternative.does), item.alternative.url && h('p', outside('Link from the agent, not checked', item.alternative.url)), h('div.case-foot', below ?? said('claim'))),
-      h('section.is-gap', h('h2', item.resolved ? 'The gap was here' : item.check?.kind === 'solved' ? 'The gap it named' : 'The gap that remains'), h('p.case-line', item.gapLine), item.gap.replace(/[.]$/, '') === item.gapLine ? null : cut(item.gap), h('div.case-foot', mine))),
+      h('section.case-need', h('h2', item.local ? 'Possible need' : 'The need'), h('p.case-line', item.local ? item.need : item.needLine), !item.local && !known && cut(item.need), h('p.has-it', icon('users'), h('span', h('span.faint', item.local ? 'Intended for: ' : 'Who has it: '), item.audience || h('span.faint', 'Not recorded')))),
+      item.local ? h('section', h('h2', item.check?.source ? 'Your comparison' : 'What to compare'), h('p.case-line', item.check?.source || item.alternative.name), cut(item.check?.observation || item.alternative.does), !item.check?.source && item.alternative.comparison?.quote === item.alternative.does && h('p', outside('Open the passage source', item.evidence.find(e => e.id === item.alternative.comparison.id).url)))
+        : h('section', h('h2', 'Closest existing solution'), h('p.case-line', item.alternative.name), cut(item.alternative.does), item.alternative.url && h('p', outside('Link from the agent, not checked', item.alternative.url)), h('div.case-foot', below ?? said('claim'))),
+      h('section.is-gap', h('h2', item.resolved ? 'The gap was here' : item.local ? 'Question to test' : item.check?.kind === 'solved' ? 'The gap it named' : 'The gap that remains'), h('p.case-line', item.local ? item.gap : item.gapLine), item.local || item.gap.replace(/[.]$/, '') === item.gapLine ? null : cut(item.gap), h('div.case-foot', mine))),
     card('Evidence', { note: String(item.evidence.length) }, h('ol.proofs', { 'aria-label': 'Evidence' }, item.evidence.map(source => proof(source, item))))),
   h('aside.column-side', { 'aria-label': 'About this idea' }, side))
 }
@@ -91,8 +92,8 @@ export const render = (data, ctx) => {
     const { from } = item
     return [card('Details', {}, facts([
         from.github && ['Commit', commit(from.github)],
-        ['Returned by', item.agent ? agentName(item.agent) : h('span.faint', 'Agent not recorded')],
-        ['Returned', time(item.received)],
+        item.local ? ['Origin', 'Local rule match'] : ['Returned by', item.agent ? agentName(item.agent) : h('span.faint', 'Agent not recorded')],
+        [item.local ? 'Checked' : 'Returned', time(item.received)],
         ['Record', [h('span.mono', item.id.slice(0, 12)), `, revision ${item.revision}`]]])),
       card('Decisions', { more: item.history.length > 3 && h('a.link', { href: at(item.id, '/history'), 'data-keep': 'history' }, 'See all') },
         item.history.length ? h('ol.trace', item.history.slice(0, 3).map((entry, index) => h('li', h('span', chose(item, index)), h('span.faint', entry.decided_at ? time(entry.decided_at, on) : 'Date not recorded')))) : h('p.card-text', 'No decision yet.')),
@@ -102,7 +103,7 @@ export const render = (data, ctx) => {
   }
   const draw = (into = put) => {
     const mine = item.resolved ? [said('you'), h('p', `Closed by: ${item.checks[0].source}`, h('span.faint', ', ', time(item.checks[0].checked, on))), h('p', act('Reopen the gap', () => upstream()))]
-      : [item.check?.kind === 'supported' && [said('you'), h('p', item.check.observation), h('p.small.faint', item.check.source, ', ', time(item.check.at, on))], h('p', act('Mark the gap as closed', () => upstream()))]
+      : [item.check?.kind === 'supported' && [said('you'), !item.local && [h('p', item.check.observation), h('p.small.faint', item.check.source, ', ', time(item.check.at, on))]], h('p', act('Mark the gap as closed', () => upstream()))]
     const body = tab === 'changes' ? changes(item) : tab === 'history' ? history(item, () => run('undo'))
       : story(item, { mine, side: side(), below: item.kind === 'discover' && item.alternative.comparison ? [said('report'), h('blockquote', h('p.text', h('mark', item.alternative.comparison.quote)))] : null })
     into(root, page(head(), body))

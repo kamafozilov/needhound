@@ -7,7 +7,7 @@ import { origin, from } from '../draft.js'
 
 export const section = 'ideas'
 const TABS = {
-  decide: { name: 'To decide', path: '/ideas', has: waits, none: ['ideas', 'Nothing to decide', 'New ideas appear here after your agent looks at a project or at public reports.'] },
+  decide: { name: 'To decide', path: '/ideas', has: waits, none: ['ideas', 'Nothing to decide', 'Check a local proposal in Discover or ask your agent for project ideas.'] },
   saved: { name: 'Saved', has: item => item.decision === 'saved', when: item => item.decided, none: ['bookmark', 'Nothing saved yet', 'Save an idea to keep it here until you build it or dismiss it.'] },
   dismissed: { name: 'Dismissed', has: item => item.decision === 'dismissed', when: item => item.decided, none: ['dismiss', 'Nothing dismissed', 'Ideas you dismiss wait here. You can restore them at any time.'] },
   implemented: { name: 'Implemented', has: item => item.decision === 'implemented', when: item => item.decided, none: ['built', 'Nothing implemented yet', 'Mark an idea as implemented when you have built it. It then moves here.'] },

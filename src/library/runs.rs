@@ -396,7 +396,7 @@ impl Library {
             .map(|reference| self.found_result(&reference))
             .transpose()?,
             TargetKind::Topic => latest(
-                "SELECT reference FROM discover_analyses WHERE topic=?1
+                "SELECT reference FROM discover_analyses WHERE topic=?1 AND reference NOT LIKE 'local-%'
                  AND unixepoch(received)>?2 ORDER BY rowid DESC LIMIT 1",
             )?
             .map(|reference| self.found_analysis(&run.target.id, &reference))

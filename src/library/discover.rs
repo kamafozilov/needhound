@@ -84,6 +84,14 @@ pub struct Collection {
     pub github: Option<Page>,
 }
 
+#[derive(Deserialize)]
+struct StoredCollection {
+    #[serde(flatten)]
+    pages: Collection,
+    #[serde(default)]
+    changed: Vec<String>,
+}
+
 impl Collection {
     pub fn needs(page: &Option<Page>) -> bool {
         page.as_ref().is_none_or(|p| p.error.is_some())
@@ -151,6 +159,7 @@ pub struct Search {
     pub partial: Option<Collection>,
     pub complete: Option<Collection>,
     pub unchanged: bool,
+    pub changed: Vec<String>,
 }
 
 impl Search {
@@ -181,11 +190,8 @@ impl Library {
         let mut list = Vec::new();
         for topic in self.topics()? {
             let search = self.search(&topic)?;
-            let analyses: i64 = self.db.query_row(
-                "SELECT count(*) FROM discover_analyses WHERE topic=?1",
-                [&topic],
-                |r| r.get(0),
-            )?;
+            let analyses = self.analyses(&topic, &search)?;
+            let proposals = search.proposals(&topic, &analyses)?;
             let schedule = self.schedule(&topic)?;
             let unfinished = self.unfinished_search(&topic, &search)?.is_some();
             let finished = search.finished();
@@ -205,7 +211,8 @@ impl Library {
             });
             list.push(serde_json::json!({
                 "topic":topic, "checked":checked.map(|page| &page.checked),
-                "leads":last.map_or(0, |c| c.leads().len()), "analyses":analyses,
+                "leads":last.map_or(0, |c| c.leads().len()), "analyses":analyses.len(),
+                "proposals":proposals.len(), "unchanged":search.unchanged,
                 "partial":search.partial.is_some(), "failed":failed, "unfinished":unfinished,
                 "scheduled":matches!(schedule.mode, super::schedule::Mode::ReviewFirst { .. }),
                 "pending":schedule.pending
@@ -222,17 +229,21 @@ impl Library {
         let Some(row) = rows.next()? else {
             return Ok(Search::default());
         };
-        let read = |i: usize| -> Result<Option<Collection>> {
-            Ok(row
-                .get::<_, Option<String>>(i)?
-                .map(|s| serde_json::from_str(&s))
-                .transpose()?)
-        };
+        let (complete, changed) = row
+            .get::<_, Option<String>>(2)?
+            .map(|s| serde_json::from_str::<StoredCollection>(&s))
+            .transpose()?
+            .map(|saved| (Some(saved.pages), saved.changed))
+            .unwrap_or_default();
         Ok(Search {
             revision: row.get(0)?,
-            partial: read(1)?,
-            complete: read(2)?,
+            partial: row
+                .get::<_, Option<String>>(1)?
+                .map(|s| serde_json::from_str(&s))
+                .transpose()?,
+            complete,
             unchanged: row.get(3)?,
+            changed,
         })
     }
 
@@ -328,23 +339,43 @@ impl Library {
             .optional()?;
         let (current, complete) = previous.unwrap_or_default();
         ensure!(revision == current, Refusal::Stale);
-        let snapshot = serde_json::to_string(collection)?;
         let (partial, complete, unchanged) =
             if Collection::needs(&collection.ask) || Collection::needs(&collection.github) {
-                (Some(snapshot), complete, false)
+                (Some(serde_json::to_string(collection)?), complete, false)
             } else {
                 let prior = complete
                     .as_deref()
-                    .map(serde_json::from_str::<Collection>)
+                    .map(serde_json::from_str::<StoredCollection>)
                     .transpose()?;
-                let unchanged = prior.is_some_and(|old| old.reports().eq(collection.reports()));
+                let unchanged = prior
+                    .as_ref()
+                    .is_some_and(|old| old.pages.reports().eq(collection.reports()));
+                let mut snapshot = serde_json::to_value(collection)?;
+                if let Some(old) = prior {
+                    let changed = if unchanged {
+                        old.changed
+                    } else {
+                        collection
+                            .reports()
+                            .filter(|r| {
+                                !old.pages.reports().any(|o| {
+                                    o.digest == r.digest
+                                        || (!r.excerpt.is_empty()
+                                            && o.excerpt.eq_ignore_ascii_case(&r.excerpt))
+                                })
+                            })
+                            .map(|r| r.id.clone())
+                            .collect::<Vec<_>>()
+                    };
+                    snapshot["changed"] = serde_json::json!(changed);
+                }
                 if !unchanged {
                     tx.execute(
                         "UPDATE schedules SET dismissed='[]' WHERE kind='discover' AND target=?1",
                         [topic],
                     )?;
                 }
-                (None, Some(snapshot), unchanged)
+                (None, Some(serde_json::to_string(&snapshot)?), unchanged)
             };
         tx.execute(
             "INSERT OR REPLACE INTO discover (topic, revision, partial, complete, unchanged)
